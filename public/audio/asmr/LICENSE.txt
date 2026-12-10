@@ -1,0 +1,15 @@
+All audio samples in this directory are derived from verified CC0 1.0 Universal (Public Domain)
+recordings from OpenGameArt.org, trimmed, EQ-mastered, and compressed to MP3:
+
+1. 40 CC0 Water / Splash / Slime SFX (rubberduck)
+   https://opengameart.org/content/40-cc0-water-splash-slime-sfx  [CC0]
+2. 25 CC0 Mud SFX (rubberduck)
+   https://opengameart.org/content/25-cc0-mud-sfx  [CC0]
+3. Squish Sounds Effects
+   https://opengameart.org/content/squish-sounds-effects  [CC0]
+4. Bubble Sound Effects (BMacZero)
+   https://opengameart.org/content/bubble-sound-effects  [CC0]
+5. Crunch Sounds - Cucumber (cogitollc)
+   https://opengameart.org/content/crunch-sounds-cucumber  [CC0]
+6. Opening and Closing a Map Sounds
+   https://opengameart.org/content/opening-and-closing-a-map-sounds  [CC0]

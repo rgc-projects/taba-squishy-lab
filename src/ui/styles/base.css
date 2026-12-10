@@ -1,0 +1,318 @@
+:root {
+  --bg-top: #fff6ee;
+  --bg-bottom: #f7dfd0;
+  --surface: rgba(255, 252, 248, 0.82);
+  --surface-strong: rgba(255, 252, 248, 0.94);
+  --surface-border: rgba(235, 196, 178, 0.55);
+  --text-main: #3e282d;
+  --text-sub: #7d5f66;
+  --accent: #ff6b9d;
+  --accent-strong: #f04882;
+  --accent-soft: rgba(255, 107, 157, 0.14);
+  --mint: #2fb888;
+  --shadow-soft: 0 12px 32px rgba(96, 48, 60, 0.12);
+  --radius-lg: 20px;
+  --radius-md: 14px;
+  --radius-pill: 999px;
+}
+
+html.theme-dark {
+  --surface: rgba(34, 28, 52, 0.82);
+  --surface-strong: rgba(36, 30, 56, 0.95);
+  --surface-border: rgba(168, 144, 218, 0.28);
+  --text-main: #f7effc;
+  --text-sub: #b9adc9;
+  --accent: #ff85b3;
+  --accent-strong: #ff5d99;
+  --accent-soft: rgba(255, 133, 179, 0.18);
+  --shadow-soft: 0 14px 36px rgba(6, 4, 16, 0.42);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  font-family: 'PingFang SC', 'Microsoft YaHei', 'Hiragino Sans GB', system-ui, -apple-system, sans-serif;
+  color: var(--text-main);
+  background: linear-gradient(168deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
+  user-select: none;
+  touch-action: none;
+}
+
+#app {
+  position: relative;
+}
+
+.stage-root {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.squishy-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+
+.squishy-canvas:active {
+  cursor: grabbing;
+}
+
+button {
+  font-family: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Custom subtle 5px scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(140, 108, 120, 0.34);
+  border-radius: 999px;
+}
+
+/* Toast banner */
+.toast-host {
+  position: fixed;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-pill {
+  padding: 9px 18px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-strong);
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(12px);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-main);
+  animation: toast-in 0.25s ease-out;
+}
+
+.toast-pill.tone-success {
+  border-color: rgba(47, 184, 136, 0.5);
+  color: #197a58;
+}
+
+html.theme-dark .toast-pill.tone-success {
+  color: #79efc2;
+}
+
+.toast-pill.tone-warm {
+  border-color: rgba(255, 107, 157, 0.55);
+  color: var(--accent-strong);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Splash Screen (z-index > DEV overlay button) */
+.splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(18px, env(safe-area-inset-bottom));
+  background: radial-gradient(circle at 50% 34%, rgba(255, 255, 255, 0.72), transparent 62%),
+    linear-gradient(165deg, #fff4eb 0%, #fde1ee 52%, #f5d8f0 100%);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+}
+
+.splash-overlay.hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.splash-top {
+  width: 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.splash-version {
+  font-size: 12px;
+  font-weight: 600;
+  color: #8b6672;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid rgba(232, 185, 200, 0.55);
+}
+
+.splash-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 440px;
+  gap: 14px;
+}
+
+.splash-badge {
+  width: 88px;
+  height: 88px;
+  border-radius: 28px;
+  display: grid;
+  place-items: center;
+  font-size: 44px;
+  background: linear-gradient(145deg, #ffb8d3, #ff79ab);
+  box-shadow: 0 18px 36px rgba(255, 107, 157, 0.34), inset 0 4px 10px rgba(255, 255, 255, 0.55);
+  animation: squish-bob 2.4s ease-in-out infinite;
+}
+
+@keyframes squish-bob {
+  0%,
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+  45% {
+    transform: scale(1.07, 0.92) translateY(3px);
+  }
+  70% {
+    transform: scale(0.96, 1.05) translateY(-3px);
+  }
+}
+
+.splash-title {
+  margin: 4px 0 0;
+  font-size: clamp(28px, 5vw, 38px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #3d222b;
+}
+
+.splash-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #7c5662;
+}
+
+.splash-progress-wrap {
+  width: 220px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+}
+
+.splash-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff8ab5, #ff5d9e, #ffb37b);
+  animation: load-sweep 0.75s ease-out;
+}
+
+@keyframes load-sweep {
+  from {
+    width: 18%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.splash-cta {
+  position: relative;
+  overflow: hidden;
+  margin-top: 6px;
+  padding: 14px 40px;
+  border-radius: var(--radius-pill);
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, #ff70a6 0%, #ff4d8c 100%);
+  box-shadow: 0 12px 28px rgba(255, 77, 140, 0.36);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.splash-cta:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 32px rgba(255, 77, 140, 0.44);
+}
+
+.splash-cta:active {
+  transform: scale(0.97);
+}
+
+.splash-cta::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  transform: skewX(-22deg);
+  animation: cta-shimmer 2.8s infinite;
+}
+
+@keyframes cta-shimmer {
+  0% {
+    left: -120%;
+  }
+  45%,
+  100% {
+    left: 150%;
+  }
+}
+
+.splash-audio-tip {
+  font-size: 12px;
+  color: #8b6672;
+}
+
+.splash-notice {
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+  color: #93717d;
+  max-width: 560px;
+}

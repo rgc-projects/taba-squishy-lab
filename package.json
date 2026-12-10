@@ -1,0 +1,28 @@
+{
+  "name": "taba-squishy-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "《软软捏捏屋》— 3D 粘塑性大形变捏捏 + 2.5D 流体史莱姆池 + 真实 CC0 颗粒 ASMR 拟音解压游戏，支持手机多指触控与 Cloudflare Workers 部署",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npx tsc --noEmit && npx vitest run && npm run build && node scripts/check-prod-bundle.mjs",
+    "cf:dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "deploy:dry": "npm run build && wrangler deploy --dry-run"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vitest": "^3.0.5",
+    "wrangler": "^4.86.0"
+  }
+}
