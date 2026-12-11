@@ -2,6 +2,7 @@ import './ui/styles/base.css';
 import './ui/styles/hud.css';
 import './ui/styles/modals.css';
 
+import { sdk } from 'virtual:rgc-sdk';
 import { GameEngine } from './core/GameEngine';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
@@ -29,6 +30,19 @@ function bootstrap(): void {
   const platform = new PlatformBridge();
   const engine = new GameEngine();
   engine.hydrateSave(store.load());
+
+  const cloudSync = store.createCloudSync({
+    readLocal: () => engine.exportSave(),
+    writeLocal: (next) => {
+      store.save(next);
+      engine.hydrateSave(next);
+      hud.syncAll();
+    },
+  });
+  void sdk.init().then(() => {
+    sdk.platform.signalGameReady();
+    void cloudSync.pullAndMerge();
+  });
 
   const audio = new AsmrAudioEngine(engine.bus, platform);
   audio.applySettings(engine.settings);
@@ -72,6 +86,8 @@ function bootstrap(): void {
   // Periodic autosave & unload flush
   const saveInterval = window.setInterval(() => {
     store.save(engine.exportSave());
+    cloudSync.markDirty();
+    void cloudSync.push();
   }, 6000);
   window.addEventListener('beforeunload', () => {
     window.clearInterval(saveInterval);

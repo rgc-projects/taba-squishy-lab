@@ -1,7 +1,10 @@
 import { defineConfig } from 'vite';
+import { rgcGameVitePlugin } from '@rgc/game-kit/vite';
+import rgcConfig from './rgc.config';
 
 export default defineConfig({
   base: './',
+  plugins: [rgcGameVitePlugin(rgcConfig)],
   server: {
     host: '0.0.0.0',
     port: 5178,

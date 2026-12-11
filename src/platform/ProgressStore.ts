@@ -1,7 +1,13 @@
+import { sdk } from 'virtual:rgc-sdk';
+import {
+  decodeSaveCode as coreDecodeSaveCode,
+  encodeSaveCode as coreEncodeSaveCode,
+} from '@rgc/game-kit/core';
+import type { DualSlotLocalStore, SyncCoordinator } from '@rgc/game-kit/sdk';
 import { DEFAULT_SETTINGS } from '../core/GameEngine';
 import type { SaveDataV1, ToyId } from '../core/types';
 
-const STORAGE_KEY = 'taba_squishy_lab_save_v1';
+const LEGACY_STORAGE_KEY = 'taba_squishy_lab_save_v1';
 const VALID_TOYS: ToyId[] = ['taba_paw', 'crispy_berry', 'slow_pudding', 'boba_slime', 'custom_bun'];
 
 export function createDefaultSave(): SaveDataV1 {
@@ -126,49 +132,64 @@ export function migrateSaveData(raw: unknown): SaveDataV1 {
 }
 
 export function encodeSaveCode(save: SaveDataV1): string {
-  const json = JSON.stringify(save);
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return `SQ1:${btoa(binary)}`;
+  return coreEncodeSaveCode(save, 'SQ1');
 }
 
 export function decodeSaveCode(code: string): SaveDataV1 | null {
-  try {
-    const trimmed = code.trim();
-    const payload = trimmed.startsWith('SQ1:') ? trimmed.slice(4) : trimmed;
-    const binary = atob(payload);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-    const json = new TextDecoder().decode(bytes);
-    return migrateSaveData(JSON.parse(json));
-  } catch {
-    return null;
-  }
+  return coreDecodeSaveCode<SaveDataV1>(code, {
+    expectedPrefix: 'SQ1',
+    migrate: migrateSaveData,
+  });
 }
 
+/**
+ * Dual-slot local store backed by `@rgc/game-kit/sdk` with seamless inheritance of
+ * legacy `taba_squishy_lab_save_v1` saves and pluggable cloud sync support.
+ */
 export class ProgressStore {
+  private readonly store: DualSlotLocalStore<SaveDataV1>;
+
+  constructor() {
+    this.store = sdk.storage.createLocalStore<SaveDataV1>({
+      storageKey: 'rgc_taba_squishy_lab_save_v1',
+      legacyStorageKeys: [LEGACY_STORAGE_KEY],
+      saveCodePrefix: 'SQ1',
+      createDefault: createDefaultSave,
+      migrate: migrateSaveData,
+    });
+  }
+
   load(): SaveDataV1 {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (!raw) return createDefaultSave();
-      return migrateSaveData(JSON.parse(raw));
-    } catch {
-      return createDefaultSave();
-    }
+    return this.store.load();
   }
 
   save(data: SaveDataV1): void {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      // Ignore storage quota errors in restricted browsing modes
-    }
+    this.store.save(data);
   }
 
   reset(): SaveDataV1 {
-    const fresh = createDefaultSave();
-    this.save(fresh);
-    return fresh;
+    return this.store.reset();
+  }
+
+  createCloudSync(handlers: {
+    readLocal: () => SaveDataV1;
+    writeLocal: (data: SaveDataV1) => void;
+  }): SyncCoordinator<SaveDataV1> {
+    return sdk.storage.createCloudSync<SaveDataV1>({
+      schemaVersion: 1,
+      readLocal: handlers.readLocal,
+      writeLocal: handlers.writeLocal,
+      isFreshEmpty: (s) =>
+        s.zenPoints === 0 &&
+        s.zenLevel === 1 &&
+        s.coins === 30 &&
+        s.completedOrderIds.length === 0 &&
+        s.stats.totalSquishSec === 0,
+      scoreProgress: (s) =>
+        s.zenLevel * 1000 +
+        s.zenPoints +
+        s.completedOrderIds.length * 250 +
+        Math.floor(s.stats.totalSquishSec),
+    });
   }
 }

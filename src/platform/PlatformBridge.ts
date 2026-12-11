@@ -1,8 +1,20 @@
+import { sdk } from 'virtual:rgc-sdk';
+import type { HapticLevel } from '@rgc/game-kit/sdk';
+
 export type HapticPattern = 'poke' | 'squish' | 'crack' | 'shatter' | 'pop' | 'ui';
 
+const PATTERN_TO_LEVEL: Record<HapticPattern, HapticLevel> = {
+  ui: 'light',
+  squish: 'light',
+  pop: 'light',
+  poke: 'medium',
+  crack: 'medium',
+  shatter: 'heavy',
+};
+
 /**
- * Unified platform adapter (Web / MiniGame / Capacitor).
- * Safely degrades haptic and platform features without throwing in unsupported browsers.
+ * Thin wrapper delegating haptics and lifecycle to `@rgc/game-kit`'s compile-time
+ * bound `virtual:rgc-sdk` (Web / TapTap / Capacitor).
  */
 export class PlatformBridge {
   hapticsEnabled = true;
@@ -10,37 +22,11 @@ export class PlatformBridge {
 
   vibrate(kind: HapticPattern): void {
     if (!this.hapticsEnabled) return;
-    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
-
-    const now = performance.now();
     if (kind === 'squish') {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (now - this.lastSquishPulseMs < 95) return;
       this.lastSquishPulseMs = now;
     }
-
-    try {
-      switch (kind) {
-        case 'poke':
-          navigator.vibrate(14);
-          break;
-        case 'squish':
-          navigator.vibrate(8);
-          break;
-        case 'crack':
-          navigator.vibrate([10, 18, 14]);
-          break;
-        case 'shatter':
-          navigator.vibrate([22, 16, 32]);
-          break;
-        case 'pop':
-          navigator.vibrate(12);
-          break;
-        case 'ui':
-          navigator.vibrate(6);
-          break;
-      }
-    } catch {
-      // Ignore vibration permission failures
-    }
+    sdk.platform.vibrate(PATTERN_TO_LEVEL[kind]);
   }
 }

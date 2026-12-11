@@ -1,21 +1,19 @@
-export class Telemetry {
-  private events: Array<{ name: string; ts: number; data?: Record<string, unknown> }> = [];
+import { sdk } from 'virtual:rgc-sdk';
+import type { TelemetryEvent } from '@rgc/game-kit/sdk';
 
+/**
+ * Thin wrapper forwarding funnel telemetry & global crash handlers to `@rgc/game-kit`.
+ */
+export class Telemetry {
   installGlobalHandlers(): void {
-    window.addEventListener('error', (e) => {
-      this.track('runtime_error', { message: e.message });
-    });
-    window.addEventListener('unhandledrejection', (e) => {
-      this.track('unhandled_rejection', { reason: String(e.reason) });
-    });
+    sdk.telemetry.installGlobalHandlers();
   }
 
   track(name: string, data?: Record<string, unknown>): void {
-    this.events.push({ name, ts: Date.now(), data });
-    if (this.events.length > 200) this.events.shift();
+    sdk.telemetry.track(name, data);
   }
 
-  getRecent(): ReadonlyArray<{ name: string; ts: number; data?: Record<string, unknown> }> {
-    return this.events;
+  getRecent(): ReadonlyArray<TelemetryEvent> {
+    return sdk.telemetry.getRecent();
   }
 }
