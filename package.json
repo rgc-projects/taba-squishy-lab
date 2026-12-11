@@ -20,7 +20,7 @@
     "deploy:dry": "npm run build && wrangler deploy --dry-run"
   },
   "dependencies": {
-    "@rgc/game-kit": "file:../rgc-game-kit",
+    "@rgc/game-kit": "github:rgc-projects/rgc-game-kit#v0.1.1",
     "three": "^0.172.0"
   },
   "devDependencies": {
