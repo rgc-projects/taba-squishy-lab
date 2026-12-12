@@ -47,6 +47,15 @@ describe('CrispyGlazeLayer', () => {
         sites.add(aLayer.getX(i));
         if (aRest.getW(i) === 0) seams.add(aLayer.getX(i));
       }
+      // Check every contour, including the ears, loaf shoulders and ganache,
+      // against the coating thickness with the same floor used by the bag.
+      expect(visibleIndices().every(i => {
+        const x = aRest.getX(i) + normal.getX(i) * style.thickness;
+        const y = Math.max(.025, aRest.getY(i) + normal.getY(i) * style.thickness);
+        const z = aRest.getZ(i) + normal.getZ(i) * style.thickness;
+        return Math.abs(position.getX(i) - x) < 1e-6 && Math.abs(position.getY(i) - y) < 1e-6
+          && Math.abs(position.getZ(i) - z) < 1e-6;
+      })).toBe(true);
       expect(sites.size).toBe(28);
       expect(seams).toEqual(sites);
       expect(pieces.count).toBe(0);

@@ -6,6 +6,7 @@ import { CrispyGlazeLayer } from '../src/render/meshes/CrispyGlazeLayer';
 import { IridescentBagMesh } from '../src/render/meshes/IridescentBagMesh';
 import { createSculptedToy } from '../src/render/meshes/SculptedToyFactory';
 import { SlimePoolRenderer } from '../src/render/meshes/SlimePoolRenderer';
+import { AddinInstancedLayer } from '../src/render/vfx/VfxBurstSystem';
 
 // Sample the actual two indexed triangles in each sheet, including the shared
 // perimeter. The product occupies the regular interior, outside rounded corners.
@@ -41,6 +42,11 @@ it.each(TOY_CATALOG.filter(t => t.shape !== 'slime_pool'))('encloses $id and its
   game.selectToy(toy.id);
   const data = createSculptedToy(toy);
   game.bindSculptMesh(data.restPositions, data.indices);
+  const inclusions = (['gold_leaf', 'dried_petals'] as const).map(kind => {
+    const addins = new AddinInstancedLayer();
+    addins.configure(kind, data, toy.id);
+    return addins;
+  });
   const { sculpt, shell } = game;
   const bag = new IridescentBagMesh();
   const layer = new CrispyGlazeLayer(data, shell, toy.bounds.y + .03, SHELL_STYLES[0]);
@@ -96,6 +102,15 @@ it.each(TOY_CATALOG.filter(t => t.shape !== 'slime_pool'))('encloses $id and its
       s.bottom = Math.min(s.bottom, result.bottom);
       s.failed += result.failed;
     }
+    // Without an outer shell to prop up the film, even the tips at the
+    // edges of a large suspended petal must stay inside both panels.
+    for (const addins of inclusions) {
+      addins.update(time);
+      const points = addins.inclusionPositions!;
+      bag.reset();
+      bag.update(sculpt, bounds, game.getActiveFingers(), 1, time, undefined, undefined, points);
+      expect(measure(bag, points).failed).toBe(0);
+    }
   }
   for (const s of stats) {
     expect(s.failed).toBe(0);
@@ -103,17 +118,21 @@ it.each(TOY_CATALOG.filter(t => t.shape !== 'slime_pool'))('encloses $id and its
     expect(s.bottom).toBeGreaterThan(.005);
   }
   bag.dispose();
+  for (const addins of inclusions) addins.dispose();
   layer.dispose();
   data.geometry.dispose();
 });
 
-it('wraps the bowl rim, live slime and cracking crust through a five-finger smash', () => {
+it.each(['star_charms', 'gold_leaf', 'dried_petals'] as const)(
+  'wraps the bowl rim, live slime, %s and cracking crust through a five-finger smash', addin => {
   const g = new GameEngine({ sandboxMode: true });
   g.selectToy('galaxy_slime');
   const pool = new SlimePoolRenderer(g), bag = new IridescentBagMesh();
   const layer = new CrispyGlazeLayer(pool.sheet, g.shell, .35, SHELL_STYLES[5]);
   const bounds = { minX: -1.76, maxX: 1.76, minY: 0, maxY: .94, minZ: -1.76, maxZ: 1.76 };
-  g.updateRecipe({ bagEnabled: true, shellEnabled: true, holdShape: true });
+  g.updateRecipe({ bagEnabled: true, shellEnabled: true, holdShape: true, addin });
+  const addins = new AddinInstancedLayer();
+  addins.configure(pool.suspendedAddin, pool.sheet);
   let pops = 0, crinkles = 0;
   g.bus.on('bubble:pop', () => pops++);
   g.bus.on('bag:crinkle', () => crinkles++);
@@ -125,7 +144,10 @@ it('wraps the bowl rim, live slime and cracking crust through a five-finger smas
     if (frame % 5) continue;
     pool.update(frame / 60, 1 / 60);
     layer.update(pool.sheet);
-    bag.update(pool.sheet, bounds, g.getActiveFingers(), 1, frame / 60, layer.coatingPositions, pool.lip);
+    addins.update(frame / 60);
+    const inclusions = addins.inclusionPositions;
+    bag.update(pool.sheet, bounds, g.getActiveFingers(), 1, frame / 60, layer.coatingPositions, pool.lip, inclusions);
+    if (inclusions) expect(measure(bag, inclusions).failed).toBe(0);
     for (const points of [pool.sheet.pos, layer.coatingPositions!, pool.lip]) {
       expect(measure(bag, points).top).toBeGreaterThan(.09);
     }
@@ -140,6 +162,7 @@ it('wraps the bowl rim, live slime and cracking crust through a five-finger smas
   g.stepFixed();
   expect(g.slimeField.height).toEqual(frozen);
   bag.dispose();
+  addins.dispose();
   layer.dispose();
   pool.dispose();
 });

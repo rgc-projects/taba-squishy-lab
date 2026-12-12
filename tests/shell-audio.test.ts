@@ -27,6 +27,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('leaves ASMR contact sounds on while silencing order fanfare in cinema mode', async () => {
+  const { ctx, audio, game, bus, platform } = setup();
+  await audio.unlock();
+  bus.emit('cinema:changed', { enabled: true });
+  bus.emit('order:completed', { def: game.progress.getCurrentOrderDef(), coins: 35 });
+  expect(ctx.samples).toHaveLength(0);
+  expect(platform.vibrate).not.toHaveBeenCalled();
+  bus.emit('bubble:pop', pop);
+  expect(ctx.samples.map(s => s.bank)).toEqual(['slime_pop']);
+  bus.emit('cinema:changed', { enabled: false });
+  game.deliverCustomerOrder();
+  expect(ctx.samples.map(s => s.bank)).toContain('tray_set');
+  audio.dispose();
+});
+
 it('retires active and scheduled sounds on mute, recoat and rapid toy replacement', async () => {
   const { ctx, audio, game, bus } = setup();
   await audio.unlock();

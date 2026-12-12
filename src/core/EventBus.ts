@@ -1,7 +1,7 @@
 import type {
   ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DiyRecipe, EngineTelemetry,
   GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
-  ShellAudioKind, ShellStyleId,
+  CustomerOrder, GachaResult, OrderDeliveryResult, ShellAudioKind, ShellStyleId, ShopItemDef, TutorialFlags,
 } from './types';
 
 interface ShellEvent {
@@ -25,6 +25,7 @@ interface TouchSound {
 export interface GameEventMap {
   'toy:changed': { toyId: ToyId };
   'mode:changed': { mode: StudioMode };
+  'cinema:changed': { enabled: boolean };
   'craft:step_changed': { step: CraftStep };
   'craft:pour_fx': { paletteId: string };
   'craft:sprinkle_fx': { addin: AddinKind };
@@ -55,6 +56,12 @@ export interface GameEventMap {
   'progress:level_up': { zenLevel: number; bonusCoins: number };
   'order:progress': { order: ActiveOrderState; def: CraftOrderDef };
   'order:completed': { def: CraftOrderDef; coins: number };
+  'shop:unlocked': { item: ShopItemDef };
+  'gacha:drawn': GachaResult;
+  'daily:claimed': { streak: number; lastClaimDay: string; rewardCoins: number; rewardZen: number };
+  'customer:updated': { order: CustomerOrder };
+  'customer:delivered': { order: CustomerOrder; result: OrderDeliveryResult };
+  'tutorial:updated': { tutorial: TutorialFlags };
   'settings:changed': { settings: GameSettings };
   'profile:changed': { profile: VisualProfileId };
   'tool:changed': { tool: InteractionTool };

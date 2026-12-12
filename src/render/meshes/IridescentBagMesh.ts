@@ -80,15 +80,18 @@ export class IridescentBagMesh {
   }
 
   update(sculpt: { pos: ArrayLike<number> }, b: SculptBounds, fingers: readonly FingerContact[],
-    crinkleEnergy: number, timeSec: number, coating?: ArrayLike<number>, lip?: ArrayLike<number>) {
+    crinkleEnergy: number, timeSec: number, coating?: ArrayLike<number>, lip?: ArrayLike<number>,
+    inclusions?: ArrayLike<number>) {
     const dt = Math.min(.1, Math.max(0, timeSec - this.lastTime));
     this.lastTime = timeSec;
     const cx = (b.maxX + b.minX) / 2, cz = (b.maxZ + b.minZ) / 2;
     // Keep all four support nodes inside the fully open panel (columns 2..46,
-    // rows 4..32), even at maximum stretch with the thickest coating.
+    // rows 4..32), even at maximum stretch with the thickest coating or
+    // a curled petal projecting tangentially over a ridge.
     const halfX = (b.maxX - b.minX) / 2, halfZ = (b.maxZ - b.minZ) / 2;
-    const rx = Math.max(halfX + .31, (halfX + .11) * W / (W - 4));
-    const rz = Math.max((halfZ + .28) * 1.2, (halfZ + .11) * H / (H - 8));
+    const margin = inclusions ? .16 : .11;
+    const rx = Math.max(halfX + .31, (halfX + margin) * W / (W - 4));
+    const rz = Math.max((halfZ + .28) * 1.2, (halfZ + margin) * H / (H - 8));
     const top = this.roof;
     top.fill(0);
     // Conservatively splat each vertex onto its four surrounding film nodes.
@@ -106,6 +109,7 @@ export class IridescentBagMesh {
     cover(sculpt.pos);
     if (coating) cover(coating);
     if (lip) cover(lip);
+    if (inclusions) cover(inclusions);
     // Limit local slope in both directions to bridge hollows under taut film.
     for (const step of [1, -1, stride, -stride]) {
       const drop = Math.abs(step) === 1 ? .245 : .32;

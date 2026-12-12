@@ -1,20 +1,23 @@
 import { SeededRng } from '@rgc/game-kit/core';
 import {
-  DEFAULT_SETTINGS, defaultRecipe, GLAZE_BY_ID, resolveMaterial, resolvePhysics, resolveShellStyle,
+  DEFAULT_SETTINGS, defaultRecipe, FINISH_BY_ID, GLAZE_BY_ID, resolveMaterial, resolvePhysics,
   savedRecipe, SHELL_BY_ID, TOY_BY_ID,
 } from './data/toys';
 import { EventBus } from './EventBus';
 import { FixedStepAccumulator } from './FixedStepAccumulator';
 import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
-import { pinchAxis, SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
+import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
+import { migrateSaveData } from './SaveData';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
+import { CustomerOrderSystem } from './systems/CustomerOrderSystem';
+import { EconomySystem } from './systems/EconomySystem';
 import { ProgressSystem } from './systems/ProgressSystem';
-import { PLATE_DIRS, ShellSystem } from './systems/ShellSystem';
+import { ShellSystem } from './systems/ShellSystem';
 import type {
   CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
-  SaveDataV2, ShowcaseCreation, ToyId, Vec3,
+  SaveDataV3, ShowcaseCreation, ToyId, TutorialFlags, UnlockCategory, Vec3,
 } from './types';
 
 export { DEFAULT_SETTINGS };
@@ -37,6 +40,10 @@ export class GameEngine {
   readonly bubbles = new BubbleSystem();
   readonly workshop: CraftWorkshopSystem;
   readonly progress = new ProgressSystem(this.bus);
+  readonly economy = new EconomySystem(this.bus);
+  readonly customerOrders: CustomerOrderSystem;
+  tutorial: TutorialFlags = { shellHintSeen: false, gestureHintSeen: false };
+  currentToySquishSec = 0;
   readonly accumulator = new FixedStepAccumulator();
 
   recipe = defaultRecipe('taba_paw');
@@ -44,19 +51,29 @@ export class GameEngine {
   tool: InteractionTool = this.settings.defaultTool;
   telemetry = idleTelemetry();
   paused = false;
-  sandboxMode: boolean;
+  private sandbox: boolean;
+  private readonly now: () => number;
+  private readonly boxRng: SeededRng;
   private timeSec = 0;
   private contacts = new Map<number, FingerContact>();
   private fingers: FingerContact[] = [];
   private pulls = new Map<number, { origin: Vec3; peak: number }>();
   private crinkleCooldown = 0;
-  private readonly frameLoad = new Float64Array(PLATE_DIRS.length);
 
   constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number } = {}) {
-    this.sandboxMode = options.sandboxMode ?? false;
-    const rng = new SeededRng(options.seed ?? 17);
+    this.sandbox = options.sandboxMode ?? false;
+    const seed = options.seed ?? 17;
+    const rng = new SeededRng(seed), orders = new SeededRng(`orders:${seed}`);
+    this.boxRng = new SeededRng(`boxes:${seed}`);
+    this.now = options.now ?? (() => Math.round(this.timeSec * 1000));
     this.shell = new ShellSystem(() => rng.next());
-    this.workshop = new CraftWorkshopSystem(this.bus, options.now ?? (() => Math.round(this.timeSec * 1000)));
+    this.workshop = new CraftWorkshopSystem(this.bus, this.now);
+    this.customerOrders = new CustomerOrderSystem(this.bus, this.economy, orders);
+    this.bus.on('gacha:drawn', ({ bonusCoins, bonusZen }) => this.progress.grantReward(bonusCoins, bonusZen));
+    this.bus.on('customer:delivered', ({ result }) => {
+      this.currentToySquishSec = 0;
+      if (!this.sandboxMode) this.progress.grantReward(result.rewardCoins, result.rewardZen);
+    });
     this.bus.on('shell:shatter', () => {
       if (!this.sandboxMode) this.progress.recordShellShatter(this.selectedToyId);
     });
@@ -72,6 +89,15 @@ export class GameEngine {
     this.replaceRecipe(this.recipe);
   }
 
+  get sandboxMode() { return this.sandbox; }
+  set sandboxMode(enabled: boolean) {
+    this.sandbox = enabled;
+    if (enabled) return;
+    if (!this.economy.canUseRecipe(this.recipe, false)) this.selectToy('taba_paw');
+    if (!this.economy.isUnlocked('theme', this.settings.visualProfile)) {
+      this.updateSettings({ visualProfile: DEFAULT_SETTINGS.visualProfile });
+    }
+  }
   get selectedToyId() { return this.recipe.toyId; }
   get mode() { return this.workshop.mode; }
   get craftStep() { return this.workshop.step; }
@@ -89,6 +115,7 @@ export class GameEngine {
   }
 
   private replaceRecipe(recipe: DiyRecipe): void {
+    this.currentToySquishSec = 0;
     this.recipe = recipe;
     this.shell.bounds = this.getCurrentToy().bounds;
     const mesh = ellipsoid(this.getCurrentToy().bounds);
@@ -109,19 +136,25 @@ export class GameEngine {
     this.bus.emit('diy:updated', { recipe: { ...this.recipe } });
   }
 
-  selectToy(toyId: ToyId): void {
+  selectToy(toyId: ToyId): boolean {
+    if (!this.economy.canUse('toy', toyId, this.sandboxMode)) return false;
     this.workshop.detach();
     this.replaceRecipe(defaultRecipe(toyId));
+    return true;
   }
 
   updateRecipe(patch: Partial<DiyRecipe>): void {
     const before = this.recipe;
-    const changingToy = patch.toyId !== undefined && patch.toyId !== before.toyId;
-    const base = changingToy ? defaultRecipe(patch.toyId!) : before;
-    const after = { ...base, ...patch };
-    if (!Object.hasOwn(GLAZE_BY_ID, after.paletteId)) after.paletteId = base.paletteId;
+    const toyId = patch.toyId && this.economy.canUse('toy', patch.toyId, this.sandboxMode) ? patch.toyId : before.toyId;
+    const changingToy = toyId !== before.toyId;
+    const base = changingToy ? defaultRecipe(toyId) : before;
+    const after = { ...base, ...patch, toyId };
+    if (!this.economy.canUse('palette', after.paletteId, this.sandboxMode)) after.paletteId = base.paletteId;
+    if (!this.economy.canUse('addin', after.addin, this.sandboxMode)) after.addin = base.addin;
+    if (!Object.hasOwn(FINISH_BY_ID, after.finish)) after.finish = base.finish;
     if (!Object.hasOwn(SHELL_BY_ID, after.shellStyle)) after.shellStyle = base.shellStyle;
     after.softnessBias = Number.isFinite(after.softnessBias) ? limit(after.softnessBias, -.5, .5) : 0;
+    if ((Object.keys(patch) as (keyof DiyRecipe)[]).every(key => before[key] === after[key])) return;
     if (changingToy) {
       this.replaceRecipe(after);
     } else {
@@ -171,9 +204,7 @@ export class GameEngine {
     this.workshop.exitCraftMode();
   }
 
-  setCraftStep(step: CraftStep): void {
-    this.workshop.setCraftStep(step);
-  }
+  setCraftStep(step: CraftStep): void { this.workshop.setCraftStep(step); }
 
   completeCraftToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation | null {
     return this.workshop.complete(this.recipe, name, thumbnail);
@@ -184,20 +215,15 @@ export class GameEngine {
   }
 
   loadShowcaseCreation(id: string): boolean {
-    const recipe = this.workshop.load(id);
+    const recipe = this.workshop.load(id, r => this.economy.canUseRecipe(r, this.sandboxMode));
     if (!recipe) return false;
     this.exitCraftMode();
     this.replaceRecipe(recipe);
     return true;
   }
 
-  renameShowcaseCreation(id: string, name: string): boolean {
-    return this.workshop.rename(id, name);
-  }
-
-  deleteShowcaseCreation(id: string): boolean {
-    return this.workshop.delete(id);
-  }
+  renameShowcaseCreation(id: string, name: string): boolean { return this.workshop.rename(id, name); }
+  deleteShowcaseCreation(id: string): boolean { return this.workshop.delete(id); }
 
   setTool(tool: InteractionTool): void {
     this.clearAllFingers();
@@ -208,6 +234,9 @@ export class GameEngine {
   updateSettings(patch: Partial<GameSettings>): void {
     const previous = this.settings.visualProfile;
     this.settings = { ...this.settings, ...patch };
+    if (!this.economy.canUse('theme', this.settings.visualProfile, this.sandboxMode)) {
+      this.settings.visualProfile = this.economy.isUnlocked('theme', previous) ? previous : DEFAULT_SETTINGS.visualProfile;
+    }
     if (patch.defaultTool) this.setTool(patch.defaultTool);
     if (previous !== this.settings.visualProfile) {
       this.bus.emit('profile:changed', { profile: this.settings.visualProfile });
@@ -220,19 +249,9 @@ export class GameEngine {
       audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.getIntactRatio() };
   }
 
-  private shellCenter() {
-    return { x: 0, y: this.getCurrentToy().bounds.y + .03, z: 0 };
-  }
-
   private tap(pos: Vec3, pressure: number) {
-    const shellContact = this.shell.enabled && this.shell.getShatteredRatio() < 1;
-    let intensity = pressure;
-    if (shellContact) {
-      const center = this.shellCenter();
-      if (this.shell.getLocalResistance(pos, center) > .26) intensity *= .18;
-      this.shell.applyTap(pos, center, pressure, this.bus);
-    }
-    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity, shellContact });
+    const tap = this.shell.tapSurface(pos, pressure, this.bus);
+    this.bus.emit('squish:impulse', { ...this.sound(pos), ...tap });
   }
 
   private startPull(f: FingerContact): void {
@@ -319,24 +338,7 @@ export class GameEngine {
     const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
     const fingers = this.fingers;
     this.shell.stepShards(dt);
-    let effectiveFingers = fingers;
-    let fingerSpeed = 0;
-    const center = this.shell.enabled && fingers.length ? this.shellCenter() : null;
-    const pinch = center && fingers.length > 1 ? pinchAxis(fingers).strength : 0;
-    if (center) this.frameLoad.fill(0);
-    for (const f of fingers) {
-      const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
-      if (!Number.isFinite(speed)) continue;
-      fingerSpeed = Math.max(fingerSpeed, speed);
-      if (center) this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus, pinch, this.frameLoad);
-    }
-    if (center) {
-      effectiveFingers = fingers.map(f => {
-        if (!fluid && f.mode !== 'knead') return f;
-        const resistance = this.shell.getLocalResistance(f.pos, center);
-        return { ...f, pressure: f.pressure * (1 - resistance * .60) };
-      });
-    }
+    const { fingerSpeed, effectiveFingers } = this.shell.stepContacts(fingers, !!fluid, dt, this.bus);
     const metrics = fluid ? fluid.step(dt, effectiveFingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
     const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
     this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
@@ -348,6 +350,7 @@ export class GameEngine {
     };
     this.crinkleCooldown -= dt;
     if (fingers.length && strainEnergy > .01) {
+      this.currentToySquishSec += dt;
       const kneading = fingers.some(f => f.mode === 'knead' && f.pressure > .05);
       if (!this.sandboxMode) this.progress.recordSquish(dt, this.recipe, strainEnergy, kneading);
       if (this.recipe.bagEnabled && this.crinkleCooldown <= 0
@@ -359,20 +362,52 @@ export class GameEngine {
     this.bus.emit('squish:strain', { ...this.telemetry, ...this.sound(contactPos), addin: this.recipe.addin });
   }
 
-  hydrateSave(save: SaveDataV2): void {
-    this.exitCraftMode();
-    // Cloud V2 snapshots can bypass local store migration.
-    const normalize = (recipe: SaveDataV2['activeRecipe']) =>
-      ({ ...recipe, shellStyle: resolveShellStyle(recipe.toyId, recipe.shellStyle) });
-    this.workshop.hydrate(save.showcase.map(item => ({ ...item, recipe: normalize(item.recipe) })));
-    this.progress.hydrate(save);
-    this.updateSettings(save.settings);
-    this.replaceRecipe({ ...normalize(save.activeRecipe), customImageDataUrl: null });
+  buyShopItem(category: UnlockCategory, id: string) {
+    return this.economy.buyItem(category, id, this.progress.coins, cost => this.progress.spendCoins(cost));
   }
 
-  exportSave(): SaveDataV2 {
+  drawBlindBox() {
+    return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next());
+  }
+
+  private todayKey() { return new Date(this.now()).toISOString().slice(0, 10); }
+  getDailyState() { return this.economy.getDailyState(this.todayKey()); }
+
+  claimDailyCheckIn(todayKey = this.todayKey()) {
+    return this.economy.claimDailyReward(todayKey, c => this.progress.grantCoins(c), z => this.progress.addZen(z));
+  }
+
+  deliverCustomerOrder() {
+    return this.customerOrders.evaluateDelivery(this.recipe, this.currentToySquishSec, this.shell.getShatteredCount());
+  }
+
+  skipCustomerOrder() { return this.customerOrders.skipOrder(); }
+
+  markTutorialSeen(flag: keyof TutorialFlags): void {
+    if (this.tutorial[flag]) return;
+    this.tutorial[flag] = true;
+    this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
+  }
+
+  hydrateSave(raw: unknown): void {
+    const save = migrateSaveData(raw);
+    this.exitCraftMode();
+    this.economy.hydrate(save.unlockedKeys, save.daily);
+    this.customerOrders.hydrate(save.customerCompletedCount);
+    this.tutorial = save.tutorial;
+    this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
+    this.workshop.hydrate(save.showcase);
+    this.progress.hydrate(save);
+    this.updateSettings(save.settings);
+    this.replaceRecipe(this.economy.canUseRecipe(save.activeRecipe, this.sandboxMode)
+      ? { ...save.activeRecipe, customImageDataUrl: null } : defaultRecipe('taba_paw'));
+  }
+
+  exportSave(): SaveDataV3 {
     const p = this.progress;
-    return { schemaVersion: 2, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
+    return { schemaVersion: 3, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
+      unlockedKeys: [...this.economy.unlockedKeys], daily: { ...this.economy.daily },
+      customerCompletedCount: this.customerOrders.completedCount, tutorial: { ...this.tutorial },
       stats: { ...p.stats }, completedOrderIds: [...p.completedOrderIds], activeOrderIndex: p.activeOrderIndex,
       activeRecipe: savedRecipe(this.recipe), showcase: this.showcase, settings: { ...this.settings } };
   }

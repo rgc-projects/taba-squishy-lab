@@ -224,7 +224,8 @@ describe('Shell and bubble systems', () => {
       'amber_tanghulu', 'frosted_icing', 'galaxy_crystal']);
     for (const style of SHELL_STYLES) expect(SHELL_BY_ID[style.id]).toBe(style);
     expect(TOY_CATALOG.map(t => t.defaultShellStyle)).toEqual(['dark_chocolate', 'amber_tanghulu',
-      'amber_tanghulu', 'galaxy_crystal', 'strawberry_choco', 'dark_chocolate']);
+      'amber_tanghulu', 'galaxy_crystal', 'strawberry_choco', 'dark_chocolate',
+      'frosted_icing', 'strawberry_choco', 'galaxy_crystal']);
   });
 
   it('recoats on flavor changes and carries the coating through crack and shatter', () => {
@@ -592,20 +593,22 @@ describe('Headless timing, events and persistence', () => {
     expect(steps).toBe(60);
   });
 
-  it('round-trips SQ2 recipes across the catalog and detects corruption', () => {
-    expect([TOY_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, ADDIN_CATALOG].map(a => a.length)).toEqual([6, 10, 4, 5]);
+  it('round-trips SQ3 recipes across the catalog and detects corruption', () => {
+    expect([TOY_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, ADDIN_CATALOG].map(a => a.length)).toEqual([9, 14, 4, 7]);
     const game = play();
+    game.progress.coins = 500;
     for (const [i, toy] of TOY_CATALOG.entries()) {
-      game.selectToy(toy.id);
-      game.updateRecipe({ shellStyle: SHELL_STYLES[i].id, shellEnabled: true });
+      if (toy.unlockCost) expect(game.buyShopItem('toy', toy.id)).toBe(true);
+      expect(game.selectToy(toy.id)).toBe(true);
+      game.updateRecipe({ shellStyle: SHELL_STYLES[i % SHELL_STYLES.length].id, shellEnabled: true });
       game.saveCurrentToShowcase();
     }
     const save = game.exportSave();
     save.zenPoints = 53.375;
     const code = encodeSaveCode(save);
-    expect(code.startsWith('SQ2:')).toBe(true);
+    expect(code.startsWith('SQ3:')).toBe(true);
     expect(decodeSaveCode(code)).toEqual(save);
-    for (const bad of ['', 'SQ2:broken', code.slice(0, -9), code.replace('SQ2', 'SQ1'), code + '!']) {
+    for (const bad of ['', 'SQ2:broken', 'SQ3:broken', code.slice(0, -9), code.replace('SQ3', 'SQ1'), code + '!']) {
       expect(decodeSaveCode(bad)).toBeNull();
     }
   });
@@ -615,7 +618,7 @@ describe('Headless timing, events and persistence', () => {
     const item = game.saveCurrentToShowcase();
     game.selectToy('crystal_berry');
     const save = game.exportSave();
-    const raw = { ...save, activeRecipe: { ...save.activeRecipe, shellStyle },
+    const raw = { ...save, schemaVersion: 2, activeRecipe: { ...save.activeRecipe, shellStyle },
       showcase: [{ ...item, recipe: { ...item.recipe, shellStyle } }] };
     expect(decodeSaveCode(encodeRaw(raw, 'SQ2'))).toEqual(save);
   });

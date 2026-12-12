@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { ToyDefinition, ToyMaterialPreset } from '../../core/types';
+import { bunny, macaronMesh, Sample, toast } from './SculptedMoldProfiles';
 
 export interface SculptedToyMeshData {
   geometry: T.BufferGeometry;
@@ -16,24 +17,6 @@ const floor = .025000001;
 const dome = (q: number) => pow(Math.max(0, 1 - q), .65);
 const softMax = (a: number, b: number, k: number) =>
   Math.max(a, b) + Math.max(0, k - abs(a - b)) ** 2 / (4 * k);
-
-// Each sample stores its pigment mixture independently of the current palette.
-class Sample {
-  x = 0;
-  y = 0;
-  z = 0;
-  accent = 0;
-  milk = 0;
-  value = 1;
-  paint = new T.Color();
-  mix = 0;
-  gloss = 0;
-
-  tint(color: number, mix: number) {
-    this.paint.setHex(color);
-    this.mix = mix;
-  }
-}
 
 // Solve the radial intersection with a union of soft ellipses. Opposite
 // hemispheres use identical outlines, including the valleys between toes.
@@ -159,7 +142,7 @@ function waffle(s: Sample, x: number, y: number, z: number) {
   s.gloss = layer;
 }
 
-const models = { cat_paw: paw, pudding, berry, cloud_bear: bear, waffle };
+const models = { cat_paw: paw, pudding, berry, cloud_bear: bear, waffle, toast, bunny };
 
 // Integer lattice IDs weld all twelve edges and eight corners of a cube.
 // Cyclic face axes preserve outward winding before the equal-area sphere map.
@@ -191,27 +174,45 @@ function manifold(n: number, visit: (x: number, y: number, z: number) => void) {
   return new Uint16Array(triangles);
 }
 
-export function createSculptedToy(toy: ToyDefinition, preset = toy.material): SculptedToyMeshData {
-  const shape = toy.shape;
+function sculpt(shape: ToyDefinition['shape'], samples: Sample[]) {
   if (shape === 'slime_pool') throw new Error('Slime requires the masked fluid grid');
-  const model = models[shape], b = toy.bounds, n = shape === 'waffle' ? 48 : 44;
-  const vertexCount = 6 * n * n + 2;
-  const restPositions = new Float32Array(vertexCount * 3), baseColors = new Float32Array(vertexCount * 3);
-  const uv = new Float32Array(vertexCount * 2), details = new Float32Array(vertexCount * 2);
-  const samples: Sample[] = [];
+  if (shape === 'macaron') return macaronMesh(samples);
+  const model = models[shape], square = shape === 'waffle' || shape === 'toast';
   function sphere(a: number, v: number, w: number) {
     return a * sqrt(1 - (v * v + w * w) * .5 + v * v * w * w / 3);
   }
-  const indices = manifold(n, (x, y, z) => {
-    const s = new Sample(), i = samples.length;
-    if (shape === 'waffle') model(s, x, y, z);
+  const indices = manifold(square || shape === 'bunny' ? 48 : 44, (x, y, z) => {
+    const s = new Sample();
+    if (square) model(s, x, y, z);
     else model(s, sphere(x, y, z), sphere(y, z, x), sphere(z, x, y));
+    samples.push(s);
+  });
+  // The cheek pads and loaf shoulders shift the sampled extrema off-axis.
+  if (shape === 'toast' || shape === 'bunny') {
+    const box = new T.Box3(), point = new T.Vector3();
+    for (const s of samples) box.expandByPoint(point.set(s.x, s.y, s.z));
+    const center = box.getCenter(point);
+    for (const s of samples) {
+      s.x = (s.x - center.x) / (box.max.x - center.x);
+      s.y /= box.max.y;
+      s.z = (s.z - center.z) / (box.max.z - center.z);
+    }
+  }
+  return indices;
+}
+
+export function createSculptedToy(toy: ToyDefinition, preset = toy.material): SculptedToyMeshData {
+  const { shape, bounds: b } = toy;
+  const samples: Sample[] = [];
+  const indices = sculpt(shape, samples), vertexCount = samples.length;
+  const restPositions = new Float32Array(vertexCount * 3), baseColors = new Float32Array(vertexCount * 3);
+  const uv = new Float32Array(vertexCount * 2), details = new Float32Array(vertexCount * 2);
+  const front = shape === 'cloud_bear' || shape === 'bunny';
+  samples.forEach((s, i) => {
     const px = s.x * b.x, py = floor + s.y * b.y * 2, pz = s.z * b.z;
     restPositions.set([px, py, pz], i * 3);
-    const front = shape === 'cloud_bear';
     uv.set([.5 + px / 2.48, .5 + (front ? py - 1.04 : -pz) / 2.48], i * 2);
     details.set([smooth(front ? s.z : s.y, .18, .58), s.gloss], i * 2);
-    samples.push(s);
   });
   const geometry = new T.BufferGeometry();
   geometry.setIndex(new T.BufferAttribute(indices, 1));
@@ -236,38 +237,4 @@ export function createSculptedToy(toy: ToyDefinition, preset = toy.material): Sc
   return { geometry, restPositions, indices, vertexCount, baseColors, recolor };
 }
 
-export function createDefaultBearFaceTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 1024;
-  const c = canvas.getContext('2d')!;
-  const oval = (x: number, y: number, w: number, h: number, fill: string | CanvasGradient) => {
-    c.fillStyle = fill;
-    c.beginPath();
-    c.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
-    c.fill();
-  };
-  for (const sign of [-1, 1]) {
-    const x = 512 + sign * 188, blush = 512 + sign * 269;
-    const g = c.createRadialGradient(blush, 557, 6, blush, 557, 95);
-    g.addColorStop(0, '#ff827cbd');
-    g.addColorStop(1, '#ff9f9700');
-    oval(blush, 557, 96, 64, g);
-    oval(x, 446, 39, 49, '#3c2022');
-    oval(x, 465, 26, 18, '#6f3b2e');
-    oval(x - 11, 426, 13, 15, '#ffffff');
-    oval(x + 14, 452, 7, 7, '#ffefda');
-    c.strokeStyle = '#632f25';
-    c.lineWidth = 14;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(512, 519);
-    c.bezierCurveTo(512, 570, 512 + sign * 67, 574, 512 + sign * 73, 531);
-    c.stroke();
-  }
-  oval(512, 501, 37, 25, '#87401f');
-  oval(501, 493, 12, 6, '#ffd6b6');
-  const map = new T.CanvasTexture(canvas);
-  map.colorSpace = T.SRGBColorSpace;
-  map.anisotropy = 4;
-  return map;
-}
+export { createDefaultBearFaceTexture, createDefaultBunnyFaceTexture } from './FaceTextures';

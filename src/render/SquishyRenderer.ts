@@ -7,7 +7,9 @@ import { SquishyMaterialLibrary, applyToyMaterial } from './materials/SquishyMat
 import { CrispyGlazeLayer } from './meshes/CrispyGlazeLayer';
 import { IridescentBagMesh } from './meshes/IridescentBagMesh';
 import { SlimePoolRenderer } from './meshes/SlimePoolRenderer';
-import { createDefaultBearFaceTexture, createSculptedToy, type SculptedToyMeshData } from './meshes/SculptedToyFactory';
+import {
+  createDefaultBearFaceTexture, createDefaultBunnyFaceTexture, createSculptedToy, type SculptedToyMeshData,
+} from './meshes/SculptedToyFactory';
 import { VISUAL_PROFILES } from './profiles/VisualProfileRegistry';
 import { VfxBurstSystem } from './vfx/VfxBurstSystem';
 
@@ -52,6 +54,7 @@ export class SquishyRenderer {
   private readonly input: InteractionController;
   private readonly off: (() => void)[];
   private readonly face = createDefaultBearFaceTexture();
+  private readonly bunnyFace = createDefaultBunnyFaceTexture();
   private toy?: T.Mesh<T.BufferGeometry,T.MeshPhysicalMaterial>;
   private data?: SculptedToyMeshData;
   private glaze?: CrispyGlazeLayer;
@@ -122,7 +125,8 @@ export class SquishyRenderer {
       this.scene.add(mesh);
       this.palette = this.engine.recipe.paletteId;
     }
-    const pitch = { cat_paw: 1.04, cloud_bear: .39, waffle: .96, pudding: .64, berry: .61, slime_pool: 1.08 };
+    const pitch = { cat_paw: 1.04, cloud_bear: .39, waffle: .96, pudding: .64, berry: .61, slime_pool: 1.08,
+      toast: .96, macaron: .47, bunny: .35 };
     this.input.frame(toy.shape === 'slime_pool' ? .41 : toy.bounds.y * .86, pitch[toy.shape], 6.8);
     this.refreshAppearance();
     this.sync(0);
@@ -137,13 +141,14 @@ export class SquishyRenderer {
     if (!this.bag.mesh.visible) this.bag.reset();
     if (!this.data) {
       this.pool.refreshAppearance();
+      this.vfx.addins.configure(this.pool.suspendedAddin, this.pool.sheet);
     } else {
       if (this.palette !== recipe.paletteId) {
         this.data.recolor(this.engine.getMaterialPreset());
         this.palette = recipe.paletteId;
       }
       this.applySurface();
-      this.vfx.addins.configure(recipe.addin,this.data);
+      this.vfx.addins.configure(recipe.addin, this.data, recipe.toyId);
     }
     const style = SHELL_BY_ID[recipe.shellStyle];
     if (recipe.shellEnabled && !this.glaze) {
@@ -157,7 +162,8 @@ export class SquishyRenderer {
   }
 
   private applySurface() {
-    const map = this.photo ?? (this.engine.selectedToyId === 'cloud_bear' ? this.face : null);
+    const toy = this.engine.selectedToyId;
+    const map = this.photo ?? (toy === 'cloud_bear' ? this.face : toy === 'jelly_bunny' ? this.bunnyFace : null);
     applyToyMaterial(this.library.material, this.engine.getMaterialPreset(), this.engine.recipe, map);
   }
 
@@ -186,16 +192,21 @@ export class SquishyRenderer {
     }, undefined, () => { /* Keep the palette or default face if the image is invalid. */ });
   }
 
-  resize(): void {
+  resize(zen = false): void {
     if (this.disposed) return;
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
     const high = this.engine.settings.highQuality;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25));
     this.renderer.transmissionResolutionScale = high ? .85 : .5;
     this.renderer.setSize(w,h,false);
-    // Reserve lower space for the dock while keeping a minimum horizontal span in portrait.
-    this.camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(.37, .356 * h / w)));
-    this.camera.setViewOffset(w,h,0,Math.round(h * (w < h ? .089 : .052)),w,h);
+    // A centered camera needs room for the near seal on the widest bag.
+    // Without packaging we can move closer while retaining the full silhouette.
+    const span = !zen ? Math.max(.37, .356 * h / w) : this.bag.mesh.visible
+      ? Math.max(.41, .36 * h / w) : Math.max(.325, .296 * h / w);
+    this.camera.fov = T.MathUtils.radToDeg(2 * Math.atan(span));
+    this.camera.aspect = w / h;
+    if (zen) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w,h,0,Math.round(h * (w < h ? .089 : .052)),w,h);
   }
 
   private sync(dt: number) {
@@ -214,13 +225,13 @@ export class SquishyRenderer {
     }
     const surface = this.data ? sculpt : this.pool.sheet;
     this.glaze?.update(surface);
+    this.vfx.update(this.time,dt);
     if (this.bag.mesh.visible) {
       this.bag.update(surface,bounds,this.engine.getActiveFingers(),this.crinkle,this.time,
-        this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip);
+        this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip, this.vfx.addins.inclusionPositions);
     }
     this.crinkle *= Math.exp(-8 * dt);
     this.stage.updateContactShadow(bounds);
-    this.vfx.update(this.time,dt);
   }
 
   sampleInput(dtSec: number) {
@@ -299,6 +310,7 @@ export class SquishyRenderer {
     this.vfx.dispose();
     this.library.dispose();
     this.face.dispose();
+    this.bunnyFace.dispose();
     this.photo?.dispose();
     this.renderer.domElement.remove();
     this.renderer.dispose();

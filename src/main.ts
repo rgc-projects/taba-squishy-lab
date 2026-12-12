@@ -5,7 +5,7 @@ import './ui/styles/modals.css';
 
 import { sdk } from 'virtual:rgc-sdk';
 import { GameEngine } from './core/GameEngine';
-import type { SaveDataV2 } from './core/types';
+import type { SaveDataV3 } from './core/types';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
 import { Telemetry } from './platform/Telemetry';
@@ -15,6 +15,7 @@ import { VISUAL_PROFILES } from './render/profiles/VisualProfileRegistry';
 import { CraftWorkshopDrawer } from './ui/CraftWorkshopDrawer';
 import { HudView } from './ui/HudView';
 import { SettingsModal } from './ui/SettingsModal';
+import { ShopGachaModal } from './ui/ShopGachaModal';
 import { ShowcaseModal } from './ui/ShowcaseModal';
 import { SplashView } from './ui/SplashView';
 
@@ -41,8 +42,11 @@ function syncTheme() {
 syncTheme();
 engine.bus.on('profile:changed', syncTheme);
 
-const showcase = new ShowcaseModal(app, engine);
+const shop = new ShopGachaModal(app, engine);
+const onLocked = () => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁');
+const showcase = new ShowcaseModal(app, engine, onLocked);
 const settings = new SettingsModal(app, engine, {
+  onLocked,
   onSaveNow: save,
   onResetSave: () => restore(store.reset()),
   onImportSave: code => {
@@ -52,6 +56,8 @@ const settings = new SettingsModal(app, engine, {
   },
 });
 const hud = new HudView(app, engine, {
+  onLocked,
+  onOpenShop: () => shop.open(),
   onUserGesture: unlock,
   onToggleCraft: () => engine.mode === 'craft' ? engine.exitCraftMode() : engine.enterCraftMode(),
   onOpenShowcase: () => showcase.open(),
@@ -62,24 +68,26 @@ const hud = new HudView(app, engine, {
   },
 });
 const drawer = new CraftWorkshopDrawer(app, engine, {
+  onLocked,
   showToast: message => hud.showToast(message),
   onCompleteCraft: name => engine.completeCraftToShowcase(name, renderer.captureThumbnail()),
 });
 
 let welcome = true;
-hud.root.inert = true;
 const splash = new SplashView(app, unlock, () => {
   welcome = false;
-  hud.root.inert = false;
-  frameStudio();
   telemetry.track('session_start');
+  // The welcome bounce is not the player's first gesture.
   engine.pokeCenter(.65);
+  hud.start();
+  frameStudio();
 });
 
 // Use the clear band between the controls. The bag extends farther below the
 // camera target than above it. Adjusting the FOV keeps thumbnail zoom independent.
 function frameStudio() {
-  renderer.resize();
+  renderer.resize(hud.isZen);
+  if (hud.isZen) return;
   const w = stage.clientWidth, h = stage.clientHeight;
   if (!w || !h) return;
   const lower = welcome ? splash.root.querySelector<HTMLElement>('.splash-card')! :
@@ -93,20 +101,27 @@ function frameStudio() {
   camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .44), w, h);
 }
 frameStudio();
-// The flavor strip changes the available play area even without a resize.
-new ResizeObserver(frameStudio).observe(hud.root.querySelector('.hud-bottom')!);
+// The order switcher and flavor strip can change the clear band without a window resize.
+const studioObserver = new ResizeObserver(frameStudio);
+studioObserver.observe(hud.root.querySelector('.hud-top')!);
+studioObserver.observe(hud.root.querySelector('.hud-bottom')!);
 engine.bus.on('mode:changed', frameStudio);
+engine.bus.on('cinema:changed', ({ enabled }) => {
+  drawer.root.inert = enabled;
+  frameStudio();
+});
 engine.bus.on('settings:changed', frameStudio);
 window.addEventListener('resize', frameStudio);
 
 function save() { store.save(engine.exportSave()); }
 let restoring = false;
-function restore(data: SaveDataV2) {
+function restore(data: SaveDataV3) {
   restoring = true;
   try {
     engine.hydrateSave(data);
     hud.syncAll();
     settings.sync();
+    shop.sync();
     save();
   } finally { restoring = false; }
 }
@@ -116,10 +131,23 @@ void sdk.init().then(() => {
   return cloudSync.pullAndMerge();
 }).catch(() => telemetry.track('sync_unavailable'));
 
-// Hydration publishes the gallery before the rest of the save has been restored.
-engine.bus.on('showcase:updated', () => { if (!restoring) save(); });
+// Never persist a partial snapshot while hydration publishes events.
+for (const event of ['showcase:updated', 'shop:unlocked', 'daily:claimed', 'gacha:drawn',
+  'customer:delivered', 'tutorial:updated'] as const) {
+  engine.bus.on(event, () => { if (!restoring) save(); });
+}
 engine.bus.on('craft:completed', save);
+let day = Math.floor(Date.now() / 86_400_000);
+function refreshDay() {
+  const current = Math.floor(Date.now() / 86_400_000);
+  if (current === day) return;
+  day = current;
+  hud.syncBadge();
+  if (shop.isOpen()) shop.sync();
+}
+document.addEventListener('visibilitychange', refreshDay);
 window.setInterval(() => {
+  refreshDay();
   save();
   cloudSync.markDirty();
   void cloudSync.push();
@@ -129,8 +157,10 @@ window.addEventListener('keydown', event => {
   if (welcome || event.isComposing) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    if (settings.isOpen()) settings.close();
+    if (shop.isOpen()) shop.close();
+    else if (settings.isOpen()) settings.close();
     else if (showcase.isOpen()) showcase.close();
+    else if (hud.isZen) hud.setZen(false);
     else engine.exitCraftMode();
   } else if (event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey
     && !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]'))) {

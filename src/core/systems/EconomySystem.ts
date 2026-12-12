@@ -1,0 +1,144 @@
+import { ADDIN_CATALOG, GLAZE_PALETTES, TOY_CATALOG, UNLOCKABLE_THEMES } from '../data/toys';
+import { EventBus } from '../EventBus';
+import type {
+  DailyCheckInState, GachaResult, SaveDataV3, SavedRecipe, ShopItemDef, UnlockCategory, UnlockKey, VisualProfileId,
+} from '../types';
+
+export const BLIND_BOX_COST = 85;
+export const DAILY_REWARDS = [40, 55, 70, 90, 110, 140, 200] as const;
+const DAILY_ZEN = [4, 5, 6, 8, 10, 12, 15] as const;
+const THEME_NAMES: Record<VisualProfileId, string> = {
+  cream_atelier: '奶油手作台', sakura_patisserie: '樱花甜品屋', midnight_lofi: '深夜治愈棚',
+};
+
+type CatalogEntry = Omit<ShopItemDef, 'unlocked'>;
+type SpendCoins = (amount: number) => void | boolean;
+type Daily = SaveDataV3['daily'];
+
+function entry(category: UnlockCategory, id: string, name: string, cost = 0): CatalogEntry {
+  return { key: `${category}:${id}`, category, id, name, cost,
+    rarity: !cost ? 'classic' : category === 'palette' ? 'limited' : 'rare' };
+}
+
+const CATALOG = [
+  ...TOY_CATALOG.map(t => entry('toy', t.id, t.name, t.unlockCost)),
+  ...GLAZE_PALETTES.map(p => entry('palette', p.id, p.name, p.unlockCost)),
+  ...ADDIN_CATALOG.map(a => entry('addin', a.id, a.name, a.unlockCost)),
+  ...Object.entries(UNLOCKABLE_THEMES).map(([id, cost]) =>
+    entry('theme', id, THEME_NAMES[id as VisualProfileId], cost)),
+];
+const BY_KEY = new Map(CATALOG.map(item => [item.key, item]));
+const FREE_KEYS = CATALOG.filter(item => !item.cost).map(item => item.key);
+
+export function normalizeUnlockKeys(keys: readonly string[]): UnlockKey[] {
+  return [...new Set([...FREE_KEYS, ...keys.filter(key => BY_KEY.has(key))])];
+}
+
+// UTC midnight keeps adjacent calendar dates one day apart, even across daylight-saving changes.
+function dayNumber(key: unknown): number {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return NaN;
+  const time = Date.parse(key + 'T00:00:00Z');
+  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== key) return NaN;
+  return time / 86_400_000;
+}
+
+export function normalizeDaily({ streak, lastClaimDay }: { streak?: unknown; lastClaimDay?: unknown }): Daily {
+  if (typeof lastClaimDay !== 'string' || !Number.isFinite(dayNumber(lastClaimDay))) {
+    return { streak: 0, lastClaimDay: null };
+  }
+  const valid = typeof streak === 'number' && Number.isInteger(streak) && streak >= 1 && streak <= DAILY_REWARDS.length;
+  return { streak: valid ? streak : 1, lastClaimDay };
+}
+
+function drawWeight(item: CatalogEntry): number {
+  return item.category === 'toy' ? 3 : 4;
+}
+
+export class EconomySystem {
+  readonly unlockedKeys = new Set<UnlockKey>(FREE_KEYS);
+  daily: Daily = { streak: 0, lastClaimDay: null };
+  private spending = false;
+
+  constructor(private readonly bus = new EventBus()) {}
+
+  hydrate(unlockedKeys: readonly string[], daily: Daily): void {
+    this.unlockedKeys.clear();
+    for (const key of normalizeUnlockKeys(unlockedKeys)) this.unlockedKeys.add(key);
+    this.daily = normalizeDaily(daily);
+  }
+
+  isUnlocked(category: UnlockCategory, id: string): boolean {
+    return this.unlockedKeys.has(`${category}:${id}`);
+  }
+
+  canUse(category: UnlockCategory, id: string, sandbox: boolean): boolean {
+    return sandbox ? BY_KEY.has(`${category}:${id}`) : this.isUnlocked(category, id);
+  }
+
+  canUseRecipe(recipe: SavedRecipe, sandbox: boolean): boolean {
+    return this.canUse('toy', recipe.toyId, sandbox) && this.canUse('palette', recipe.paletteId, sandbox)
+      && this.canUse('addin', recipe.addin, sandbox);
+  }
+
+  getCatalog(): ShopItemDef[] {
+    return CATALOG.map(item => ({ ...item, unlocked: this.unlockedKeys.has(item.key) }));
+  }
+
+  getPrice(category: UnlockCategory, id: string) {
+    return BY_KEY.get(`${category}:${id}`)?.cost ?? 0;
+  }
+
+  get hasLockedItems() { return this.unlockedKeys.size < CATALOG.length; }
+
+  private charge(coins: number, cost: number, spendCoins: SpendCoins): boolean {
+    // A synchronous balance listener can try to purchase again while the first debit is in flight.
+    if (this.spending || !Number.isFinite(coins) || coins < cost) return false;
+    this.spending = true;
+    try { return spendCoins(cost) !== false; }
+    finally { this.spending = false; }
+  }
+
+  buyItem(category: UnlockCategory, id: string, coins: number, spendCoins: SpendCoins): boolean {
+    const item = BY_KEY.get(`${category}:${id}`);
+    if (!item || this.unlockedKeys.has(item.key) || !this.charge(coins, item.cost, spendCoins)) return false;
+    this.unlockedKeys.add(item.key);
+    this.bus.emit('shop:unlocked', { item: { ...item, unlocked: true } });
+    return true;
+  }
+
+  drawBlindBox(coins: number, spendCoins: SpendCoins, rng: () => number): GachaResult | null {
+    if (!this.charge(coins, BLIND_BOX_COST, spendCoins)) return null;
+    const locked = CATALOG.filter(item => !this.unlockedKeys.has(item.key));
+    let result: GachaResult;
+    if (locked.length) {
+      let ticket = rng() * locked.reduce((sum, item) => sum + drawWeight(item), 0);
+      const item = locked.find(candidate => (ticket -= drawWeight(candidate)) < 0) ?? locked[locked.length - 1];
+      this.unlockedKeys.add(item.key);
+      result = { item: { ...item, unlocked: true }, isDuplicateJackpot: false, bonusCoins: 0, bonusZen: 0 };
+    } else {
+      result = { item: null, isDuplicateJackpot: true, bonusCoins: 60, bonusZen: 25 };
+    }
+    this.bus.emit('gacha:drawn', result);
+    return result;
+  }
+
+  getDailyState(todayKey: string): DailyCheckInState {
+    const { streak, lastClaimDay } = this.daily;
+    const today = dayNumber(todayKey);
+    const elapsed = lastClaimDay ? today - dayNumber(lastClaimDay) : 1;
+    return { streak: elapsed > 1 ? 0 : streak, lastClaimDay, canClaimToday: Number.isFinite(today) && elapsed > 0 };
+  }
+
+  claimDailyReward(todayKey: string, grantCoins: (amount: number) => void, grantZen: (amount: number) => void): boolean {
+    const state = this.getDailyState(todayKey);
+    if (!state.canClaimToday) return false;
+    const index = state.streak % DAILY_REWARDS.length;
+    const claim = { streak: index + 1, lastClaimDay: todayKey };
+    this.daily = claim;
+    const rewardCoins = DAILY_REWARDS[index], rewardZen = DAILY_ZEN[index];
+    grantCoins(rewardCoins);
+    grantZen(rewardZen);
+    this.bus.emit('daily:claimed', { ...claim, rewardCoins, rewardZen });
+    return true;
+  }
+}

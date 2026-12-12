@@ -59,6 +59,27 @@ it.each(TOY_CATALOG)('exercises the recipe, tool and studio matrix for $id', toy
   lib.dispose();
 }, 30000);
 
+it('hides celebrations in cinema while preserving physical effects and earned progress', () => {
+  const g = new GameEngine();
+  const fx = new VfxBurstSystem(new T.Scene(), g);
+  const count = () => {
+    fx.update(0, 0);
+    return fx.bursts.group.children.reduce((sum, o) => sum + (o as T.InstancedMesh).count, 0);
+  };
+  g.deliverCustomerOrder();
+  expect(count()).toBe(54);
+  g.bus.emit('cinema:changed', { enabled: true });
+  g.progress.recordSquish(4, g.recipe, 1);
+  expect(g.progress.completedOrderIds).toHaveLength(1);
+  expect(count()).toBe(0);
+  g.bus.emit('bubble:pop', { bubbleId: 0, pos: point(0, .5), remaining: 0, intensity: 1 });
+  expect(count()).toBe(14);
+  g.bus.emit('cinema:changed', { enabled: false });
+  g.bus.emit('progress:level_up', { zenLevel: 3, bonusCoins: 15 });
+  expect(count()).toBe(68);
+  fx.dispose();
+});
+
 it('keeps craft, pop and shell effects bounded and clears them immediately on switch', () => {
   const g = new GameEngine({ sandboxMode: true });
   const scene = new T.Scene(), fx = new VfxBurstSystem(scene, g);

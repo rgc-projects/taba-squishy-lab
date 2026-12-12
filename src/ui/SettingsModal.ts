@@ -2,9 +2,10 @@ import type { GameEngine } from '../core/GameEngine';
 import type { InteractionTool } from '../core/types';
 import { encodeSaveCode } from '../platform/ProgressStore';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
-import { button, pressed, sheet, tools } from './controls';
+import { button, pressed, sheet, shopLock, tools } from './controls';
 
 interface Actions {
+  onLocked(): void;
   onSaveNow(): void;
   onImportSave(code: string): boolean;
   onResetSave(): void;
@@ -65,6 +66,10 @@ export class SettingsModal {
       card.innerHTML = `<span style="--dish:${profile.dish};--table:${profile.table};
         --rim:${profile.rim};--back:${profile.backdrop}"></span>${profile.name}`;
       this.fields.push(() => pressed(card, this.engine.settings.visualProfile === profile.id));
+      this.fields.push(shopLock(card, this.engine, 'theme', profile.id, () => {
+        this.close();
+        this.actions.onLocked();
+      }));
       themes.append(card);
     }
   }
@@ -109,9 +114,9 @@ export class SettingsModal {
   }
 
   private buildSaves() {
-    const saves = this.section('离线存档 · SQ2', 'save-tools');
-    this.code.placeholder = '生成存档码，或粘贴 SQ2 存档码以替换当前进度';
-    this.code.setAttribute('aria-label', 'SQ2 存档码');
+    const saves = this.section('离线存档 · SQ3', 'save-tools');
+    this.code.placeholder = '生成 SQ3 存档码，或粘贴存档码导入（兼容 SQ1/SQ2/SQ3）';
+    this.code.setAttribute('aria-label', 'SQ3 存档码，兼容 SQ1/SQ2/SQ3');
     this.code.spellcheck = false;
     this.code.rows = 2;
     this.code.oninput = () => { this.status.textContent = ''; };
@@ -133,7 +138,7 @@ export class SettingsModal {
     });
     const restore = button('导入存档', () => {
       if (!this.actions.onImportSave(this.code.value.trim())) {
-        this.status.textContent = '存档码无效，请检查 SQ2 前缀和内容';
+        this.status.textContent = '存档码无效，请检查 SQ1/SQ2/SQ3 前缀和内容';
         return;
       }
       this.code.value = '';

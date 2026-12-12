@@ -3,7 +3,7 @@ import { CRAFT_ORDERS } from '../core/data/orders';
 import { TOY_CATALOG, TOY_BY_ID, GLAZE_BY_ID, FINISH_BY_ID, SHELL_BY_ID } from '../core/data/toys';
 import { SHOWCASE_LIMIT } from '../core/systems/CraftWorkshopSystem';
 import type { ShowcaseCreation } from '../core/types';
-import { button, pressed, sheet, toyArt } from './controls';
+import { button, pressed, sheet, shopLock, toyArt } from './controls';
 
 type Tab = 'showcase' | 'codex';
 
@@ -14,7 +14,7 @@ export class ShowcaseModal {
   private readonly codex = button('工坊图鉴', () => this.select('codex'));
   private tab: Tab = 'showcase';
 
-  constructor(parent: HTMLElement, private engine: GameEngine) {
+  constructor(parent: HTMLElement, private engine: GameEngine, private onLocked: () => void) {
     const { dialog, header, content } = sheet(parent, '作品展示架与工坊图鉴', 'showcase-sheet');
     this.dialog = dialog;
     this.content = content;
@@ -98,6 +98,7 @@ export class ShowcaseModal {
     if (recipe.shellEnabled) addTag(SHELL_BY_ID[recipe.shellStyle].name).className = 'shell-tag';
     const load = button('载入试捏', () => {
       if (this.engine.loadShowcaseCreation(id)) this.close();
+      else if (!this.engine.economy.canUseRecipe(recipe, this.engine.sandboxMode)) this.visitShop();
     }, 'primary');
     const actions = document.createElement('div');
     actions.className = 'card-actions';
@@ -135,6 +136,11 @@ export class ShowcaseModal {
     return card;
   }
 
+  private visitShop = () => {
+    this.close();
+    this.onLocked();
+  };
+
   private renderCodex() {
     const { stats, completedOrderIds } = this.engine.progress;
     const metrics = [
@@ -158,11 +164,13 @@ export class ShowcaseModal {
     for (const toy of TOY_CATALOG) {
       const item = document.createElement('article');
       item.innerHTML = `${toyArt(toy)}<strong>${toy.name}</strong><p>${toy.subtitle}</p>`;
-      item.append(button('去揉捏', () => {
+        const play = button('去揉捏', () => {
         this.engine.exitCraftMode();
         this.engine.selectToy(toy.id);
         this.close();
-      }));
+        });
+        shopLock(play, this.engine, 'toy', toy.id, this.visitShop);
+        item.append(play);
       grid.append(item);
     }
   }

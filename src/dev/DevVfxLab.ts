@@ -36,6 +36,7 @@ export function mountDevVfxLab({ engine, renderer, clock }: Context) {
     }
     .lab-panel button[aria-pressed=true] { background: #a3f5ff; color: #17213b; }
     .lab-panel pre { color: #aefaff; margin: 6px 0; }
+    [data-zen=on] :is(.lab-chip, .lab-panel) { display: none; }
   `;
   panel.className = 'lab-panel';
   panel.hidden = true;
@@ -88,6 +89,11 @@ export function mountDevVfxLab({ engine, renderer, clock }: Context) {
     speeds.push(option);
   }
   row(...speeds);
+  row(button('+500 币', () => engine.progress.grantCoins(500)), button('解锁全部', () => {
+    const locked = engine.economy.getCatalog().filter(item => !item.unlocked);
+    engine.progress.grantCoins(locked.reduce((total, item) => total + item.cost, 0));
+    for (const item of locked) engine.buyShopItem(item.category, item.id);
+  }));
   row(
     button('Poke', () => engine.pokeCenter()),
     button('Pour FX', () => engine.bus.emit('craft:pour_fx', { paletteId: engine.recipe.paletteId })),

@@ -1,11 +1,15 @@
 import type {
   AddinDef, DiyRecipe, GameSettings, GlazePalette, MaterialFinishDef, SavedRecipe,
-  ShellStyleDef, SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset,
+  ShellStyleDef, SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset, VisualProfileId,
 } from '../types';
 
+export const UNLOCKABLE_THEMES: Record<VisualProfileId, number> = {
+  cream_atelier: 0, sakura_patisserie: 100, midnight_lofi: 140,
+};
+
 function palette(id: string, name: string, baseColor: string, accentColor: string,
-  sssColor: string, shellColor: string): GlazePalette {
-  return { id, name, baseColor, accentColor, sssColor, shellColor };
+  sssColor: string, shellColor: string, unlockCost = 0): GlazePalette {
+  return { id, name, baseColor, accentColor, sssColor, shellColor, unlockCost };
 }
 
 export const GLAZE_PALETTES: readonly GlazePalette[] = [
@@ -19,6 +23,10 @@ export const GLAZE_PALETTES: readonly GlazePalette[] = [
   palette('milk_cloud', '牛乳云朵', '#fff5e7', '#e7b193', '#ffdfdc', '#facba0'),
   palette('blueberry_milk', '蓝莓奶昔', '#aac7ff', '#6656b9', '#f2d9ff', '#888aea'),
   palette('cocoa_waffle', '可可华夫', '#c67a3b', '#562516', '#ffe3b2', '#b15f2c'),
+  palette('champagne_gold', '香槟金箔', '#fae3b4', '#d99a2b', '#fff7de', '#e6ae3c', 80),
+  palette('emerald_melon', '翡翠蜜瓜', '#7be3b5', '#259e73', '#d8ffec', '#3bbf8b', 80),
+  palette('sunset_peach', '日落白桃', '#ffad8c', '#ff5277', '#ffe7d6', '#ff7066', 95),
+  palette('obsidian_aurora', '极光黑曜', '#3c3163', '#58e8ff', '#d499ff', '#6b4dff', 110),
 ];
 
 export const SHELL_STYLES: readonly ShellStyleDef[] = [
@@ -65,6 +73,8 @@ export const ADDIN_CATALOG: readonly AddinDef[] = [
   { id: 'boba_pearls', name: '黑糖珍珠', colors: ['#4f2751', '#804569'], count: 20 },
   { id: 'sugar_sprinkles', name: '彩糖针', colors: ['#ff4369', '#ffdc4d', '#58dac0', '#fff8e7'], count: 56 },
   { id: 'star_charms', name: '星月挂件', colors: ['#ffeb87', '#ffb5eb', '#85fffa'], count: 16 },
+  { id: 'gold_leaf', name: '流光金箔', colors: ['#ffd966', '#fff2b2', '#e6a82e'], count: 42, unlockCost: 90 },
+  { id: 'dried_petals', name: '樱花干花瓣', colors: ['#ff9ebc', '#ffd4e5', '#ff6f9c', '#fff0f5'], count: 32, unlockCost: 110 },
 ];
 
 function byId<T extends { id: string }>(items: readonly T[]) {
@@ -136,6 +146,36 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
       bulgeFactor: .81, brushScale: .94, plasticity: .46 },
     material: { baseColor: '#c67a3b', accentColor: '#562516', sssColor: '#ffe3b2',
       transmission: .02, roughness: .9, clearcoat: .02, ior: 1.44, opacity: 1, sheen: .78, defaultFinish: 'velvet_flocking' },
+  },
+  {
+    id: 'butter_toast', shape: 'toast', name: '黄油厚吐司', subtitle: '按下融化的黄油块，看金黄的吐司慢慢蓬起来',
+    bounds: { x: 1.46, y: .78, z: 1.38 }, defaultPaletteId: 'caramel_custard',
+    defaultShellStyle: 'frosted_icing', unlockCost: 120,
+    defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'foam',
+    physics: { recoverySec: 1.18, wobbleFreq: 1.1, wobbleDamp: 9, wobbleAmp: .08,
+      bulgeFactor: .76, brushScale: 1.13, plasticity: .65 },
+    material: { baseColor: '#ffdf86', accentColor: '#ae4e20', sssColor: '#fff1be',
+      transmission: .02, roughness: .83, clearcoat: .05, ior: 1.39, opacity: 1, sheen: .32, defaultFinish: 'memory_foam' },
+  },
+  {
+    id: 'macaron_stack', shape: 'macaron', name: '法式夹心马卡龙', subtitle: '轻捏粉亮的圆顶和杏仁裙边，挤一挤厚厚的甘纳许',
+    bounds: { x: 1.34, y: .96, z: 1.34 }, defaultPaletteId: 'peach_sakura',
+    defaultShellStyle: 'strawberry_choco', unlockCost: 160,
+    defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'biscuit',
+    physics: { recoverySec: 1.08, wobbleFreq: 3.2, wobbleDamp: 6.8, wobbleAmp: .37,
+      bulgeFactor: .93, brushScale: .98, plasticity: .29 },
+    material: { baseColor: '#ffbacd', accentColor: '#ff749b', sssColor: '#ffe2ce',
+      transmission: .21, roughness: .36, clearcoat: .54, ior: 1.43, opacity: 1, sheen: .24, defaultFinish: 'milky_cream' },
+  },
+  {
+    id: 'jelly_bunny', shape: 'bunny', name: '冰透软糖小兔', subtitle: '戳戳冰透的粉脸颊，两只圆耳朵弹个不停',
+    bounds: { x: 1.32, y: 1.08, z: 1.24 }, defaultPaletteId: 'blueberry_milk',
+    defaultShellStyle: 'galaxy_crystal', unlockCost: 220,
+    defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'silicone',
+    physics: { recoverySec: .68, wobbleFreq: 3.7, wobbleDamp: 3.4, wobbleAmp: .98,
+      bulgeFactor: 1.13, brushScale: 1.06, plasticity: .11 },
+    material: { baseColor: '#aac7ff', accentColor: '#6656b9', sssColor: '#f2d9ff',
+      transmission: .6, roughness: .16, clearcoat: .94, ior: 1.46, opacity: .95, sheen: .05, defaultFinish: 'translucent_jelly' },
   },
 ];
 

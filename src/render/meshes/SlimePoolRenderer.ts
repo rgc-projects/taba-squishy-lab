@@ -29,7 +29,7 @@ function grid(field: SlimeFluidField) {
       .setUsage(T.DynamicDrawUsage));
   }
   geometry.boundingSphere = new T.Sphere(new T.Vector3(0,.5,0), 1.8);
-  return { geometry, cells, vertexCount: cells.length, restPositions: position.array.slice() as Float32Array,
+  return { geometry, cells, radius, vertexCount: cells.length, restPositions: position.array.slice() as Float32Array,
     indices: geometry.index!.array as Uint16Array, pos: position.array };
 }
 
@@ -87,6 +87,11 @@ export class SlimePoolRenderer {
     this.group.add(this.surface, this.bowl, this.meniscus, this.rim, ...Object.values(this.charms));
   }
 
+  get suspendedAddin() {
+    const { addin } = this.engine.recipe;
+    return addin === 'gold_leaf' || addin === 'dried_petals' ? addin : 'none';
+  }
+
   refreshAppearance() {
     const preset = this.engine.getMaterialPreset(), mat = this.surface.material;
     applyToyMaterial(mat, preset, this.engine.recipe, null);
@@ -129,6 +134,7 @@ export class SlimePoolRenderer {
     }
     position.needsUpdate = normal.needsUpdate = color.needsUpdate = aStress.needsUpdate = true;
     for (const mesh of Object.values(this.charms)) mesh.count = 0;
+    if (this.suspendedAddin !== 'none') return;
     for (const charm of field.charms) {
       const mesh = this.charms[charm.kind];
       const y = charm.y + .008 * Math.sin(time * 2 + charm.angle);

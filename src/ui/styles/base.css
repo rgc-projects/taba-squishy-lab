@@ -109,6 +109,26 @@ button:enabled:active { transform: scale(0.96); }
   border-radius: 50%;
   box-shadow: 0 0 0 1px #ffffff6e;
 }
+.is-locked { position: relative; }
+.lock-price {
+  position: absolute;
+  z-index: 1;
+  right: 3px;
+  top: 3px;
+  border-radius: var(--radius-pill);
+  background: #fff2ce;
+  border: 1px solid #fffaf1;
+  color: #78421e;
+  padding: 1px 5px;
+  font: 750 10px/1.4 "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 2px 6px #41150426;
+}
+:is(.mold-grid, .toy-dock) .is-locked .toy-art { margin-right: 24px; }
+.catalog-grid .is-locked .lock-price { position: static; margin-left: 5px; }
+@media (max-height: 580px) and (orientation: landscape) {
+  .toy-dock .is-locked { padding-top: 16px; }
+  .toy-dock .lock-price { top: -4px; }
+}
 .toast-host {
   position: fixed;
   inset: calc(90px + var(--safe-top)) 12px auto;

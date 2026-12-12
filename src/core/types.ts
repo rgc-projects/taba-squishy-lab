@@ -1,7 +1,10 @@
-export type ToyId = 'taba_paw' | 'custard_pudding' | 'crystal_berry' | 'galaxy_slime' | 'cloud_bear' | 'waffle_biscuit';
-export type ToyShapeKind = 'cat_paw' | 'pudding' | 'berry' | 'slime_pool' | 'cloud_bear' | 'waffle';
+export type ToyId = 'taba_paw' | 'custard_pudding' | 'crystal_berry' | 'galaxy_slime' | 'cloud_bear' | 'waffle_biscuit'
+  | 'butter_toast' | 'macaron_stack' | 'jelly_bunny';
+export type ToyShapeKind = 'cat_paw' | 'pudding' | 'berry' | 'slime_pool' | 'cloud_bear' | 'waffle'
+  | 'toast' | 'macaron' | 'bunny';
 export type MaterialFinishId = 'translucent_jelly' | 'milky_cream' | 'velvet_flocking' | 'memory_foam';
-export type AddinKind = 'none' | 'holo_glitter' | 'boba_pearls' | 'sugar_sprinkles' | 'star_charms';
+export type AddinKind = 'none' | 'holo_glitter' | 'boba_pearls' | 'sugar_sprinkles' | 'star_charms'
+  | 'gold_leaf' | 'dried_petals';
 export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'orbit';
 export type VisualProfileId = 'cream_atelier' | 'sakura_patisserie' | 'midnight_lofi';
 export type StudioMode = 'play' | 'craft';
@@ -66,6 +69,7 @@ export interface ToyMaterialPreset {
 export interface ToyDefinition {
   id: ToyId;
   name: string;
+  unlockCost?: number;
   subtitle: string;
   shape: ToyShapeKind;
   bounds: Vec3; // half extents
@@ -83,6 +87,7 @@ export interface ToyDefinition {
 export interface GlazePalette {
   id: string;
   name: string;
+  unlockCost?: number;
   baseColor: string;
   accentColor: string;
   sssColor: string;
@@ -103,6 +108,7 @@ export interface MaterialFinishDef {
 export interface AddinDef {
   id: AddinKind;
   name: string;
+  unlockCost?: number;
   colors: readonly string[];
   count: number;
 }
@@ -122,6 +128,63 @@ export interface ActiveOrderState {
   defId: string;
   progress: number;
   completed: boolean;
+}
+
+export type UnlockCategory = 'toy' | 'palette' | 'addin' | 'theme';
+export type UnlockKey = string;
+
+export interface ShopItemDef {
+  key: UnlockKey;
+  category: UnlockCategory;
+  id: string;
+  name: string;
+  cost: number;
+  unlocked: boolean;
+  rarity: 'classic' | 'rare' | 'limited';
+}
+
+export interface GachaResult {
+  item: ShopItemDef | null;
+  isDuplicateJackpot: boolean;
+  bonusCoins: number;
+  bonusZen: number;
+}
+
+export interface DailyCheckInState {
+  streak: number;
+  lastClaimDay: string | null;
+  canClaimToday: boolean;
+}
+
+export interface TutorialFlags {
+  shellHintSeen: boolean;
+  gestureHintSeen: boolean;
+}
+
+export interface CustomerOrder {
+  id: string;
+  customerName: string;
+  avatarEmoji: string;
+  quote: string;
+  requiredToyId: ToyId;
+  requiredPaletteId?: string;
+  requiredFinish?: MaterialFinishId;
+  requiredAddin?: AddinKind;
+  requireBag?: boolean;
+  requireShellStyle?: ShellStyleId;
+  requireSquishSec?: number;
+  baseRewardCoins: number;
+  baseRewardZen: number;
+}
+
+export interface OrderDeliveryResult {
+  grade: 'S' | 'A' | 'B';
+  score: number;
+  rewardCoins: number;
+  tipCoins: number;
+  rewardZen: number;
+  matchedCriteria: string[];
+  missedCriteria: string[];
 }
 
 export interface DiyRecipe {
@@ -203,7 +266,18 @@ export interface GameSettings {
   defaultTool: InteractionTool;
 }
 
-export interface SaveDataV2 {
+export interface SaveDataV1 {
+  schemaVersion: 1;
+  selectedToyId?: string;
+  coins?: number;
+  zenPoints?: number;
+  zenLevel?: number;
+  stats?: Partial<LegacySaveDataV2['stats']>;
+  settings?: Partial<Omit<GameSettings, 'visualProfile'>> & { visualProfile?: string };
+  diy?: Partial<Omit<SavedRecipe, 'toyId' | 'addin'>> & { toyId?: string; colorId?: string; addin?: string };
+}
+
+export interface LegacySaveDataV2 {
   schemaVersion: 2;
   coins: number;
   zenPoints: number;
@@ -222,6 +296,18 @@ export interface SaveDataV2 {
   showcase: ShowcaseCreation[];
   settings: GameSettings;
 }
+
+export interface SaveDataV3 extends Omit<LegacySaveDataV2, 'schemaVersion'> {
+  schemaVersion: 3;
+  unlockedKeys: UnlockKey[];
+  daily: Omit<DailyCheckInState, 'canClaimToday'>;
+  customerCompletedCount: number;
+  tutorial: TutorialFlags;
+}
+
+// Existing V2 restore callbacks also receive upgraded snapshots.
+export type SaveDataV2 = LegacySaveDataV2 | SaveDataV3;
+export type SaveData = SaveDataV1 | LegacySaveDataV2 | SaveDataV3;
 
 export interface EngineTelemetry {
   fingerSpeed: number;

@@ -1,0 +1,245 @@
+import { GLAZE_BY_ID, TOY_BY_ID } from '../core/data/toys';
+import type { GameEngine } from '../core/GameEngine';
+import { BLIND_BOX_COST, DAILY_REWARDS } from '../core/systems/EconomySystem';
+import type { AddinKind, GachaResult, ShopItemDef, ToyId, VisualProfileId } from '../core/types';
+import { VISUAL_PROFILES } from '../render/profiles/VisualProfileRegistry';
+import { button, sheet, toyArt } from './controls';
+
+const tabs = [
+  ['gacha', '🎲 盲盒机'], ['shop', '🛍️ 工坊商店'], ['daily', '📅 7日签到'],
+] as const;
+type Tab = typeof tabs[number][0];
+const categories = { toy: '限定模具', palette: '限定色釉', addin: '稀有配料', theme: '摄影棚主题' };
+
+function rarity({ rarity }: ShopItemDef) {
+  return `<span class="shop-rarity ${rarity}">${rarity === 'limited' ? '限定' : '稀有'}</span>`;
+}
+
+function preview({ category, id }: ShopItemDef) {
+  switch (category) {
+    case 'toy': return toyArt(TOY_BY_ID[id as ToyId]);
+    case 'palette': {
+      const p = GLAZE_BY_ID[id];
+      return `<i class="shop-bead" style="--light:${p.sssColor};--base:${p.baseColor};--rim:${p.accentColor}"></i>`;
+    }
+    case 'theme': {
+      const p = VISUAL_PROFILES[id as VisualProfileId];
+      return `<i class="shop-studio" style="--dish:${p.dish};--rim:${p.rim};--back:${p.backdrop};--table:${p.table}"></i>`;
+    }
+    case 'addin': return id === 'gold_leaf' ? '✨' : '🌸';
+  }
+}
+
+export class ShopGachaModal {
+  private readonly dialog: HTMLDialogElement;
+  private readonly content: HTMLElement;
+  private readonly tabs = new Map<Tab, HTMLButtonElement>();
+  private readonly panels = {
+    gacha: document.createElement('section'),
+    shop: document.createElement('section'),
+    daily: document.createElement('section'),
+  };
+  private readonly balance = document.createElement('strong');
+  private readonly collection = document.createElement('span');
+  private readonly notice = document.createElement('div');
+  private readonly actions = new Map<string, HTMLButtonElement>();
+  private readonly prize = document.createElement('div');
+  private readonly draw = button('', () => this.engine.drawBlindBox(), 'primary');
+  private readonly hint = document.createElement('p');
+  private readonly days = DAILY_REWARDS.map((reward, index) => {
+    const day = document.createElement('div');
+    day.innerHTML = `<span>第${index + 1}天</span><strong>${reward}🍬</strong>`;
+    const status = document.createElement('small');
+    day.append(status);
+    return { day, status };
+  });
+  private readonly claim = button('', () => this.engine.claimDailyCheckIn(), 'primary');
+  private result?: GachaResult;
+
+  constructor(parent: HTMLElement, private engine: GameEngine) {
+    const { dialog, header, content } = sheet(parent, '盲盒店', 'shop-sheet');
+    this.dialog = dialog;
+    this.content = content;
+    const title = document.createElement('h2');
+    title.textContent = '盲盒店';
+    this.balance.className = 'shop-balance';
+    this.collection.className = 'shop-collection';
+    header.prepend(title, this.balance, this.collection);
+    this.notice.className = 'shop-notice';
+    this.notice.setAttribute('role', 'status');
+    header.after(this.buildTabs(), this.notice);
+    this.prize.className = 'gacha-stage';
+    this.prize.setAttribute('aria-live', 'polite');
+    this.panels.gacha.append(this.prize, this.draw, this.hint);
+    const grid = document.createElement('div');
+    grid.className = 'daily-grid';
+    grid.append(...this.days.map(({ day }) => day));
+    this.panels.daily.innerHTML = `<h2>每日一份甜蜜</h2>
+      <p>连续签到 ${DAILY_REWARDS.length} 天，领取 ${DAILY_REWARDS.at(-1)} 糖果币大礼</p>`;
+    this.panels.daily.append(grid, this.claim);
+    this.buildShop();
+
+    engine.bus.on('progress:coins', () => { if (dialog.open) this.sync(); });
+    engine.bus.on('shop:unlocked', ({ item }) => {
+      if (!dialog.open) return;
+      this.notice.textContent = `✨ 已解锁「${item.name}」`;
+      this.sync();
+    });
+    engine.bus.on('daily:claimed', ({ rewardCoins, rewardZen }) => {
+      if (!dialog.open) return;
+      this.notice.textContent = `签到成功 · 🍬 +${rewardCoins}　🌸 Zen +${rewardZen}`;
+      this.sync();
+    });
+    engine.bus.on('gacha:drawn', result => {
+      if (!dialog.open) return;
+      this.reveal(result);
+      this.sync();
+      this.prize.querySelector('button')?.focus({ preventScroll: true });
+      this.content.scrollTop = 0;
+    });
+  }
+
+  open(initialTab: Tab = 'gacha', message = '') {
+    this.result = undefined;
+    this.select(initialTab);
+    this.notice.textContent = message;
+    if (!this.dialog.open) this.dialog.showModal();
+    this.tabs.get(initialTab)!.focus();
+  }
+
+  close() { this.dialog.close(); }
+  isOpen() { return this.dialog.open; }
+
+  private buildTabs() {
+    const nav = document.createElement('nav');
+    nav.className = 'shop-tabs';
+    nav.setAttribute('role', 'tablist');
+    nav.setAttribute('aria-label', '盲盒店');
+    for (const [index, [id, label]] of tabs.entries()) {
+      const tab = button(label, () => this.select(id));
+      tab.id = 'shop-tab-' + id;
+      tab.setAttribute('role', 'tab');
+      const panel = this.panels[id];
+      panel.id = 'shop-panel-' + id;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      tab.setAttribute('aria-controls', panel.id);
+      tab.onkeydown = event => {
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+          event.key === 'ArrowRight' ? index + 1 : event.key === 'ArrowLeft' ? index - 1 : null;
+        if (next === null) return;
+        event.preventDefault();
+        const [target] = tabs[(next + tabs.length) % tabs.length];
+        this.select(target);
+        this.tabs.get(target)!.focus();
+      };
+      this.tabs.set(id, tab);
+      nav.append(tab);
+      this.content.append(panel);
+    }
+    return nav;
+  }
+
+  private select(target: Tab) {
+    for (const [id, tab] of this.tabs) {
+      tab.setAttribute('aria-selected', String(target === id));
+      tab.tabIndex = target === id ? 0 : -1;
+      this.panels[id].hidden = target !== id;
+    }
+    this.notice.textContent = '';
+    this.content.scrollTop = 0;
+    this.sync();
+  }
+
+  private use({ category, id }: ShopItemDef) {
+    const engine = this.engine;
+    switch (category) {
+      case 'toy':
+        if (engine.mode === 'craft') engine.updateRecipe({ toyId: id as ToyId });
+        else engine.selectToy(id as ToyId);
+        break;
+      case 'palette': engine.updateRecipe({ paletteId: id }); break;
+      case 'addin': engine.updateRecipe({ addin: id as AddinKind }); break;
+      case 'theme': engine.updateSettings({ visualProfile: id as VisualProfileId }); break;
+    }
+    this.close();
+  }
+
+  private buildShop() {
+    const items = this.engine.economy.getCatalog().filter(item => item.cost);
+    for (const [category, label] of Object.entries(categories)) {
+      const heading = document.createElement('h3');
+      heading.textContent = label;
+      const group = document.createElement('div');
+      group.className = 'shop-grid';
+      for (const item of items.filter(i => i.category === category)) {
+        const card = document.createElement('article');
+        card.innerHTML = `<div class="shop-icon" aria-hidden="true">${preview(item)}</div>
+          ${rarity(item)}<strong>${item.name}</strong>`;
+        const action = button('', () => {
+          if (this.engine.economy.isUnlocked(item.category, item.id)) this.use(item);
+          else this.engine.buyShopItem(item.category, item.id);
+        });
+        this.actions.set(item.key, action);
+        card.append(action);
+        group.append(card);
+      }
+      this.panels.shop.append(heading, group);
+    }
+  }
+
+  private reveal(result: GachaResult) {
+    this.result = result;
+    const { item, bonusCoins, bonusZen } = result;
+    const card = document.createElement('article');
+    card.className = 'gacha-reveal';
+    if (item) {
+      card.innerHTML = `<div class="shop-icon" aria-hidden="true">${preview(item)}</div>
+        <p>${rarity(item)} ${categories[item.category]}</p><h2>${item.name}</h2>`;
+      card.append(button('立即使用', () => this.use(item)));
+    } else {
+      card.innerHTML = `<div class="shop-icon" aria-hidden="true">🎊</div>
+        <h2>神秘大奖</h2><strong>🍬 +${bonusCoins}　🌸 Zen +${bonusZen}</strong>`;
+    }
+    this.prize.replaceChildren(card);
+  }
+
+  sync() {
+    const { economy, progress } = this.engine;
+    const items = economy.getCatalog().filter(item => item.cost);
+    const owned = items.filter(item => item.unlocked).length;
+    const complete = owned === items.length;
+    this.balance.textContent = `🍬 ${progress.coins}`;
+    this.collection.textContent = `已解锁 ${owned} / ${items.length}`;
+    for (const item of items) {
+      const action = this.actions.get(item.key)!;
+      action.textContent = item.unlocked ? '已拥有 · 使用' : `🍬 ${item.cost} · 解锁`;
+      action.setAttribute('aria-label', `${item.name} ${action.textContent}`);
+      action.classList.toggle('owned', item.unlocked);
+      action.disabled = !item.unlocked && progress.coins < item.cost;
+    }
+
+    const prize = this.result?.item;
+    if (this.result && !(prize ? economy.isUnlocked(prize.category, prize.id) : complete)) this.result = undefined;
+    if (!this.result) {
+      this.prize.innerHTML = `<div class="gacha-capsule" aria-hidden="true">★</div>
+        <h2>${complete ? '全套集齐！' : '今天会抽到什么？'}</h2>
+        <p>${complete ? '继续抽取神秘大奖，获得糖果币与 Zen' : '每次抽到一件未拥有的工坊藏品'}</p>`;
+    }
+    this.draw.textContent = `✨ ${BLIND_BOX_COST} 糖果币 · ${complete ? '抽神秘大奖' : '抽盲盒（绝不重复）'}`;
+    this.draw.disabled = progress.coins < BLIND_BOX_COST;
+    const { streak, canClaimToday } = this.engine.getDailyState();
+    this.hint.textContent = this.draw.disabled ?
+      `还差 ${BLIND_BOX_COST - progress.coins} 糖果币 · ${canClaimToday ? '试试今日签到' : '完成委托赚糖果币'}` : '';
+    this.tabs.get('daily')!.classList.toggle('claimable', canClaimToday);
+    const claimed = canClaimToday ? streak % DAILY_REWARDS.length : streak;
+    const current = canClaimToday ? claimed : claimed - 1;
+    this.days.forEach(({ day, status }, index) => {
+      day.classList.toggle('collected', index < claimed);
+      day.setAttribute('aria-current', index === current ? 'date' : 'false');
+      status.textContent = index < claimed ? '✓ 已领' : index === current ? '今天' : '待领取';
+    });
+    this.claim.textContent = canClaimToday ? '🎁 领取今日签到好礼' : '✓ 今日已领';
+    this.claim.disabled = !canClaimToday;
+  }
+}

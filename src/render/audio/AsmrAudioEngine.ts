@@ -44,7 +44,10 @@ export class AsmrAudioEngine {
     const output = () => this.volume ? this.graph : undefined;
     const shell = this.shell = new ShellFoley(platform, output);
     const workshop = new WorkshopFoley(platform, output);
+    let cinema = false;
+    const complete = () => { if (!cinema) workshop.complete(); };
     this.off = [
+      bus.on('cinema:changed', ({ enabled }) => { cinema = enabled; }),
       bus.on('settings:changed', e => this.applySettings(e.settings)),
       bus.on('toy:changed', () => this.silence()),
       bus.on('squish:impulse', e => this.impulse(e)),
@@ -74,8 +77,9 @@ export class AsmrAudioEngine {
       bus.on('shell:shatter', e => shell.shatter(e)),
       bus.on('craft:pour_fx', () => workshop.pour()),
       bus.on('craft:sprinkle_fx', () => workshop.sprinkle()),
-      bus.on('craft:completed', () => workshop.complete()),
-      bus.on('order:completed', () => workshop.complete()),
+      bus.on('craft:completed', complete),
+      bus.on('order:completed', complete),
+      bus.on('customer:delivered', complete),
     ];
   }
 

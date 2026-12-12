@@ -1,20 +1,39 @@
 import type { GameEngine } from '../core/GameEngine';
 import { TOY_CATALOG } from '../core/data/toys';
-import { button, pressed, shellPicker, tools, toyLabel } from './controls';
+import { BLIND_BOX_COST } from '../core/systems/EconomySystem';
+import { button, pressed, shellPicker, shopLock, tools, toyLabel } from './controls';
+import { deliveryBanner, OrderCard } from './OrderCard';
 
 interface Actions {
   onToggleCraft(): void;
   onQuickSnapshot(): void;
   onOpenShowcase(): void;
   onOpenSettings(): void;
+  onOpenShop(): void;
+  onLocked(): void;
   onUserGesture(): void;
+}
+
+function actionButton(icon: string, text: string, action: () => void) {
+  const control = button(icon, action, 'glass compact-action');
+  control.title = text;
+  control.setAttribute('aria-label', text);
+  const label = document.createElement('span');
+  label.textContent = ' ' + text;
+  control.append(label);
+  return control;
 }
 
 export class HudView {
   readonly root = document.createElement('div');
   private readonly toasts = document.createElement('div');
   private readonly updates: (() => void)[] = [];
-  private readonly order = document.createElement('section');
+  private readonly order: OrderCard;
+  private readonly shop: HTMLButtonElement;
+  private readonly cinema = button('👁️', () => this.setZen(true), 'glass cinema');
+  private readonly exit = button('👁️ 退出纯享', () => this.setZen(false), 'glass zen-exit');
+  private readonly hint = document.createElement('div');
+  private started = false;
   private readonly bottom = document.createElement('div');
   private readonly craft: HTMLButtonElement;
   private readonly zen = document.createElement('strong');
@@ -24,6 +43,8 @@ export class HudView {
 
   constructor(parent: HTMLElement, private engine: GameEngine, actions: Actions) {
     this.root.className = 'hud-layer';
+    this.root.inert = true;
+    this.exit.hidden = true;
     this.root.addEventListener('click', actions.onUserGesture, true);
     const top = document.createElement('div');
     top.className = 'hud-top';
@@ -32,30 +53,34 @@ export class HudView {
     const wallet = document.createElement('div');
     wallet.className = 'wallet glass';
     wallet.append(this.zen, this.coins);
-    this.order.className = 'order-card glass';
-    this.order.innerHTML = `
-      <div><span>当前订单</span><strong></strong><b></b></div>
-      <p></p><div class="track"><i></i></div>`;
-    this.order.addEventListener('animationend', () => this.order.classList.remove('completed'));
-    status.append(wallet, this.order);
+    this.order = new OrderCard(engine);
+    status.append(wallet, this.order.root);
     const nav = document.createElement('nav');
     nav.className = 'hud-actions';
     this.craft = button('🧪 DIY工坊', actions.onToggleCraft, 'primary');
-    const showcase = button('🏺 展示架', actions.onOpenShowcase, 'glass');
+    this.shop = button('🎁 盲盒店', actions.onOpenShop, 'glass shop-link');
+    const showcase = actionButton('🏺', '展示架', actions.onOpenShowcase);
     this.count.className = 'count';
     showcase.append(this.count);
-    const reset = button('✨ 复原', () => engine.resetShape(), 'glass');
+    const reset = actionButton('✨', '复原', () => engine.resetShape());
     reset.title = '复原形状 (R)';
     const settings = button('⚙️', actions.onOpenSettings, 'glass');
     settings.setAttribute('aria-label', '设置');
-    nav.append(this.craft, button('📸 收藏', actions.onQuickSnapshot, 'glass'), showcase, reset, settings);
+    this.cinema.title = '纯享模式';
+    this.cinema.setAttribute('aria-label', this.cinema.title);
+    nav.append(this.craft, this.shop, actionButton('📸', '收藏', actions.onQuickSnapshot),
+      showcase, reset, this.cinema, settings);
     top.append(status, nav);
 
     this.bottom.className = 'hud-bottom';
+    this.hint.className = 'gesture-hint glass';
+    const dismiss = button('✕', this.dismissHint);
+    dismiss.setAttribute('aria-label', '关闭手势提示');
+    this.hint.append('✨ 轻点黑巧听敲壳 · 按住 0.7s 压塌破壳 · 试试双指捏与拉扯', dismiss);
     this.root.append(top, this.bottom);
     this.toasts.className = 'toast-host';
     this.toasts.setAttribute('role', 'status');
-    parent.append(this.root, this.toasts);
+    parent.append(this.root, this.toasts, this.exit);
 
     const row = document.createElement('div');
     row.className = 'tool-row';
@@ -92,6 +117,7 @@ export class HudView {
     for (const toy of TOY_CATALOG) {
       const item = button('', () => engine.selectToy(toy.id));
       item.innerHTML = toyLabel(toy);
+      this.updates.push(shopLock(item, engine, 'toy', toy.id, actions.onLocked));
       item.title = toy.subtitle;
       shelf.append(item);
       this.updates.push(() => {
@@ -104,7 +130,7 @@ export class HudView {
     }
     const flavors = shellPicker(engine, true);
     this.updates.push(flavors.sync);
-    this.bottom.append(flavors.row, row, shelf);
+    this.bottom.append(this.hint, flavors.row, row, shelf);
 
     const { bus } = engine;
     bus.on('mode:changed', this.syncMode);
@@ -112,28 +138,63 @@ export class HudView {
     bus.on('diy:updated', this.syncTools);
     bus.on('tool:changed', this.syncTools);
     bus.on('progress:coins', this.syncWallet);
+    bus.on('progress:coins', this.syncBadge);
+    bus.on('shop:unlocked', this.syncCollection);
+    bus.on('gacha:drawn', this.syncCollection);
+    bus.on('daily:claimed', this.syncBadge);
+    bus.on('tutorial:updated', this.syncHint);
+    bus.on('squish:impulse', this.dismissHint);
+    bus.on('shell:crack', this.dismissHint);
     bus.on('progress:zen', this.syncWallet);
     bus.on('progress:level_up', ({ zenLevel, bonusCoins }) =>
-      this.showToast(`🌸 Zen 等级升至 Lv.${zenLevel} · 金币 +${bonusCoins}`));
-    bus.on('order:progress', this.syncOrder);
+      this.showToast(`🌸 Zen 等级升至 Lv.${zenLevel} · 🍬 +${bonusCoins}`));
+    bus.on('customer:delivered', ({ result }) => this.notify(deliveryBanner(result)));
     bus.on('order:completed', ({ def }) => {
-      this.order.classList.add('completed');
-      this.showToast(`✓ ${def.title} · 金币 +${def.rewardCoins}`);
+      this.showToast(`✓ ${def.title} · 🍬 +${def.rewardCoins}`);
     });
     bus.on('showcase:updated', ({ showcase }) => this.syncCount(showcase.length));
     bus.on('shell:shatter', this.syncShell);
     bus.on('shell:reset', this.syncShell);
     bus.on('shell:perfect_shatter', ({ bonusCoins }) =>
-      this.showToast(`🍬 完美破壳 · 金币 +${bonusCoins}`));
+      this.showToast(`🍬 完美破壳 · 糖果币 +${bonusCoins}`));
     bus.on('craft:completed', ({ creation }) => this.showToast(`✨ ${creation.name} 已收入展示架`));
     this.syncAll();
   }
+
+  start() {
+    this.started = true;
+    this.root.inert = false;
+    this.syncHint();
+  }
+
+  get isZen() { return !this.exit.hidden; }
+
+  setZen(enabled: boolean) {
+    if (!this.started || this.isZen === enabled) return;
+    this.exit.hidden = !enabled;
+    this.root.inert = enabled;
+    if (enabled) document.documentElement.dataset.zen = 'on';
+    else delete document.documentElement.dataset.zen;
+    this.toasts.replaceChildren();
+    this.syncHint();
+    this.engine.bus.emit('cinema:changed', { enabled });
+    (enabled ? this.exit : this.cinema).focus({ preventScroll: true });
+  }
+
+  private dismissHint = () => {
+    if (this.started && !this.engine.tutorial.gestureHintSeen) this.engine.markTutorialSeen('gestureHintSeen');
+  };
+
+  private syncHint = () => {
+    this.hint.hidden = !this.started || this.engine.tutorial.gestureHintSeen || this.isZen || this.engine.mode === 'craft';
+  };
 
   private syncMode = () => {
     const craft = this.engine.mode === 'craft';
     this.bottom.inert = craft;
     this.bottom.classList.toggle('is-hidden', craft);
     pressed(this.craft, craft);
+    this.syncHint();
     if (!craft) this.syncTools();
   };
 
@@ -150,22 +211,20 @@ export class HudView {
     const p = this.engine.progress;
     this.zen.textContent = `🌸 Zen Lv.${p.zenLevel}`;
     this.zen.title = `${Math.floor(p.zenPoints)} / ${p.getZenForNextLevel()}`;
-    this.coins.textContent = `🪙 ${p.coins}`;
+    this.coins.textContent = `🍬 ${p.coins}`;
   };
 
-  private syncOrder = () => {
-    const p = this.engine.progress;
-    const def = p.getCurrentOrderDef();
-    const value = p.activeOrder.progress;
-    const title = this.order.querySelector('strong')!;
-    if (title.textContent !== def.title) {
-      title.textContent = def.title;
-      this.order.querySelector('p')!.textContent = def.hint;
-    }
-    const label = this.order.querySelector('b')!;
-    const text = `${Math.floor(value)} / ${def.targetCount}`;
-    if (label.textContent !== text) label.textContent = text;
-    this.order.querySelector('i')!.style.transform = `scaleX(${value / def.targetCount})`;
+  syncBadge = () => {
+    const { progress, economy } = this.engine;
+    const daily = this.engine.getDailyState().canClaimToday;
+    const draw = progress.coins >= BLIND_BOX_COST && economy.hasLockedItems;
+    this.shop.classList.toggle('has-badge', daily || draw);
+    this.shop.title = daily ? '今日签到好礼待领取' : draw ? '可以抽盲盒啦' : '盲盒店';
+  };
+
+  private syncCollection = () => {
+    this.syncBadge();
+    this.syncTools();
   };
 
   private syncCount(count: number) {
@@ -175,7 +234,8 @@ export class HudView {
   syncAll(): void {
     this.syncMode();
     this.syncWallet();
-    this.syncOrder();
+    this.syncBadge();
+    this.order.reset();
     this.syncCount(this.engine.showcase.length);
   }
 
@@ -183,6 +243,11 @@ export class HudView {
     const toast = document.createElement('div');
     toast.className = 'toast glass';
     toast.textContent = msg;
+    this.notify(toast);
+  }
+
+  private notify(toast: HTMLElement) {
+    if (this.isZen) return;
     if (this.toasts.childElementCount >= 3) this.toasts.firstElementChild?.remove();
     this.toasts.append(toast);
     window.setTimeout(() => toast.remove(), 2600);

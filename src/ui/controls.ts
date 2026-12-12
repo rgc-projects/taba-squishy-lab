@@ -1,6 +1,6 @@
 import { SHELL_STYLES } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
-import type { ToyDefinition } from '../core/types';
+import type { ToyDefinition, UnlockCategory } from '../core/types';
 
 export const tools = [
   ['knead', '👆 揉捏'], ['pinch', '🤏 双指捏'], ['stretch', '🧲 拉扯'], ['orbit', '🔄 环视'],
@@ -18,6 +18,26 @@ export function button(label: string, action: () => void, className = '') {
 export function pressed(element: HTMLElement, active: boolean) {
   const value = String(active);
   if (element.getAttribute('aria-pressed') !== value) element.setAttribute('aria-pressed', value);
+}
+
+// Keep the control focusable while locked so keyboard and touch take the same shop route.
+export function shopLock(chip: HTMLButtonElement, engine: GameEngine, category: UnlockCategory,
+  id: string, onLocked: () => void) {
+  const cost = engine.economy.getPrice(category, id);
+  if (!cost) return () => {};
+  const badge = document.createElement('small');
+  badge.className = 'lock-price';
+  badge.textContent = `🔒 ${cost}`;
+  chip.append(badge);
+  const available = () => engine.economy.canUse(category, id, engine.sandboxMode);
+  const choose = chip.onclick;
+  chip.onclick = event => available() ? choose?.call(chip, event) : onLocked();
+  const sync = () => {
+    badge.hidden = available();
+    chip.classList.toggle('is-locked', !badge.hidden);
+  };
+  sync();
+  return sync;
 }
 
 export function shellPicker(engine: GameEngine, compact: boolean) {
@@ -65,6 +85,19 @@ export function sheet(parent: HTMLElement, title: string, className: string) {
 
 // Small enamel-style illustrations shared by the shelf, molds and catalog.
 const illustrations = {
+  toast: `<path fill="#d68336" stroke="#a95429" d="M8 21C-1 12 10 1 24 7C38 1 49 12 40 21V37Q40 42 34 42H14Q8 42 8 37Z"/>
+    <path fill="#fff2c7" d="M11 19C3 10 15 6 24 10C33 6 45 10 37 19V34Q37 37 34 37H14Q11 37 11 34Z"/>
+    <rect x="17" y="16" width="14" height="13" transform="rotate(-10 24 23)" fill="#ffe065" stroke="#efae35" rx="3"/>
+    <path stroke="#fff9de" d="M19 20L24 19"/>`,
+  macaron: `<path fill="#ff94b4" stroke="#c15077" d="M4 24C4 2 44 2 44 24C44 45 4 45 4 24Z"/>
+    <rect x="3" y="21" width="42" height="8" rx="4" fill="#fff2d4" stroke="#e79097"/>
+    <path stroke="#ffd1da" d="M6 20H42M7 30H41" stroke-width="4" stroke-dasharray="1 4"/>
+    <path stroke="#fff0ee" d="M13 15Q16 12 22 12"/>`,
+  bunny: `<path fill="#bddbff" stroke="#816abe" d="M12 19C0 -1 17 -4 21 16H27C31 -4 48 -1 36 19C64 51 -16 51 12 19Z"/>
+    <path stroke="#ff9fb9" stroke-width="4" d="M12 8l4 8M36 8l-4 8M10 32h3M35 32h3"/>
+    <path stroke="#533451" stroke-width="5" d="M16 26v2m16 -2v2"/>
+    <path stroke="#fff" d="M15 25h.5M31 25h.5"/>
+    <path fill="none" stroke="#773856" d="M19 32q3 4 5 -1q2 5 5 1"/><path stroke="#ff849e" d="M23 30h2"/>`,
   cat_paw: `<path fill="#fff4eb" stroke="#ed9ca3" d="M10 26C0 15 10 6 17 12Q23 -1 31 12C41 6 48 20 38 26C47 46 2 46 10 26Z"/>
     <g fill="#ff89a5"><ellipse cx="14" cy="19" rx="4" ry="5"/><ellipse cx="24" cy="15" rx="4" ry="5"/>
     <ellipse cx="34" cy="19" rx="4" ry="5"/><path d="M14 32Q24 14 34 32Q35 39 24 36Q13 39 14 32"/></g>`,

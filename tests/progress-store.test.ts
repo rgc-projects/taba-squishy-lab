@@ -12,7 +12,7 @@ describe('Progress store migration and recovery', () => {
       settings: { visualProfile: profile, hapticsEnabled: false, masterVolume: .32 },
       stats: { totalShellShatters: 7, totalSquishSec: 18.6, totalBubblePops: 12, totalStretches: 3, bagKneadSec: 4 },
       diy: { colorId: 'taro_mochi', addin: 'pearls', holdShape: true, softnessBias: .8 } });
-    expect(data).toMatchObject({ schemaVersion: 2, coins: 109, zenLevel: 4, zenPoints: 29,
+    expect(data).toMatchObject({ schemaVersion: 3, coins: 109, zenLevel: 4, zenPoints: 29,
       settings: { visualProfile: theme, hapticsEnabled: false, masterVolume: .32 },
       activeRecipe: { toyId: toy, paletteId: 'taro_velvet', addin: 'boba_pearls', holdShape: true, softnessBias: .5 } });
     expect(data.stats).toEqual({ totalShellShatters: 7, totalSquishSec: 18.6, totalBubblePops: 12,
@@ -40,7 +40,7 @@ describe('Progress store migration and recovery', () => {
       setItem: (id, value) => { slots.set(id, value); },
       removeItem: id => { slots.delete(id); },
     });
-    const primary = 'rgc_taba_squishy_lab_save_v2';
+    const primary = 'rgc_taba_squishy_lab_save_v3';
     const save = store.load();
     expect(save.coins).toBe(72);
     expect(save.activeRecipe.toyId).toBe('crystal_berry');

@@ -47,6 +47,21 @@ export class ProgressSystem {
     this.bus.emit('progress:coins', { coins: this.coins, delta });
   }
 
+  spendCoins(cost: number): boolean {
+    if (!Number.isSafeInteger(cost) || cost <= 0 || cost > this.coins) return false;
+    this.addCoins(-cost);
+    return true;
+  }
+
+  grantCoins(amount: number): void {
+    if (Number.isSafeInteger(amount) && amount > 0) this.addCoins(amount);
+  }
+
+  grantReward(coins: number, zen: number): void {
+    this.grantCoins(coins);
+    this.addZen(zen);
+  }
+
   addZen(points: number): void {
     if (!Number.isFinite(points) || points <= 0) return;
     const before = Math.floor(this.zenPoints);

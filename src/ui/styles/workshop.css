@@ -55,11 +55,14 @@
 }
 .craft-body > div { display: grid; gap: 8px; }
 .craft-body button { padding: 6px 3px; font-size: 13px; }
-.mold-grid { grid-template-columns: repeat(6, 1fr); }
+.mold-grid { grid-template-columns: repeat(5, 1fr); }
 .mold-grid button { display: grid; justify-items: center; border-radius: 16px; gap: 3px; }
 .mold-grid .toy-art { width: 36px; height: 36px; }
 .finish-grid { grid-template-columns: repeat(4, 1fr); }
-.glaze-grid, .addin-grid { grid-template-columns: repeat(5, 1fr); }
+.glaze-grid, .addin-grid { grid-template-columns: repeat(7, 1fr); }
+.glaze-grid .is-locked i { margin-right: 12px; }
+.addin-grid .is-locked .lock-price { top: -4px; }
+.addin-grid .is-locked span { margin-top: 6px; }
 .glaze-grid button, .glaze-grid button[aria-pressed=true] {
   display: grid;
   justify-items: center;
@@ -109,7 +112,7 @@
   gap: 6px;
 }
 .shell-flavor-grid button { min-height: 34px; padding: 4px 0; }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .workshop-drawer { padding: 10px 11px 14px; font-size: 13px; }
   .workshop-drawer header, .workshop-drawer footer { gap: 4px; }
   .workshop-drawer header b { margin: 0; width: 19px; }
@@ -120,7 +123,9 @@
   .craft-body > div { gap: 5px; }
   .craft-body button { font-size: 12px; }
   .mold-grid { grid-template-columns: repeat(3, 1fr); }
+  .glaze-grid, .addin-grid { grid-template-columns: repeat(4, 1fr); }
   .mold-grid button { padding: 5px; }
+  .mold-grid .toy-dot { display: none; }
   .mold-grid .toy-art { width: 32px; height: 32px; }
   .addin-controls { grid-template-columns: 1fr 1fr; }
   .addin-controls label { grid-column: 1 / -1; }
@@ -131,6 +136,7 @@
   .workshop-drawer { width: calc(100% - 10px); padding-inline: 7px; font-size: 12px; }
   .workshop-drawer footer button { padding-inline: 6px; }
   .craft-body button { font-size: 11px; }
+  .glaze-grid, .addin-grid { grid-template-columns: repeat(3, 1fr); }
 }
 @media (max-height: 520px) {
   .workshop-drawer { padding-block: 5px; bottom: var(--safe-bottom); }

@@ -1,7 +1,8 @@
 import { SeededRng } from '@rgc/game-kit/core';
 import type { EventBus } from '../EventBus';
 import { SHELL_BY_ID } from '../data/toys';
-import type { ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, ShellStyleId, Vec3 } from '../types';
+import { pinchAxis } from '../physics/SoftBodySculptEngine';
+import type { FingerContact, ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, ShellStyleId, Vec3 } from '../types';
 
 // Spherical Voronoi sites on the exposed cap. The closest plate maximizes
 // the dot product with the normalized center-to-contact vector.
@@ -47,6 +48,7 @@ export class ShellSystem {
   readonly shards: ShellShardState[] = [];
 
   private shatterCooldown = 0;
+  private readonly frameLoad = new Float64Array(PLATE_DIRS.length);
   private perfectAwarded = false;
   private rng: () => number;
 
@@ -151,6 +153,39 @@ export class ShellSystem {
 
   private contact(plate: ShellPlateState, pos: Vec3, intensity: number) {
     return { styleId: this.styleId, audioKind: this.audioKind, plateId: plate.id, pos: { ...pos }, intensity };
+  }
+
+  private center() {
+    return { x: 0, y: this.bounds.y + .03, z: 0 };
+  }
+
+  tapSurface(pos: Vec3, pressure: number, bus: EventBus) {
+    const shellContact = this.enabled && this.getShatteredRatio() < 1;
+    if (!shellContact) return { shellContact, intensity: pressure };
+    const center = this.center();
+    const intensity = this.getLocalResistance(pos, center) > .26 ? pressure * .18 : pressure;
+    this.applyTap(pos, center, pressure, bus);
+    return { shellContact, intensity };
+  }
+
+  // Load all plates before resolving the pressure transmitted to the soft body.
+  stepContacts(fingers: FingerContact[], fluid: boolean, dt: number, bus: EventBus) {
+    let fingerSpeed = 0;
+    const center = this.enabled && fingers.length ? this.center() : null;
+    const pinch = center && fingers.length > 1 ? pinchAxis(fingers).strength : 0;
+    if (center) this.frameLoad.fill(0);
+    for (const f of fingers) {
+      const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
+      if (!Number.isFinite(speed)) continue;
+      fingerSpeed = Math.max(fingerSpeed, speed);
+      if (center) this.applyPressure(f.pos, center, f.pressure, speed, dt, bus, pinch, this.frameLoad);
+    }
+    const effectiveFingers = !center ? fingers : fingers.map(f => {
+      if (!fluid && f.mode !== 'knead') return f;
+      const resistance = this.getLocalResistance(f.pos, center);
+      return { ...f, pressure: f.pressure * (1 - resistance * .60) };
+    });
+    return { fingerSpeed, effectiveFingers };
   }
 
   applyTap(contactPos: Vec3, toyCenter: Vec3, intensity: number, bus: EventBus): void {

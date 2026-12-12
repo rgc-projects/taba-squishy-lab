@@ -140,3 +140,206 @@
   .orders li { gap: 8px; }
   .modal-body input:not([type]), .save-tools textarea { font-size: 16px; }
 }
+
+.shop-sheet { width: min(680px, calc(100% - 24px)); height: 564px; }
+.shop-sheet header { border: 0; padding-bottom: 10px; }
+.shop-sheet header h2 { font-size: 19px; }
+.shop-balance, .shop-rarity {
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+}
+.shop-collection { font-size: 13px; color: var(--text-sub); }
+.shop-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 4px;
+  margin: 0 22px 4px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  gap: 4px;
+}
+.shop-tabs button { position: relative; background: none; border-color: transparent; color: var(--text-sub); }
+.shop-tabs [aria-selected=true] {
+  background: var(--bg-glass-strong);
+  color: var(--accent);
+  box-shadow: 0 2px 8px #532a5b20;
+}
+.shop-tabs .claimable::after {
+  content: "";
+  position: absolute;
+  right: 6%;
+  top: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fe446f;
+  box-shadow: 0 0 0 2px var(--bg-glass-strong);
+}
+.shop-notice { margin: 6px 12px 0; text-align: center; font-size: 13px; color: var(--accent); }
+.shop-notice:empty { display: none; }
+.shop-sheet .modal-body { flex: 1; }
+.shop-sheet .primary { padding: 10px 12px; min-height: 48px; width: min(100%, 330px); font-size: 15px; }
+.shop-sheet .primary:enabled:active { transform: translateY(3px) scale(.98); box-shadow: 0 1px 0 #92284c; }
+#shop-panel-gacha, #shop-panel-daily {
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  min-height: 100%;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+/* A two-part candy capsule with a pearly seam and a foil star. */
+.gacha-stage {
+  width: 100%;
+  padding: 14px 0 20px;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(ellipse closest-side at 50% 47%, var(--tint), transparent 98%),
+    radial-gradient(circle at 24% 28%, #ffcf70 0 3px, transparent 4px),
+    radial-gradient(circle at 77% 47%, #ffa6bd 0 5px, transparent 6px),
+    radial-gradient(circle at 19% 56%, #ab9bea 0 4px, transparent 5px),
+    radial-gradient(circle at 72% 19%, #ffd281 0 4px, transparent 5px);
+}
+.gacha-capsule {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: clamp(108px, 20dvh, 164px);
+  aspect-ratio: 1;
+  margin: 0 0 18px;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 19% 10% at 42% 15%, #fff, transparent),
+    radial-gradient(circle at 25% 28%, white 0 3%, transparent 4%),
+    linear-gradient(#fffdf4de, #ffc7ed 52%, #f25d84 53%, #ffa2b9);
+  box-shadow: inset 2px 4px 3px #ffffffe8, inset -5px -7px 5px #b72c7433, 0 12px 22px #af365a30;
+  font: 900 clamp(64px, 12dvh, 99px)/1 system-ui;
+  color: #ffdc72;
+  text-shadow: 0 3px #e89a31, 0 -2px white;
+  transform: rotate(-12deg);
+}
+.gacha-capsule::after {
+  content: "";
+  position: absolute;
+  width: 102%;
+  height: 6%;
+  top: 51%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(white, #ffc6da);
+  box-shadow: 0 3px 1px #b3436338;
+}
+.gacha-capsule::before {
+  content: "✦";
+  position: absolute;
+  left: 102%;
+  top: 26%;
+  color: #ffc64a;
+  font-size: .32em;
+  text-shadow: none;
+  animation: twinkle 1.8s ease-in-out infinite alternate;
+}
+.gacha-stage .gacha-reveal {
+  width: min(100%, 248px);
+  align-items: center;
+  padding: 22px;
+  background: linear-gradient(155deg, var(--bg-glass-strong) 50%, var(--tint));
+  border-color: var(--border-glass);
+  box-shadow: var(--shadow-soft);
+  animation: unbox .46s cubic-bezier(.2,1.45,.42,1);
+}
+@keyframes unbox { from { transform: scale(.55) rotate(-8deg); opacity: 0; } }
+.gacha-reveal button { width: 84%; color: var(--accent); border-color: var(--accent); }
+
+.shop-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+.shop-grid article {
+  position: relative;
+  align-items: center;
+  gap: 5px;
+  text-align: center;
+  font-size: 13px;
+}
+.shop-rarity { padding: 3px 7px; font-size: 11px; }
+.shop-rarity.rare { background: #fff0ca; color: #8b5316; }
+.shop-grid .shop-rarity { position: absolute; right: 6px; top: 6px; }
+.shop-icon {
+  display: grid;
+  place-items: center;
+  font-size: 35px;
+  width: 54px;
+  height: 54px;
+  line-height: 1;
+}
+.shop-icon .toy-art { width: 100%; height: 100%; }
+.gacha-reveal .shop-icon { font-size: 62px; width: 84px; height: 84px; }
+.shop-bead, .shop-studio { width: 80%; aspect-ratio: 1; box-shadow: 0 3px 6px #7320331f; }
+.shop-bead {
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 10% 6% at 34% 24%, #fff 30%, transparent),
+    radial-gradient(circle at 37% 16%, var(--light), var(--base) 50%, var(--rim) 77%, var(--light));
+}
+.shop-studio {
+  border-radius: 25%;
+  background:
+    radial-gradient(ellipse 40% 19% at 50% 64%, var(--dish) 85%, var(--rim) 90%, transparent 100%),
+    linear-gradient(170deg, var(--back) 38%, var(--table) 39%);
+}
+.shop-grid button { width: 100%; padding-inline: 2px; margin-top: auto; }
+.shop-grid button:enabled { color: var(--accent); background: var(--tint); }
+.shop-grid button.owned { background: var(--surface); }
+.shop-grid button:disabled { opacity: .7; background: var(--line); }
+
+.daily-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  margin: 10px 0 14px;
+}
+.daily-grid div {
+  padding: 12px 0;
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.daily-grid div:last-child {
+  grid-column: span 2;
+  background: linear-gradient(145deg, var(--surface), #ffa6553b);
+}
+.daily-grid strong { font-size: 17px; }
+.daily-grid small { color: var(--text-sub); }
+.daily-grid .collected small { background: #cef7e4; color: #166045; border-radius: 9px; justify-self: center; padding: 0 5px; }
+.daily-grid div[aria-current=date] { background: var(--tint); border-color: var(--accent); color: var(--accent); }
+@media (max-width: 620px) {
+  .shop-grid { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  .shop-grid .shop-icon { width: 46px; height: 46px; }
+  .shop-grid .shop-rarity { padding: 2px 5px; right: 4px; top: 4px; }
+  .shop-sheet header h2 { font-size: 16px; }
+  .shop-balance { font-size: 13px; padding: 4px 6px; }
+  .shop-collection { font-size: 12px; }
+  .shop-tabs { margin-inline: 10px; gap: 1px; }
+  .shop-tabs button { padding: 4px 0; font-size: clamp(11px, 3.35vw, 14px); }
+  .shop-sheet .primary { padding-inline: 4px; font-size: clamp(12px, 3.8vw, 15px); }
+  .daily-grid { gap: 6px; }
+  .daily-grid strong { font-size: 14px; }
+  .daily-grid div { font-size: 12px; border-radius: 14px; }
+}
+@media (max-height: 600px) {
+  .shop-sheet header { padding-block: 5px; }
+  .shop-sheet .modal-body { padding-block: 8px 14px; }
+  .gacha-stage, .gacha-stage .gacha-reveal { padding: 5px; }
+  .gacha-reveal .shop-icon, .gacha-capsule { width: 72px; height: 72px; font-size: 40px; margin: 0; }
+  .daily-grid { margin-block: 0; }
+  .daily-grid div { padding: 5px 0; gap: 0; }
+}

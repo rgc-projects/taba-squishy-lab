@@ -1,6 +1,6 @@
 import { savedRecipe, TOY_BY_ID } from '../data/toys';
 import { EventBus } from '../EventBus';
-import type { CraftStep, DiyRecipe, ShowcaseCreation, StudioMode } from '../types';
+import type { CraftStep, DiyRecipe, SavedRecipe, ShowcaseCreation, StudioMode } from '../types';
 
 export const SHOWCASE_LIMIT = 24;
 
@@ -81,9 +81,9 @@ export class CraftWorkshopSystem {
     return creation;
   }
 
-  load(id: string): DiyRecipe | null {
+  load(id: string, canUse?: (recipe: SavedRecipe) => boolean): DiyRecipe | null {
     const item = this.creations.find(entry => entry.id === id);
-    if (!item) return null;
+    if (!item || (canUse && !canUse(item.recipe))) return null;
     this.currentId = id;
     return { ...item.recipe, customImageDataUrl: null };
   }

@@ -60,7 +60,72 @@ vi.mock('three', async importOriginal => {
 
 afterEach(() => {
   captures.length = 0;
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('centers the studio in Zen, then restores the dock offset for all nine toys', () => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
+  vi.stubGlobal('document', { createElement: () => new Canvas() });
+  const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
+  const g = new GameEngine({ sandboxMode: true });
+  const r = new SquishyRenderer(host as unknown as HTMLElement, g);
+  const film = (r.scene.children.find(o => o.renderOrder === 5) as T.Mesh).geometry.attributes.position;
+  const p = new T.Vector3();
+  for (const toy of TOY_CATALOG) {
+    g.selectToy(toy.id);
+    g.updateRecipe({ bagEnabled: true, shellEnabled: true, addin: 'dried_petals' });
+    r.render(1 / 60);
+    for (const [w, h] of [[390, 844], [1440, 900]]) {
+      host.clientWidth = w;
+      host.clientHeight = h;
+      r.resize(true);
+      const focus = new T.Vector3(0, g.isSlimeFluidMode() ? .41 : toy.bounds.y * .86, 0);
+      expect(focus.clone().project(r.camera).y).toBeCloseTo(0, 6);
+      expect(r.camera.aspect).toBeCloseTo(w / h);
+      let extent = 0;
+      for (let i = 0; i < film.count; i++) {
+        p.fromBufferAttribute(film, i).project(r.camera);
+        extent = Math.max(extent, Math.abs(p.x), Math.abs(p.y));
+      }
+      expect(extent, toy.id + ' ' + w).toBeLessThan(1);
+      r.resize(false);
+      expect(focus.project(r.camera).y).toBeGreaterThan(.08);
+    }
+  }
+  r.dispose();
+});
+
+it('uses a separate bunny decal, lets photos replace it and releases all three maps', () => {
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
+  vi.stubGlobal('document', { createElement: () => new Canvas() });
+  const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
+  const g = new GameEngine({ sandboxMode: true });
+  const r = new SquishyRenderer(host as unknown as HTMLElement, g);
+  const decal = () => (r.scene.children.find(o => o instanceof T.Mesh && o.geometry.attributes.aDetail) as
+    T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>).material.map!;
+  g.selectToy('cloud_bear');
+  const bear = decal();
+  g.selectToy('jelly_bunny');
+  const bunny = decal();
+  expect(bunny).toBeInstanceOf(T.CanvasTexture);
+  expect(bunny).not.toBe(bear);
+  const disposed = vi.fn();
+  const photo = new T.Texture(document.createElement('canvas'));
+  photo.image.width = photo.image.height = 256;
+  for (const map of [bear, bunny, photo]) map.addEventListener('dispose', disposed);
+  vi.spyOn(T.TextureLoader.prototype, 'load').mockImplementation((_url, done) => {
+    done?.(photo);
+    return photo;
+  });
+  r.setCustomPhoto('data:image/png;base64,AA==');
+  expect(decal()).toBe(photo);
+  r.setCustomPhoto(null);
+  expect(decal()).toBe(bunny);
+  g.selectToy('butter_toast');
+  expect(decal()).toBeNull();
+  r.dispose();
+  expect(disposed).toHaveBeenCalledTimes(3);
 });
 
 it('keeps packaging in portrait and showcase framing across profiles, coatings and toy switches', () => {
@@ -108,7 +173,7 @@ it('keeps packaging in portrait and showcase framing across profiles, coatings a
       expect(g.completeCraftToShowcase('QA', preview)?.thumbnailDataUrl).toBe(preview);
     }
   }
-  expect(captures).toHaveLength(18);
+  expect(captures).toHaveLength(TOY_CATALOG.length * VISUAL_PROFILE_LIST.length);
   g.selectToy('taba_paw');
   g.setTool('pinch');
   const pointer = (type: string, pointerId: number, clientX: number) =>

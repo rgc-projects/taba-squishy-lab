@@ -1,13 +1,14 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { CraftStep } from '../core/types';
 import { ADDIN_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, TOY_CATALOG } from '../core/data/toys';
-import { button, pressed, shellPicker, toyLabel } from './controls';
+import { button, pressed, shellPicker, shopLock, toyLabel } from './controls';
 
 const steps = [
   ['mold', '模具'], ['color', '调色'], ['addins', '配料'], ['package', '封层'],
 ] as const;
 
 interface Actions {
+  onLocked(): void;
   onCompleteCraft(name: string): void;
   showToast(message: string): void;
 }
@@ -75,6 +76,8 @@ export class CraftWorkshopDrawer {
     engine.bus.on('mode:changed', this.syncMode);
     engine.bus.on('craft:step_changed', this.syncStep);
     engine.bus.on('diy:updated', this.syncRecipe);
+    engine.bus.on('shop:unlocked', this.syncRecipe);
+    engine.bus.on('gacha:drawn', this.syncRecipe);
     engine.bus.on('toy:changed', () => {
       this.cancelUpload();
       this.syncRecipe();
@@ -104,6 +107,7 @@ export class CraftWorkshopDrawer {
       const chip = this.choice(molds, '', () => this.engine.updateRecipe({ toyId: toy.id }),
         () => this.engine.selectedToyId === toy.id);
       chip.innerHTML = toyLabel(toy);
+      this.fields.push(shopLock(chip, this.engine, 'toy', toy.id, this.actions.onLocked));
     }
     for (const { id, name } of MATERIAL_FINISHES) {
       this.choice(finishes, name, () => this.engine.updateRecipe({ finish: id }),
@@ -120,6 +124,7 @@ export class CraftWorkshopDrawer {
       const bead = document.createElement('i');
       bead.style.background = `linear-gradient(135deg, ${baseColor} 52%, ${accentColor} 52%)`;
       chip.prepend(bead);
+      this.fields.push(shopLock(chip, this.engine, 'palette', id, this.actions.onLocked));
     }
   }
 
@@ -136,11 +141,14 @@ export class CraftWorkshopDrawer {
       }
       if (!colors.length) sample.textContent = '○';
       chip.prepend(sample);
+      this.fields.push(shopLock(chip, this.engine, 'addin', id, this.actions.onLocked));
     }
     const controls = this.group('addins', 'addin-controls');
     const slider = document.createElement('label');
-    slider.innerHTML = '柔软度 <input type="range" min="-0.5" max="0.5" step="0.01"><output></output>';
-    const input = slider.querySelector('input')!;
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'range', min: '-0.5', max: '0.5', step: '0.01' });
+    const output = document.createElement('output');
+    slider.append('柔软度 ', input, output);
     input.oninput = () => this.engine.updateRecipe({ softnessBias: input.valueAsNumber });
     const file = document.createElement('input');
     file.type = 'file';
@@ -160,7 +168,7 @@ export class CraftWorkshopDrawer {
     const note = document.createElement('small');
     this.fields.push(() => {
       input.valueAsNumber = this.engine.recipe.softnessBias;
-      slider.querySelector('output')!.value = Math.round((input.valueAsNumber + .5) * 100) + '%';
+      output.value = Math.round((input.valueAsNumber + .5) * 100) + '%';
       upload.disabled = this.engine.isSlimeFluidMode();
       clear.disabled = !this.engine.recipe.customImageDataUrl;
       note.textContent = upload.disabled ? '史莱姆不支持照片贴图' : '贴图仅供本次试捏，展示架只保留缩略图和配方';
