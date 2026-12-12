@@ -7,7 +7,7 @@ type Bank = keyof typeof samples;
 type Profile = ToyDefinition['audioProfile'];
 interface Voice {
   bank: Bank;
-  type: 'lowpass' | 'bandpass';
+  type: 'lowpass' | 'bandpass' | 'highpass';
   hz: number;
   rate: number;
 }
@@ -25,6 +25,11 @@ const shellVoices: Record<ShellAudioKind, Voice> = {
   sugar: { ...voices.crispy, rate: voices.crispy.rate * 1.15, hz: 6450 },
   icing: { ...voices.crispy, rate: voices.crispy.rate * .98, hz: 2650 },
 };
+const taps: Record<ShellAudioKind, [number, number, number]> = {
+  choco: [420, 240, .045],
+  sugar: [1450, 920, .038],
+  icing: [720, 410, .040],
+};
 const random = Math.random;
 
 export class AsmrAudioEngine {
@@ -36,6 +41,8 @@ export class AsmrAudioEngine {
   private volume = .72;
   private nextGrain = 0;
   private nextCrack = 0;
+  private nextShatter = 0;
+  private suppressSquishUntil = 0;
   private nextPop = 0;
   private lastChord = -1;
   private loading = false;
@@ -45,10 +52,10 @@ export class AsmrAudioEngine {
     this.off = [
       bus.on('settings:changed', e => this.applySettings(e.settings)),
       bus.on('squish:impulse', e => {
-        platform.vibrate('poke');
+        if (!e.shellContact) platform.vibrate('poke');
         const voice = voices[e.audioProfile];
         this.play(voice.bank, e.pos.x, .56 * e.intensity, e.intensity, .28, voice);
-        if (e.bagEnabled) this.play('bag', e.pos.x, .21, e.intensity, .16);
+        if (e.bagEnabled) this.play('bag', e.pos.x, e.shellContact ? .055 : .21, e.intensity, .16);
         this.nextGrain = (this.ctx?.currentTime ?? 0) + .086;
       }),
       bus.on('squish:strain', e => this.strain(e)),
@@ -60,8 +67,10 @@ export class AsmrAudioEngine {
         }
       }),
       bus.on('bag:crinkle', e => this.play('bag', e.pos.x, .13 + .24 * e.intensity, e.intensity, .205)),
-      bus.on('shell:crack', e => this.crack(e.pos.x, e.intensity, false, e.audioKind)),
-      bus.on('shell:shatter', e => this.crack(e.pos.x, 1, true, e.audioKind)),
+      bus.on('shell:tap', e => this.tap(e)),
+      bus.on('shell:crack', e => this.crack(e)),
+      bus.on('shell:buckle', e => this.buckle(e)),
+      bus.on('shell:shatter', e => this.shatter(e)),
       bus.on('bubble:pop', e => {
         const now = this.ctx?.currentTime ?? 0;
         if (now < this.nextPop) return;
@@ -139,6 +148,7 @@ export class AsmrAudioEngine {
     if (!e.isInteracting) return;
     const speed = clamp(Math.abs(e.strainRate) * .29 + e.strainEnergy * .48 + e.peakCompression * .36);
     if (speed < .045) return;
+    if (this.ctx && this.ctx.currentTime < this.suppressSquishUntil) return;
     if (speed > .32) this.platform.vibrate('squish');
     if (!this.ctx || this.ctx.currentTime < this.nextGrain) return;
     const voice = voices[e.audioProfile];
@@ -148,21 +158,46 @@ export class AsmrAudioEngine {
       speed, .174 + random() * .091, voice);
   }
 
-  private crack(x: number, intensity: number, shatter: boolean, audioKind: ShellAudioKind) {
+  private shellPulse(kind: 'ui' | 'crack' | 'shatter', duration: number) {
+    this.platform.vibrate(kind);
     const now = this.ctx?.currentTime ?? 0;
-    if (now < this.nextCrack) return;
-    this.nextCrack = now + .038;
-    this.platform.vibrate(shatter ? 'shatter' : 'crack');
+    if (kind !== 'ui') this.nextCrack = now + .038;
+    this.suppressSquishUntil = Math.max(this.suppressSquishUntil, now + duration);
+  }
+
+  private tap({ pos, intensity, audioKind }: GameEventMap['shell:tap']) {
+    this.shellPulse('ui', .085);
+    const [from, to, duration] = taps[audioKind];
+    this.tone(0, from, to, duration, .08 + .14 * intensity, pos.x, audioKind === 'choco' ? 'triangle' : 'sine');
+    this.play('crack', pos.x, .12 + .11 * intensity, intensity, .06, shellVoices[audioKind], true);
+  }
+
+  private crack({ pos, intensity, audioKind }: GameEventMap['shell:crack']) {
+    // Coalesce radiating hairlines without muting the next collapse or snap.
+    if (this.ctx && this.ctx.currentTime < this.nextCrack) return;
+    this.shellPulse('crack', .095);
     const voice = shellVoices[audioKind];
-    const volume = shatter ? .71 : .37;
-    const length = audioKind === 'icing' ? .27 : .48;
-    this.play(voice.bank, x, volume, intensity, shatter ? length : length * .4, voice, true);
-    if (audioKind === 'choco') {
-      this.play('crack', x, volume * .45, intensity, .064, voices.crispy, true);
-    } else if (audioKind === 'sugar') {
-      const pitch = 5400 + random() * 1600;
-      this.tone(.008, pitch, pitch * .94, shatter ? .15 : .075, volume * .046, x);
-    }
+    this.play('crack', pos.x, .48 * intensity, intensity, .14,
+      { ...voice, type: 'highpass', hz: voice.hz * .61 }, true);
+  }
+
+  private buckle({ pos, intensity, audioKind }: GameEventMap['shell:buckle']) {
+    this.shellPulse('crack', .16);
+    const voice = shellVoices[audioKind];
+    this.play('crack', pos.x, .58, intensity, .24,
+      { ...voice, rate: voice.rate * .68, hz: voice.hz * .66 }, true);
+    this.play('foam', pos.x, .24, intensity, .17, { ...voices.foam, rate: .68, hz: 970 });
+  }
+
+  private shatter({ pos, audioKind }: GameEventMap['shell:shatter']) {
+    if (this.ctx && this.ctx.currentTime < this.nextShatter) return;
+    this.nextShatter = (this.ctx?.currentTime ?? 0) + .038;
+    this.shellPulse('shatter', .19);
+    const voice = shellVoices[audioKind];
+    this.play('crack', pos.x, .72, 1, .23, voice, true);
+    this.play('crack', pos.x, .28, 1, .079, { ...voices.crispy, type: 'highpass', hz: 2700 }, true);
+    const pitch = 3100 + random() * 820;
+    this.tone(.14, pitch, pitch * .97, .18, .043, pos.x, 'sine', 0, true);
   }
 
   private route(source: AudioScheduledSourceNode, when: number, length: number, volume: number,
@@ -196,7 +231,7 @@ export class AsmrAudioEngine {
     const buffers = this.samples.get(bank);
     if (!buffers?.length) {
       const pitch = bank === 'pop' ? 480 : bank === 'crack' ? (voice?.hz ?? 4400) * .2 : 141;
-      this.tone(0, pitch, pitch * .57, .126, .12 * volume, x);
+      this.tone(0, pitch, pitch * .57, Math.min(duration, .126), .12 * volume, x);
       return;
     }
     const source = ctx.createBufferSource();
@@ -212,7 +247,7 @@ export class AsmrAudioEngine {
   }
 
   private tone(delay: number, from: number, to: number, duration: number, volume: number, x: number,
-    type: OscillatorType = 'sine', flutter = 0) {
+    type: OscillatorType = 'sine', flutter = 0, highpass = false) {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running' || !this.volume || this.disposed) return;
     const osc = ctx.createOscillator(), start = ctx.currentTime + delay;
@@ -225,8 +260,9 @@ export class AsmrAudioEngine {
           start + duration * i / 12);
       }
     }
-    const filter = this.route(osc,start,duration,volume,x,from * 4,'lowpass',.006);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(220, to * 1.32), start + duration);
+    const filter = this.route(osc, start, duration, volume, x, highpass ? 1800 : from * 4,
+      highpass ? 'highpass' : 'lowpass', highpass ? .002 : .006);
+    if (!highpass) filter.frequency.exponentialRampToValueAtTime(Math.max(220, to * 1.32), start + duration);
     osc.start(start);
     osc.stop(start + duration);
   }

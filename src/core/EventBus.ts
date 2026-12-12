@@ -9,6 +9,12 @@ interface ShellEvent {
   audioKind: ShellAudioKind;
 }
 
+interface ShellContact extends ShellEvent {
+  plateId: number;
+  pos: Vec3;
+  intensity: number;
+}
+
 interface TouchSound {
   pos: Vec3;
   audioProfile: ToyDefinition['audioProfile'];
@@ -25,11 +31,13 @@ export interface GameEventMap {
   'craft:completed': { creation: ShowcaseCreation };
   'diy:updated': { recipe: DiyRecipe };
   'showcase:updated': { showcase: ShowcaseCreation[] };
-  'squish:impulse': TouchSound & { intensity: number };
+  'squish:impulse': TouchSound & { intensity: number; shellContact?: boolean };
   'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind };
   'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number };
   'bag:crinkle': { pos: Vec3; intensity: number };
-  'shell:crack': ShellEvent & { plateId: number; pos: Vec3; intensity: number };
+  'shell:tap': ShellContact;
+  'shell:crack': ShellContact;
+  'shell:buckle': ShellContact;
   'shell:shatter': ShellEvent & {
     plateId: number;
     pos: Vec3;

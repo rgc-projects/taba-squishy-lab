@@ -88,6 +88,7 @@ export class GameEngine {
 
   private replaceRecipe(recipe: DiyRecipe): void {
     this.recipe = recipe;
+    this.shell.bounds = this.getCurrentToy().bounds;
     const mesh = ellipsoid(this.getCurrentToy().bounds);
     this.bindSculptMesh(mesh.positions, mesh.indices);
     this.configureMaterial();
@@ -217,6 +218,21 @@ export class GameEngine {
       audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.getIntactRatio() };
   }
 
+  private shellCenter() {
+    return { x: 0, y: this.getCurrentToy().bounds.y + .03, z: 0 };
+  }
+
+  private tap(pos: Vec3, pressure: number) {
+    const shellContact = this.shell.enabled && !this.isSlimeFluidMode() && this.shell.getShatteredRatio() < 1;
+    let intensity = pressure;
+    if (shellContact) {
+      const center = this.shellCenter();
+      if (this.shell.getLocalResistance(pos, center) > .26) intensity *= .18;
+      this.shell.applyTap(pos, center, pressure, this.bus);
+    }
+    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity, shellContact });
+  }
+
   private startPull(f: FingerContact): void {
     this.pulls.set(f.id, { origin: { ...f.pos }, peak: 0 });
     if (!this.isSlimeFluidMode()) this.sculpt.beginStretchGrab(f.id, f.pos, f.radius);
@@ -232,7 +248,7 @@ export class GameEngine {
     this.fingers = Array.from(this.contacts.values());
     if (mode === 'stretch') this.startPull(f);
     if (this.contacts.size === 1 && !this.sandboxMode) this.workshop.recordSquish();
-    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity: f.pressure });
+    this.tap(pos, f.pressure);
   }
 
   moveFingerContact(id: number, pos: Vec3, pushDir: Vec3, vel: Vec3, pressure = .9,
@@ -286,7 +302,7 @@ export class GameEngine {
     if (this.isSlimeFluidMode()) this.slimeField.applyPoke(pos, intensity);
     else this.sculpt.poke(pos, DOWN, intensity);
     if (!this.sandboxMode) this.workshop.recordSquish();
-    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity });
+    this.tap(pos, intensity);
   }
 
   update(frameDt: number): number {
@@ -297,13 +313,22 @@ export class GameEngine {
     this.timeSec += dt;
     const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
     const fingers = this.fingers;
-    const metrics = fluid ? fluid.step(dt, fingers) : this.sculpt.step(dt, fingers, this.timeSec);
-    const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
-    const center = { x: 0, y: this.getCurrentToy().bounds.y + .03, z: 0 };
-    for (const f of fingers) {
-      this.shell.applyPressure(f.pos, center, f.pressure, dt, this.bus);
-    }
     this.shell.stepShards(dt);
+    let effectiveFingers = fingers;
+    if (this.shell.enabled && !fluid && fingers.length) {
+      const center = this.shellCenter();
+      for (const f of fingers) {
+        const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
+        this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus);
+      }
+      effectiveFingers = fingers.map(f => {
+        if (f.mode !== 'knead') return f;
+        const resistance = this.shell.getLocalResistance(f.pos, center);
+        return { ...f, pressure: f.pressure * (1 - resistance * .60) };
+      });
+    }
+    const metrics = fluid ? fluid.step(dt, fingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
+    const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
     this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
     this.telemetry = {
       strainEnergy, strainRate, peakCompression, contactPos, wobbleEnergy,

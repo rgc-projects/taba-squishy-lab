@@ -23,12 +23,32 @@ describe('CrispyGlazeLayer', () => {
     surface.material.onBeforeCompile(shader);
     expect(shader.vertexShader).toContain('uThickness * aLayer.y');
     expect(shader.fragmentShader).toContain('uCrackColor *');
+    const { aLayer, aRest, position, normal } = geometry.attributes;
+    const top = Array.from({ length: position.count }, (_, i) => i)
+      .filter(i => !isWall(i) && aLayer.getX(i) === 0);
+    const rest = (i: number) => new T.Vector3(aRest.getX(i), aRest.getY(i), aRest.getZ(i));
+    const pivot = top.reduce((sum, i) => sum.add(rest(i)), new T.Vector3()).divideScalar(top.length);
+    const depth = (i: number) => new T.Vector3().fromBufferAttribute(position, i).sub(rest(i))
+      .dot(new T.Vector3().fromBufferAttribute(normal, i));
+    const matrix = new T.Matrix4();
+    const scale = () => {
+      pieces.getMatrixAt(0, matrix);
+      return matrix.getMaxScaleOnAxis();
+    };
+    expect(SHELL_STYLES).toHaveLength(6);
     for (const style of SHELL_STYLES) {
       game.updateRecipe({ shellEnabled: true, shellStyle: style.id });
       layer.setStyle(style);
       layer.update(game.sculpt);
       expect(geometry.drawRange.count).toBe(data.indices.length);
       expect(visibleIndices().some(isWall)).toBe(false);
+      const sites = new Set<number>(), seams = new Set<number>();
+      for (const i of visibleIndices()) {
+        sites.add(aLayer.getX(i));
+        if (aRest.getW(i) === 0) seams.add(aLayer.getX(i));
+      }
+      expect(sites.size).toBe(28);
+      expect(seams).toEqual(sites);
       expect(pieces.count).toBe(0);
       for (const mat of [surface.material, pieces.material]) {
         expect(mat.color.getHexString()).toBe(style.color.slice(1));
@@ -43,20 +63,50 @@ describe('CrispyGlazeLayer', () => {
       expect(u.uRimColor.value.getHexString()).toBe(style.rimColor.slice(1));
       expect(u.uCrackColor.value.getHexString()).toBe(style.crackColor.slice(1));
       expect(u.uHasFlecks.value).toBe(Number(!!style.fleckColor));
-      const press = () => game.shell.applyPressure({ ...center, y: center.y + 1 }, center, 1, .07, game.bus);
-      press();
-      layer.update(game.sculpt);
+      const press = (frames: number) => {
+        for (let i = 0; i < frames; i++) {
+          game.shell.stepShards(1 / 60);
+          game.shell.applyPressure({ ...center, y: center.y + 1 }, center, .9, 0, 1 / 60, game.bus);
+        }
+        layer.update(game.sculpt);
+      };
+      const plate = game.shell.plates[0];
+      press(30);
+      expect(plate.stage).toBe('cracked');
       expect(u.uStress.value[0]).toBe(1);
+      expect(top.every(i => depth(i) === 0)).toBe(true);
+      expect(visibleIndices().some(isWall)).toBe(false);
       expect(pieces.count).toBe(0);
-      press();
-      layer.update(game.sculpt);
-      expect(pieces.count).toBe(6);
+      press(30);
+      expect(plate.stage).toBe('buckled');
+      expect(plate.sink).toBeGreaterThan(0);
+      expect(u.uSink.value[0]).toBeCloseTo(plate.sink);
+      expect(pieces.count).toBe(1);
       expect(visibleIndices().some(isWall)).toBe(true);
-      expect(visibleIndices().some(i => geometry.attributes.aLayer.getX(i) === 0)).toBe(false);
+      const offsets = top.map(depth);
+      expect(Math.max(...offsets) - Math.min(...offsets)).toBeGreaterThan(.001);
+      expect(top.every((i, k) => {
+        const { x, z } = rest(i).sub(pivot);
+        const tilt = (x * plate.tiltX + z * plate.tiltZ) * .032;
+        return Math.abs(offsets[k] - (tilt - .022) * plate.sink) < 1e-5;
+      })).toBe(true);
+      press(30);
+      expect(plate.stage).toBe('shattered');
+      expect(pieces.count).toBeGreaterThanOrEqual(7);
+      expect(visibleIndices().some(isWall)).toBe(true);
+      expect(visibleIndices().some(i => aLayer.getX(i) === 0)).toBe(false);
       game.shell.shatterAll(center, game.bus);
       layer.update(game.sculpt);
       expect(geometry.drawRange.count).toBe(0);
-      expect(pieces.count).toBe(96);
+      expect(pieces.count).toBe(game.shell.getActiveShardCount());
+      expect(pieces.count).toBeGreaterThanOrEqual(28 * 6);
+      const shard = game.shell.shards[0], full = scale();
+      shard.life = shard.maxLife - .85;
+      layer.update(game.sculpt);
+      expect(scale()).toBeCloseTo(full, 6);
+      shard.life += .425;
+      layer.update(game.sculpt);
+      expect(scale()).toBeCloseTo(full / 2, 6);
     }
     layer.dispose();
     data.geometry.dispose();

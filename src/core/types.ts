@@ -147,12 +147,19 @@ export interface ShowcaseCreation {
   recipe: SavedRecipe;
 }
 
+export type ShellPlateStage = 'intact' | 'cracked' | 'buckled' | 'shattered';
+
 export interface ShellPlateState {
   id: number;
   dir: Vec3;
   stress: number;
-  cracked: boolean;
-  shattered: boolean;
+  stage: ShellPlateStage;
+  readonly cracked: boolean;
+  readonly buckled: boolean;
+  readonly shattered: boolean;
+  sink: number;
+  tiltX: number;
+  tiltZ: number;
 }
 
 export interface ShellShardState {

@@ -109,7 +109,7 @@ export class BurstPool {
   }
 
   emit(type: Burst, origin: Vec3, colors: readonly string[]) {
-    const count = { sugar: 12, pop: 14, pour: 28, sprinkle: 42, celebrate: 54 }[type];
+    const count = { sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54 }[type];
     for (let i = 0; i < count; i++) {
       const s = this.slots[this.cursor++ % capacity];
       const angle = i * 2 * Math.PI / count;
@@ -123,7 +123,11 @@ export class BurstPool {
       s.type = type;
       s.pos.copy(origin);
       s.vel.set(dx * speed, speed + .5, dz * speed);
-      if (type === 'pop') {
+      if (type === 'sugar') {
+        s.vel.set(dx * .54, .55 + random() * .58, dz * .54);
+        s.size *= .58;
+        s.life = .32;
+      } else if (type === 'pop') {
         s.vel.set(dx * 1.7, 1.6 + random(), dz * 1.7);
         s.life = .45;
         s.size *= .67;

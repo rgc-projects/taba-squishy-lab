@@ -5,22 +5,48 @@ import type { ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, S
 
 // Spherical Voronoi sites on the exposed cap. The closest plate maximizes
 // the dot product with the normalized center-to-contact vector.
-export const PLATE_DIRS: readonly Vec3[] = Array.from({ length: 16 }, (_, i) => {
-  const y = 1 - .86 * i / 15;
+export const PLATE_DIRS: readonly Vec3[] = Array.from({ length: 28 }, (_, i) => {
+  const y = 1 - .94 * i / 27;
   const radius = Math.sqrt(1 - y * y), angle = i * 2.39996323;
   return { x: radius * Math.cos(angle), y, z: radius * Math.sin(angle) };
 });
 
-const MAX_SHARDS = PLATE_DIRS.length * 6;
+const MAX_SHARDS = 196;
+const DISH_Y = .038;
+const rigidity = { intact: 1, cracked: .65, buckled: .28, shattered: 0 };
+const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+function direction(pos: Vec3, center: Vec3) {
+  const x = pos.x - center.x, y = pos.y - center.y, z = pos.z - center.z;
+  const len = Math.hypot(x, y, z);
+  return len ? { x: x / len, y: y / len, z: z / len } : { x: 0, y: 1, z: 0 };
+}
+
+function closest(dir: Vec3, plates: ShellPlateState[], skipShattered = false) {
+  let best: ShellPlateState | undefined, score = -2;
+  for (const plate of plates) {
+    if (skipShattered && plate.shattered) continue;
+    const align = dot(plate.dir, dir);
+    if (align > score) { best = plate; score = align; }
+  }
+  return best;
+}
+
+// Only the nearest few seams carry a fracture across the dome.
+const neighbors = PLATE_DIRS.map(dir => PLATE_DIRS.map((other, id) => ({ id, align: dot(dir, other) }))
+  .filter(n => n.align > .72 && PLATE_DIRS[n.id] !== dir)
+  .sort((a, b) => b.align - a.align));
 
 export class ShellSystem {
   enabled = false;
+  bounds: Vec3 = { x: 1, y: 1, z: 1 };
   styleId: ShellStyleId = 'dark_chocolate';
   color = SHELL_BY_ID[this.styleId].color;
   audioKind: ShellAudioKind = SHELL_BY_ID[this.styleId].audioKind;
   readonly plates: ShellPlateState[] = [];
   readonly shards: ShellShardState[] = [];
 
+  private shatterCooldown = 0;
   private perfectAwarded = false;
   private rng: () => number;
 
@@ -33,8 +59,13 @@ export class ShellSystem {
         id: i,
         dir: { ...d },
         stress: 0,
-        cracked: false,
-        shattered: false,
+        stage: 'intact',
+        get cracked() { return this.stage !== 'intact'; },
+        get buckled() { return this.stage === 'buckled' || this.stage === 'shattered'; },
+        get shattered() { return this.stage === 'shattered'; },
+        sink: 0,
+        tiltX: Math.cos(i * 2.39996323 + .64),
+        tiltZ: Math.sin(i * 2.39996323 + .64),
       });
     }
     for (let i = 0; i < MAX_SHARDS; i++) {
@@ -54,7 +85,7 @@ export class ShellSystem {
         vrz: 0,
         scale: 0.14,
         life: 0,
-        maxLife: 2.2,
+        maxLife: 0,
         color: this.color,
       });
     }
@@ -70,11 +101,12 @@ export class ShellSystem {
     this.color = style.color;
     this.audioKind = style.audioKind;
     this.perfectAwarded = false;
+    this.shatterCooldown = 0;
     for (const shard of this.shards) shard.active = false;
     for (const plate of this.plates) {
       plate.stress = 0;
-      plate.cracked = false;
-      plate.shattered = false;
+      plate.stage = 'intact';
+      plate.sink = 0;
     }
     bus?.emit('shell:reset', { color: this.color, styleId: this.styleId, audioKind: this.audioKind });
   }
@@ -84,7 +116,7 @@ export class ShellSystem {
     if (!this.enabled) return 0;
     let intact = 0;
     for (const p of this.plates) {
-      if (!p.shattered) intact += p.cracked ? 0.45 : 1;
+      intact += rigidity[p.stage];
     }
     return intact / this.plates.length;
   }
@@ -110,49 +142,86 @@ export class ShellSystem {
     return count;
   }
 
-  /** Apply pressing stress at a contact point relative to toy center */
-  applyPressure(
-    contactPos: Vec3,
-    toyCenter: Vec3,
-    compression: number,
-    dt: number,
-    bus: EventBus,
-  ): void {
-    if (!this.enabled || compression < 0.08) return;
+  getLocalResistance(contactPos: Vec3, toyCenter: Vec3): number {
+    if (!this.enabled) return 0;
+    const plate = closest(direction(contactPos, toyCenter), this.plates)!;
+    if (plate.stage === 'intact') return .62 * (1 - plate.stress * .45);
+    return plate.stage === 'cracked' ? .26 : 0;
+  }
 
-    const dx = contactPos.x - toyCenter.x;
-    const dy = contactPos.y - toyCenter.y;
-    const dz = contactPos.z - toyCenter.z;
-    const len = Math.hypot(dx, dy, dz) || 1;
-    const nx = dx / len;
-    const ny = dy / len;
-    const nz = dz / len;
+  private contact(plate: ShellPlateState, pos: Vec3, intensity: number) {
+    return { styleId: this.styleId, audioKind: this.audioKind, plateId: plate.id, pos: { ...pos }, intensity };
+  }
 
+  applyTap(contactPos: Vec3, toyCenter: Vec3, intensity: number, bus: EventBus): void {
+    if (!this.enabled) return;
+    const plate = closest(direction(contactPos, toyCenter), this.plates, true);
+    if (!plate) return;
+    if (!plate.cracked) {
+      // Do not erase pressure already accumulated above the tap ceiling.
+      if (plate.stress < .38) plate.stress = Math.min(.38, plate.stress + .07 * intensity);
+      bus.emit('shell:tap', this.contact(plate, contactPos, intensity));
+    } else {
+      bus.emit('shell:crack', this.contact(plate, contactPos, .32 * intensity));
+      this.loadPlate(plate, .10 * intensity, contactPos, intensity, bus);
+    }
+  }
+
+  applyPressure(contactPos: Vec3, toyCenter: Vec3, compression: number, fingerSpeed: number,
+    dt: number, bus: EventBus): void {
+    if (!this.enabled || compression < .08) return;
+    const dir = direction(contactPos, toyCenter);
+    // The pad loads the nearest two sites directly. Its shoulders only pre-stress
+    // the surrounding crust, even after the center has broken through.
+    let first = -2, second = -2;
+    for (const p of this.plates) {
+      const align = dot(p.dir, dir);
+      if (align > first) { second = first; first = align; }
+      else if (align > second) second = align;
+    }
     for (const plate of this.plates) {
       if (plate.shattered) continue;
-      const align = plate.dir.x * nx + plate.dir.y * ny + plate.dir.z * nz;
-      if (align < .12) continue;
+      const align = dot(plate.dir, dir);
+      if (align < .44) continue;
+      const focus = ((align - .44) / .56) ** 2.15;
+      const load = align >= second ? 1 : .22;
+      // At .9 pressure, each successive stage takes roughly half a second.
+      const rate = plate.buckled ? (fingerSpeed > .4 ? 1.18 : .52) : plate.cracked ? .71 : .90;
+      const gain = compression * 1.05 * dt * focus * load * rate;
+      this.loadPlate(plate, gain, contactPos, compression, bus);
+    }
+  }
 
-      const gain = compression * align ** 2 * 5.2 * dt;
-      plate.stress = Math.min(1, plate.stress + gain);
-
-      if (!plate.cracked && plate.stress >= 0.34) {
-        plate.cracked = true;
-        bus.emit('shell:crack', {
-          styleId: this.styleId, audioKind: this.audioKind,
-          plateId: plate.id,
-          pos: { ...contactPos },
-          intensity: Math.min(1, compression * 1.1),
-        });
+  private loadPlate(plate: ShellPlateState, gain: number, pos: Vec3, intensity: number, bus: EventBus) {
+    plate.stress = Math.min(1, plate.stress + gain);
+    if (!plate.cracked && plate.stress >= .42) {
+      plate.stage = 'cracked';
+      bus.emit('shell:crack', this.contact(plate, pos, Math.min(1, intensity * 1.1)));
+    }
+    if (plate.stage === 'cracked' && plate.stress >= .76) {
+      plate.stage = 'buckled';
+      plate.sink = .65;
+      this.spawnShard(pos, plate.dir, true);
+      bus.emit('shell:buckle', this.contact(plate, pos, intensity));
+      this.propagate(plate, pos, bus);
+    }
+    if (plate.buckled) {
+      plate.sink = .65 + .35 * (plate.stress - .76) / .24;
+      if (plate.stress >= 1 && this.shatterCooldown <= 0) {
+        this.shatterCooldown = .13;
+        this.shatterPlate(plate, pos, bus);
+        this.propagate(plate, pos, bus);
       }
+    }
+  }
 
-      if (plate.stress >= 0.72) {
-        this.shatterPlate(plate, {
-          x: toyCenter.x + plate.dir.x * len,
-          y: toyCenter.y + plate.dir.y * len,
-          z: toyCenter.z + plate.dir.z * len,
-        }, bus);
-      }
+  private propagate(plate: ShellPlateState, pos: Vec3, bus: EventBus) {
+    let count = 0;
+    for (const { id } of neighbors[plate.id]) {
+      const next = this.plates[id];
+      if (next.cracked) continue;
+      this.loadPlate(next, .14, pos, .42, bus);
+      if (++count === 3) break;
     }
   }
 
@@ -171,11 +240,11 @@ export class ShellSystem {
   }
 
   private shatterPlate(plate: ShellPlateState, pos: Vec3, bus: EventBus): void {
-    plate.cracked = true;
-    plate.shattered = true;
+    plate.stage = 'shattered';
+    plate.sink = 1;
     plate.stress = 1;
 
-    // Spawn 6 chunky crisp 3D tumbling candy shards from the pool
+    // Six flakes plus the earlier buckle crumb fit the pool even on a full clear.
     for (let k = 0; k < 6; k++) {
       this.spawnShard(pos, plate.dir);
     }
@@ -197,7 +266,7 @@ export class ShellSystem {
     }
   }
 
-  private spawnShard(origin: Vec3, dir: Vec3): void {
+  private spawnShard(origin: Vec3, dir: Vec3, crumb = false): void {
     let slot = this.shards.find((s) => !s.active);
     if (!slot) {
       // Recycle oldest shard
@@ -206,27 +275,28 @@ export class ShellSystem {
         if (s.life > slot.life) slot = s;
       }
     }
-    const spread = 1.6;
+    const spread = .65;
     slot.active = true;
     slot.x = origin.x + (this.rng() - 0.5) * 0.3;
     slot.y = Math.max(0.15, origin.y + (this.rng() - 0.5) * 0.25);
     slot.z = origin.z + (this.rng() - 0.5) * 0.3;
-    slot.vx = dir.x * (1.8 + this.rng() * 1.8) + (this.rng() - 0.5) * spread;
-    slot.vy = 1.6 + this.rng() * 2.4;
-    slot.vz = dir.z * (1.8 + this.rng() * 1.8) + (this.rng() - 0.5) * spread;
+    slot.vx = dir.x * (.45 + this.rng() * .70) + (this.rng() - .5) * spread;
+    slot.vy = .55 + this.rng() * .8;
+    slot.vz = dir.z * (.45 + this.rng() * .70) + (this.rng() - .5) * spread;
     slot.rx = this.rng() * Math.PI * 2;
     slot.ry = this.rng() * Math.PI * 2;
     slot.rz = this.rng() * Math.PI * 2;
-    slot.vrx = (this.rng() - 0.5) * 14;
-    slot.vry = (this.rng() - 0.5) * 14;
-    slot.vrz = (this.rng() - 0.5) * 14;
-    slot.scale = 0.16 + this.rng() * 0.13;
+    slot.vrx = (this.rng() - .5) * 15;
+    slot.vry = (this.rng() - .5) * 15;
+    slot.vrz = (this.rng() - .5) * 15;
+    slot.scale = crumb ? .045 : .11 + this.rng() * .065;
     slot.life = 0;
-    slot.maxLife = 2.6 + this.rng() * 1.2;
+    slot.maxLife = 6.5 + this.rng() * 2;
     slot.color = this.color;
   }
 
   stepShards(dt: number): void {
+    this.shatterCooldown = Math.max(0, this.shatterCooldown - dt);
     const gravity = -11.5;
     for (const s of this.shards) {
       if (!s.active) continue;
@@ -235,6 +305,7 @@ export class ShellSystem {
         s.active = false;
         continue;
       }
+      if (s.y === DISH_Y && !s.vy && !s.vx && !s.vz) continue;
       s.vy += gravity * dt;
       s.x += s.vx * dt;
       s.y += s.vy * dt;
@@ -243,14 +314,42 @@ export class ShellSystem {
       s.ry += s.vry * dt;
       s.rz += s.vrz * dt;
 
-      if (s.y < 0.04) {
-        s.y = 0.04;
-        s.vy = s.vy < -.42 ? -s.vy * .38 : 0;
-        s.vx *= 0.72;
-        s.vz *= 0.72;
-        s.vrx *= 0.65;
-        s.vry *= 0.65;
-        s.vrz *= 0.65;
+      // Roll descending flakes off a dome proxy instead of letting top pieces
+      // fall through the core and disappear underneath the toy.
+      const b = this.bounds;
+      const r2 = (s.x / b.x) ** 2 + (s.z / b.z) ** 2;
+      if (s.vy < 0 && r2 < 1 && s.y > b.y) {
+        const surface = b.y * (1 + Math.sqrt(1 - r2)) + .06;
+        if (s.y < surface) {
+          const angle = Math.atan2(s.z, s.x);
+          const speed = Math.min(1.65, Math.hypot(s.vx, s.vz) + dt * (1.6 + 5 * r2));
+          s.vx = Math.cos(angle) * speed;
+          s.vz = Math.sin(angle) * speed;
+          s.y = Math.min(surface, s.y + dt * 1.5);
+          s.vy = 0;
+        }
+      }
+      const radius = Math.hypot(s.x, s.z);
+      if (radius > 2.14) {
+        s.x *= 2.14 / radius;
+        s.z *= 2.14 / radius;
+        s.vx *= -.22;
+        s.vz *= -.22;
+      }
+      if (s.y < DISH_Y) {
+        s.y = DISH_Y;
+        s.vy = s.vy < -.42 ? -s.vy * .22 : 0;
+        s.vx *= .58;
+        s.vz *= .58;
+        s.vrx *= .58;
+        s.vry *= .58;
+        s.vrz *= .58;
+        // The broad face tips flat as sliding friction arrests the last bounce.
+        s.rx += (Math.round(s.rx / Math.PI) * Math.PI - s.rx) * .42;
+        s.rz += (Math.round(s.rz / Math.PI) * Math.PI - s.rz) * .42;
+        if (!s.vy && Math.hypot(s.vx, s.vz) < .01) {
+          s.vx = s.vz = s.vrx = s.vry = s.vrz = 0;
+        }
       }
     }
   }

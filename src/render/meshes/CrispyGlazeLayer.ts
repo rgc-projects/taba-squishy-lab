@@ -9,7 +9,10 @@ import type { SculptedToyMeshData } from './SculptedToyFactory';
 // stay in rest space, so neither crawls across the coating while kneading.
 function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshData, centerY: number) {
   const sites = PLATE_DIRS.map(d => new T.Vector3(d.x, d.y, d.z));
-  const plates = sites.map(() => ({ faces: [] as number[], walls: new Map<number, number[]>() }));
+  type Wall = { cut: number[]; seam: number[] };
+  const plates = sites.map(() => ({
+    faces: [] as number[], walls: new Map<number, Wall>(), x: 0, z: 0, count: 0,
+  }));
   const sources: number[] = [], rest: number[] = [], layer: number[] = [];
   const vertices = new Map<number, number>(), edges = new Map<number, number>();
   const point = new T.Vector3(), center = new T.Vector3(0, centerY, 0), dir = new T.Vector3();
@@ -23,6 +26,11 @@ function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshDat
     sources.push(source);
     point.fromArray(restPositions, 3 * source);
     rest.push(point.x, point.y, point.z);
+    if (!wall) {
+      plates[id].x += point.x;
+      plates[id].z += point.z;
+      plates[id].count++;
+    }
     point.sub(center).normalize();
     let other = -2;
     for (let k = 0; k < sites.length; k++) {
@@ -49,18 +57,27 @@ function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshDat
     }
   }
 
-  // An oriented edge exposes its cut face only after the adjacent plate breaks.
+  for (const plate of plates) {
+    plate.x /= plate.count || 1;
+    plate.z /= plate.count || 1;
+  }
+
+  // Anchor the vein to the actual triangle boundary, including coarse meshes.
   let capacity = indices.length;
   for (const [key, id] of edges) {
     const a = Math.floor(key / vertexCount), b = key % vertexCount;
     const neighbor = edges.get(b * vertexCount + a);
     if (neighbor === undefined || id === neighbor) continue;
+    rest[4 * vertex(a, id) + 3] = rest[4 * vertex(b, id) + 3] = 0;
     const walls = plates[id].walls;
-    const faces = walls.get(neighbor) ?? [];
+    const wall = walls.get(neighbor) ?? { cut: [], seam: [] };
     const topA = vertex(a, id, true), topB = vertex(b, id, true);
     const baseA = vertex(a, id, true, 0), baseB = vertex(b, id, true, 0);
-    faces.push(topB, topA, baseA, topB, baseA, baseB);
-    walls.set(neighbor, faces);
+    wall.cut.push(topB, topA, baseA, topB, baseA, baseB);
+    // Connect the two moving lips directly, avoiding overlapping translucent walls.
+    const otherA = vertex(a, neighbor, true), otherB = vertex(b, neighbor, true);
+    wall.seam.push(topB, topA, otherA, topB, otherA, otherB);
+    walls.set(neighbor, wall);
     capacity += 6;
   }
 
@@ -78,7 +95,7 @@ function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshDat
 
 const varyings = `
   varying vec4 vRest;
-  varying vec2 vPlate;
+  varying vec3 vPlate;
 `;
 
 function coatingMaterial(uniforms: Record<string, T.IUniform>) {
@@ -89,11 +106,12 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
       attribute vec4 aRest;
       attribute vec3 aLayer;
       uniform float uStress[${PLATE_DIRS.length}];
+      uniform float uSink[${PLATE_DIRS.length}];
       uniform float uThickness;
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vRest = aRest;
-      vPlate = vec2(uStress[int(aLayer.x)], aLayer.z);
+      vPlate = vec3(uStress[int(aLayer.x)], aLayer.z, uSink[int(aLayer.x)]);
       transformed += normal * (uThickness * aLayer.y);
     `);
     shader.fragmentShader = varyings + `
@@ -129,13 +147,15 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         }
         float stress = vPlate.x;
         float pixel = max(.0002, fwidth(vRest.w));
-        float width = .0012 + .004 * stress + pixel * .24;
+        float width = .0012 + .005 * stress + pixel * .24;
         float line = 1. - smoothstep(width * .4, width + pixel * .64, abs(vRest.w));
-        float seam = line * mix(.08 * uTranslucent, 1., stress);
+        float seam = line * stress;
         // Keep matte icing creases darker than the surrounding lit surface.
-        vec3 fracture = uCrackColor * (1. + .85 * uTranslucent);
+        vec3 fracture = uCrackColor * (1.45 + .85 * uTranslucent);
         if (roughness > .5) fracture = min(fracture, outgoingLight * uCrackColor);
-        outgoingLight = mix(outgoingLight, fracture, seam);
+        float crevice = 1. - smoothstep(0., width * 3. + pixel, abs(vRest.w));
+        outgoingLight *= 1. - .86 * crevice * vPlate.z;
+        outgoingLight = mix(outgoingLight, fracture, seam * (1. - .87 * vPlate.z));
         outgoingLight = mix(outgoingLight, diffuse * .54 + uRimColor * .24, vPlate.y * .76);
         diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, rim), vPlate.y * .75));
         #include <opaque_fragment>
@@ -150,6 +170,7 @@ export class CrispyGlazeLayer {
     uRimColor: { value: new T.Color() }, uCrackColor: { value: new T.Color() },
     uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
     uThickness: { value: 0 }, uTranslucent: { value: 0 },
+    uSink: { value: new Float32Array(PLATE_DIRS.length) },
     uStress: { value: new Float32Array(PLATE_DIRS.length) },
   };
   private readonly surface: ReturnType<typeof buildPlates>;
@@ -157,6 +178,7 @@ export class CrispyGlazeLayer {
   private readonly shards: ReturnType<typeof instances>;
   private readonly tmp = new T.Object3D();
   private mask = -1;
+  private buckledMask = -1;
   private style?: ShellStyleDef;
 
   constructor(private data: SculptedToyMeshData, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
@@ -198,12 +220,15 @@ export class CrispyGlazeLayer {
   }
 
   private updatePlates() {
-    let mask = 0;
+    let mask = 0, buckled = 0;
     for (const p of this.system.plates) {
       if (p.shattered) mask |= 1 << p.id;
-      this.uniforms.uStress.value[p.id] = p.cracked ? 1 : p.stress;
+      if (p.stage === 'buckled') buckled |= 1 << p.id;
+      this.uniforms.uStress.value[p.id] = Number(p.cracked);
+      this.uniforms.uSink.value[p.id] = p.sink;
     }
-    if (mask === this.mask) return;
+    if (mask === this.mask && buckled === this.buckledMask) return;
+    this.buckledMask = buckled;
     this.mask = mask;
     const { plates, geometry } = this.surface;
     const index = geometry.index!;
@@ -214,9 +239,12 @@ export class CrispyGlazeLayer {
       index.array.set(faces, count);
       count += faces.length;
       for (const [neighbor, wall] of walls) {
-        if (!(mask & (1 << neighbor))) continue;
-        index.array.set(wall, count);
-        count += wall.length;
+        const exposed = mask & (1 << neighbor);
+        if (!exposed && !(buckled & (1 << neighbor))) continue;
+        if (!exposed && (buckled & (1 << id)) && id > neighbor) continue;
+        const edge = exposed ? wall.cut : wall.seam;
+        index.array.set(edge, count);
+        count += edge.length;
       }
     }
     geometry.setDrawRange(0, count);
@@ -229,11 +257,19 @@ export class CrispyGlazeLayer {
     this.updatePlates();
     const { geometry, sources } = this.surface;
     if (geometry.drawRange.count) {
-      const { position, normal } = geometry.attributes;
+      const { position, normal, aLayer, aRest } = geometry.attributes;
       const normals = this.data.geometry.attributes.normal.array, p = sculpt.pos;
       for (let i = 0; i < sources.length; i++) {
         const k = 3 * sources[i];
-        position.setXYZ(i, p[k], p[k+1], p[k+2]);
+        const id = aLayer.getX(i), plate = this.system.plates[id];
+        let offset = 0;
+        if (plate.stage === 'buckled' && aLayer.getY(i)) {
+          const pivot = this.surface.plates[id];
+          const dx = aRest.getX(i) - pivot.x, dz = aRest.getZ(i) - pivot.z;
+          offset = (-.022 + (dx * plate.tiltX + dz * plate.tiltZ) * .032) * plate.sink;
+        }
+        position.setXYZ(i, p[k] + normals[k] * offset, p[k+1] + normals[k+1] * offset,
+          p[k+2] + normals[k+2] * offset);
         normal.setXYZ(i, normals[k], normals[k+1], normals[k+2]);
       }
       position.needsUpdate = normal.needsUpdate = true;
@@ -245,7 +281,7 @@ export class CrispyGlazeLayer {
       if (!s.active) continue;
       tmp.position.set(s.x, s.y, s.z);
       tmp.rotation.set(s.rx, s.ry, s.rz);
-      tmp.scale.setScalar(1.35 * s.scale * Math.min(1, (s.maxLife - s.life) * 4));
+      tmp.scale.setScalar(1.35 * s.scale * Math.min(1, (s.maxLife - s.life) / .85));
       tmp.updateMatrix();
       pieces.setMatrixAt(pieces.count++, tmp.matrix);
     }

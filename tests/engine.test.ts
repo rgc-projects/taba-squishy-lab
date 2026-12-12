@@ -239,7 +239,7 @@ describe('Shell and bubble systems', () => {
     expect(events).toEqual(['shell:reset/matcha_choco/choco']);
     expect(shell).toMatchObject({ styleId: 'matcha_choco', color: '#5a8a48', audioKind: 'choco' });
     game.beginFingerContact(1, point(), down);
-    tick(game, 12);
+    tick(game, 115);
     expect(events).toContain('shell:crack/matcha_choco/choco');
     expect(events).toContain('shell:shatter/matcha_choco/choco');
     game.updateRecipe({ paletteId: 'milk_cloud' });
@@ -252,50 +252,201 @@ describe('Shell and bubble systems', () => {
     expect(events.at(-1)).toBe('shell:shatter/frosted_icing/icing');
   });
 
-  it('cracks before breaking, bounces shards, and pays exactly once at 16 plates', () => {
-    const game = play('crystal_berry');
+  it('limits taps to one plate and keeps a welcome poke and 150 ms press intact', () => {
+    const game = play();
+    game.recoatShell();
     const { shell, bus } = game;
-    expect(PLATE_DIRS).toHaveLength(16);
+    const taps: number[] = [], impulses: number[] = [];
+    bus.on('shell:tap', e => taps.push(e.plateId));
+    bus.on('squish:impulse', e => impulses.push(e.intensity));
+    game.pokeCenter(.55);
+    expect(shell.plates.filter(p => p.stress > 0)).toHaveLength(1);
+    expect(shell.plates[0].stress).toBeCloseTo(.07 * .55);
+    game.beginFingerContact(1, point(), down);
+    expect(taps).toEqual([0, 0]);
+    expect(impulses.every(i => i < .2)).toBe(true);
+    tick(game, 9);
+    game.endFingerContact(1);
+    for (let i = 0; i < 20; i++) game.pokeCenter();
+    expect(shell.plates[0].stress).toBeCloseTo(.38);
+    expect(shell.plates.every(p => p.stage === 'intact')).toBe(true);
+    expect(shell.getShatteredCount()).toBe(0);
+    expect(shell.getActiveShardCount()).toBe(0);
+  });
+
+  it('progresses in order on a firm hold and changes rigidity at each stage', () => {
+    const game = play('crystal_berry'), { shell, bus } = game;
+    const center = point(0, 1.08), plate = shell.plates[0];
+    const stages: string[] = [], times: number[] = [];
+    let frame = 0;
+    for (const name of ['shell:tap', 'shell:crack', 'shell:buckle', 'shell:shatter'] as const) {
+      bus.on(name, e => {
+        if (e.plateId !== 0) return;
+        stages.push(name + '/' + plate.stage);
+        times.push(frame * dt);
+        expect(plate.cracked).toBe(plate.stage !== 'intact');
+        expect(plate.buckled).toBe(['buckled', 'shattered'].includes(plate.stage));
+        expect(plate.shattered).toBe(plate.stage === 'shattered');
+        const weights = { intact: 1, cracked: .65, buckled: .28, shattered: 0 };
+        expect(shell.getIntactRatio()).toBeCloseTo(shell.plates.reduce((n, p) => n + weights[p.stage], 0) / 28);
+        const r = { intact: .62 * (1 - plate.stress * .45), cracked: .26, buckled: 0, shattered: 0 };
+        expect(shell.getLocalResistance(point(), center)).toBeCloseTo(r[plate.stage]);
+      });
+    }
+    game.beginFingerContact(1, point(), down);
+    for (frame = 1; frame <= 95; frame++) game.stepFixed();
+    expect(stages).toEqual(['shell:tap/intact', 'shell:crack/cracked', 'shell:buckle/buckled', 'shell:shatter/shattered']);
+    expect(times[1]).toBeGreaterThanOrEqual(.42);
+    expect(times[1]).toBeLessThanOrEqual(.50);
+    expect(times[2]).toBeGreaterThanOrEqual(.90);
+    expect(times[2]).toBeLessThanOrEqual(1.05);
+    expect(times[3]).toBeGreaterThanOrEqual(1.35);
+    expect(times[3]).toBeLessThanOrEqual(1.55);
+  });
+
+  it('keeps a fingertip localized and staggers simultaneous breaks across fingers', () => {
+    const game = play('crystal_berry'), frames: number[] = [];
+    let frame = 0;
+    game.bus.on('shell:shatter', () => frames.push(frame));
+    game.beginFingerContact(1, point(), down);
+    for (; frame < 120; frame++) game.stepFixed();
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.length).toBeLessThanOrEqual(2);
+    game.clearAllFingers();
+    for (const id of [21, 22, 23]) {
+      const d = PLATE_DIRS[id];
+      game.beginFingerContact(id, point(d.x, 1.08 + d.y, d.z), down);
+    }
+    for (; frame < 252; frame++) game.stepFixed();
+    expect(frames.length).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i-1]) * dt).toBeGreaterThanOrEqual(.13);
+  });
+
+  it('passes a gentle stress bump along the closest intact seams only', () => {
+    const game = play('crystal_berry'), { shell, bus } = game;
+    const center = point(0, 1.08);
+    shell.plates[0].stage = 'cracked';
+    shell.plates[0].stress = .70;
+    shell.applyTap(point(), center, .9, bus);
+    expect(shell.plates[0].stage).toBe('buckled');
+    const neighbors = shell.plates.slice(1).filter(p => p.stress > 0);
+    expect(neighbors.map(p => p.id)).toEqual([1, 2, 3]);
+    for (const p of neighbors) expect(p.stress).toBeCloseTo(.14);
+    for (let i = 0; i < 3; i++) shell.applyTap(point(), center, .9, bus);
+    expect(shell.plates[0].stage).toBe('shattered');
+    for (const p of neighbors) expect(p.stress).toBeCloseTo(.28);
+    expect(shell.plates.slice(4).every(p => p.stress === 0)).toBe(true);
+  });
+
+  it('accelerates buckled plates under rubbing and allows rhythmic taps to work them loose', () => {
+    const game = play('crystal_berry'), { shell, bus } = game;
+    game.beginFingerContact(1, point(), down);
+    tick(game, 60);
+    expect(shell.plates[0].stage).toBe('buckled');
+    game.moveFingerContact(1, point(), down, point(.5, 0));
+    tick(game, 14);
+    expect(shell.plates[0].shattered).toBe(true);
+    game.resetShape();
+    game.beginFingerContact(1, point(), down);
+    tick(game, 30);
+    game.endFingerContact(1);
+    const before = shell.plates[0].stress;
+    const ticks: number[] = [];
+    bus.on('shell:crack', e => ticks.push(e.intensity));
+    game.pokeCenter(.8);
+    expect(shell.plates[0].stress).toBeCloseTo(before + .08);
+    expect(ticks[0]).toBeLessThan(.4);
+    for (let i = 0; i < 7; i++) game.pokeCenter(.8);
+    expect(shell.plates[0].shattered).toBe(true);
+  });
+
+  it('resists indentation until breakthrough without reducing the input pressure', () => {
+    const game = play();
+    game.recoatShell();
+    game.beginFingerContact(1, point(), down);
+    const depth = () => -game.sculpt.getVertexDisplacement(0).y;
+    tick(game, 1);
+    const intact = depth();
+    expect(game.getActiveFingers()[0].pressure).toBe(.9);
+    tick(game, 32);
+    const cracked = depth();
+    tick(game, 30);
+    const buckled = depth();
+    tick(game, 31);
+    expect(game.shell.plates[0].shattered).toBe(true);
+    expect(depth()).toBeCloseTo(buckled);
+    expect(buckled).toBeGreaterThan(cracked);
+    expect(cracked).toBeGreaterThan(intact);
+    game.updateRecipe({ shellEnabled: false });
+    game.stepFixed();
+    expect(game.shell.getLocalResistance(point(), point(0, .87))).toBe(0);
+    expect(depth()).toBeGreaterThan(intact * 1.2);
+    expect(depth()).toBeCloseTo(buckled);
+  });
+
+  it('bounces gently, settles on the dish and stays there for four seconds', () => {
+    const game = play('crystal_berry'), { shell } = game;
+    game.beginFingerContact(1, point(0, 2.13), down);
+    tick(game, 87);
+    game.clearAllFingers();
+    const flakes = shell.shards.filter(s => s.active && s.scale > .05);
+    expect(flakes).toHaveLength(6);
+    const shard = flakes[0], rotation = shard.rx;
+    let bounced = false;
+    for (let i = 0; i < 240; i++) {
+      const vy = shard.vy;
+      shell.stepShards(dt);
+      if (vy < 0 && shard.vy > 0) bounced = true;
+      expect(shard.y).toBeGreaterThanOrEqual(.038);
+    }
+    expect(shard.rx).not.toBe(rotation);
+    expect(bounced).toBe(true);
+    for (const s of flakes) {
+      expect(s).toMatchObject({ active: true, y: .038, vy: 0, vx: 0, vz: 0 });
+      expect(Math.hypot(s.x, s.z)).toBeGreaterThan(1.16);
+      expect(s.maxLife).toBeGreaterThanOrEqual(6.5);
+      expect(s.maxLife).toBeLessThanOrEqual(8.5);
+    }
+    for (let i = 0; i < 280; i++) shell.stepShards(dt);
+    expect(shell.getActiveShardCount()).toBe(0);
+  });
+
+  it('cracks before breaking and pays exactly once after all 28 plates', () => {
+    const game = play('crystal_berry'), { shell, bus } = game;
+    expect(PLATE_DIRS).toHaveLength(28);
+    expect(PLATE_DIRS[27].y).toBeCloseTo(.06);
     expect(shell.plates.map(p => p.dir)).toEqual(PLATE_DIRS);
+    expect(shell.shards).toHaveLength(196);
     const cracks = new Set<number>(), bonuses: number[] = [];
     bus.on('shell:crack', e => cracks.add(e.plateId));
     bus.on('shell:shatter', e => expect(cracks.has(e.plateId)).toBe(true));
     bus.on('shell:perfect_shatter', e => {
-      expect(shell.getShatteredCount()).toBe(16);
+      expect(shell.getShatteredCount()).toBe(28);
       bonuses.push(e.bonusCoins);
     });
     game.beginFingerContact(1, point(-.45, 1.8), down);
     game.beginFingerContact(2, point(.45, 1.8), down);
-    tick(game, 4);
+    tick(game, 36);
     expect(cracks.size).toBeGreaterThan(0);
     expect(shell.getShatteredCount()).toBe(0);
-    tick(game, 12);
+    tick(game, 84);
     expect(shell.getShatteredCount()).toBeGreaterThan(1);
     expect(game.telemetry.activeShards).toBeGreaterThan(0);
     expect(bonuses).toEqual([]);
     game.clearAllFingers();
-    const shard = shell.shards.find(s => s.active)!;
-    const rotation = shard.rx;
-    let bounced = false;
-    for (let i = 0; i < 100; i++) {
-      const vy = shard.vy;
-      game.stepFixed();
-      if (vy < 0 && shard.vy > 0) bounced = true;
-      expect(shard.y).toBeGreaterThanOrEqual(.04);
-    }
-    expect(shard.rx).not.toBe(rotation);
-    expect(bounced).toBe(true);
     const center = point(0, 1.08);
-    for (const dir of PLATE_DIRS) {
-      for (let i = 0; i < 12; i++) shell.applyPressure(point(dir.x, center.y + dir.y, dir.z), center, 1, dt, bus);
+    for (const [id, dir] of PLATE_DIRS.entries()) {
+      for (let i = 0; i < 120 && !shell.plates[id].shattered; i++) {
+        shell.stepShards(dt);
+        shell.applyPressure(point(dir.x, center.y + dir.y, dir.z), center, 1, .8, dt, bus);
+      }
     }
+    expect(shell.getShatteredCount()).toBe(28);
     shell.shatterAll(center, bus);
-    expect(cracks.size).toBe(16);
+    expect(cracks.size).toBe(28);
     expect(bonuses).toEqual([20]);
-    expect(game.progress.stats.totalShellShatters).toBe(16);
-    expect(game.progress.coins).toBeGreaterThanOrEqual(30 + 32 + 20);
-    tick(game, 240);
-    expect(shell.getActiveShardCount()).toBe(0);
+    expect(game.progress.stats.totalShellShatters).toBe(28);
+    expect(game.progress.coins).toBeGreaterThanOrEqual(30 + 56 + 20);
     game.recoatShell();
     expect(shell.getIntactRatio()).toBe(1);
   });
