@@ -5,11 +5,10 @@ const noiseBuffers = new WeakMap<AudioContext, AudioBuffer>();
 function noiseFor(ctx: AudioContext) {
   let buffer = noiseBuffers.get(ctx);
   if (!buffer) {
-    buffer = ctx.createBuffer(2, ctx.sampleRate * 2, ctx.sampleRate);
-    for (let ear = 0; ear < 2; ear++) {
-      const data = buffer.getChannelData(ear);
-      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    }
+    buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    // Pan a single point source coherently with its matching mono recording.
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     noiseBuffers.set(ctx, buffer);
   }
   return buffer;
@@ -49,6 +48,7 @@ export class PhysicalFoley {
     const tilt = this.ctx.createBiquadFilter();
     tilt.type = 'lowpass';
     tilt.frequency.value = 2600;
+    tilt.Q.value = -3;
     const filters = bands.slice(0, 3).map(hz => {
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
@@ -75,10 +75,10 @@ export class PhysicalFoley {
     air.type = 'bandpass';
     air.Q.value = .55;
     this.burst(when, x, duration, [air], (env, start) => {
-      air.frequency.setValueAtTime(5500, start);
+      air.frequency.setValueAtTime(3200, start);
       air.frequency.exponentialRampToValueAtTime(1000, start + duration);
       env.setValueAtTime(0, start);
-      env.linearRampToValueAtTime(Math.min(.035, gain), start + duration * .16);
+      env.linearRampToValueAtTime(Math.min(.018, gain), start + duration * .16);
       env.exponentialRampToValueAtTime(.0001, start + duration - .01);
       env.linearRampToValueAtTime(0, start + duration);
     }, tilt);

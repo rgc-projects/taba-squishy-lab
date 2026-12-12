@@ -6,37 +6,51 @@ interface Options {
   rate?: number;
   fixedRate?: boolean;
   rise?: number;
+  stroke?: number;
   filter?: [BiquadFilterType, number];
   accent?: boolean;
+  priority?: boolean;
+}
+
+interface Voice {
+  bank: Bank;
+  level: GainNode;
+  accent: boolean;
+  start: number;
+  end: number;
 }
 
 export class TransientPlayer {
-  private readonly voices = new Map<AudioBufferSourceNode, { level: GainNode; accent: boolean }>();
+  private readonly voices = new Map<AudioBufferSourceNode, Voice>();
 
   constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank,
     private readonly mixer: SpatialMixer) {}
 
   play(bank: Bank, when: number, x: number, gain: number, options: Options = {}): boolean {
     if (this.ctx.state !== 'running' || gain <= 0) return false;
+    // A shatter can follow a neighbouring crack in the same simulation tick.
+    // Avoid doubling their shared recording, including a queued buckle detail.
+    for (const [source, voice] of this.voices) {
+      if (voice.end <= this.ctx.currentTime) {
+        this.voices.delete(source);
+        continue;
+      }
+      if (voice.bank !== bank) continue;
+      if (Math.abs(voice.start - when) < .025) {
+        if (!options.priority && (options.accent || !voice.accent)) return true;
+        this.retire(source, voice);
+      } else if ((bank === 'foam_exhale' || bank === 'silicone_peel' || bank === 'pour') && !options.accent) {
+        this.retire(source, voice, .012);
+      }
+    }
     if (this.voices.size >= 8 && options.accent) return false;
     const buffer = this.bank.pick(bank);
     if (!buffer) return false;
     if (this.voices.size >= 8) {
       // Retire a secondary detail before stealing a primary impact.
       const entries = [...this.voices];
-      const [oldest, { level }] = entries.find(([, voice]) => voice.accent) ?? entries[0];
-      const now = this.ctx.currentTime;
-      const env = level.gain;
-      // Remove pending attack and release events so they cannot reopen the voice.
-      if (env.cancelAndHoldAtTime) env.cancelAndHoldAtTime(now);
-      else {
-        const held = env.value;
-        env.cancelScheduledValues(now);
-        env.setValueAtTime(held, now);
-      }
-      env.setTargetAtTime(0, now, .004);
-      oldest.stop(now + .018);
-      this.voices.delete(oldest);
+      const [oldest, voice] = entries.find(([, v]) => v.accent) ?? entries[0];
+      this.retire(oldest, voice);
     }
 
     const source = this.ctx.createBufferSource();
@@ -44,29 +58,33 @@ export class TransientPlayer {
     const rate = (options.rate ?? 1) * (options.fixedRate ? 1 : .95 + Math.random() * .10);
     const rise = options.rise ?? 0;
     // A linear speed sweep consumes the clip at its mean playback rate.
-    const length = buffer.duration / (rate * (1 + rise / 2));
+    const duration = Math.min(options.stroke ?? buffer.duration, buffer.duration);
+    const length = duration / (rate * (1 + rise / 2));
+    // Graph construction can outlast the attack on a busy mobile device.
+    const path = this.mixer.path(x);
+    when = Math.max(when, this.ctx.currentTime);
     const end = when + length;
     source.playbackRate.setValueAtTime(rate, when);
     if (rise) source.playbackRate.linearRampToValueAtTime(rate * (1 + rise), end);
 
-    const path = this.mixer.path(x);
     const level = this.ctx.createGain();
     const env = level.gain;
     gain = Math.min(.62, gain);
     env.value = 0;
     env.setValueAtTime(0, when);
-    env.linearRampToValueAtTime(gain, when + Math.min(.004, length / 4));
-    env.setValueAtTime(gain, end - Math.min(.026, length / 2));
+    const attack = options.stroke ? .009 : bank === 'silicone_peel' || bank === 'foam_exhale' ? .018 : .004;
+    env.linearRampToValueAtTime(gain, when + Math.min(attack, length / 4));
+    env.setValueAtTime(gain, options.stroke ? when + length * .23 : end - Math.min(.026, length / 2));
     env.linearRampToValueAtTime(0, end);
     const filter = options.filter && this.ctx.createBiquadFilter();
     if (filter && options.filter) {
       filter.type = options.filter[0];
       filter.frequency.value = options.filter[1];
-      filter.Q.value = .65;
+      filter.Q.value = -3;
       source.connect(filter).connect(level);
     } else source.connect(level);
     level.connect(path.input);
-    this.voices.set(source, { level, accent: !!options.accent });
+    this.voices.set(source, { bank, level, start: when, end, accent: !!options.accent });
     source.onended = () => {
       this.voices.delete(source);
       source.disconnect();
@@ -74,8 +92,26 @@ export class TransientPlayer {
       level.disconnect();
       path.dispose();
     };
-    source.start(when);
+    if (options.stroke) {
+      // Stay clear of the deck's initial offset and the encoded loop boundary.
+      source.start(when, (buffer.duration - duration) * (.55 + Math.random() * .35), duration);
+    } else source.start(when);
     return true;
+  }
+
+  private retire(source: AudioBufferSourceNode, voice: Voice, tau = .004) {
+    const now = this.ctx.currentTime;
+    const env = voice.level.gain;
+    // Cancel future attacks as well as releases, including on older Safari.
+    if (env.cancelAndHoldAtTime) env.cancelAndHoldAtTime(now);
+    else {
+      const held = env.value;
+      env.cancelScheduledValues(now);
+      env.setValueAtTime(held, now);
+    }
+    env.setTargetAtTime(0, now, tau);
+    source.stop(now + tau * 4.5);
+    this.voices.delete(source);
   }
 
   dispose() {

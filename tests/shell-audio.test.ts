@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { SHELL_STYLES, TOY_CATALOG } from '../src/core/data/toys';
 import { GameEngine } from '../src/core/GameEngine';
 import type { PlatformBridge } from '../src/platform/PlatformBridge';
 import { AsmrAudioEngine } from '../src/render/audio/AsmrAudioEngine';
@@ -71,13 +72,17 @@ it.each([true, false])('uses only samples or physical noise across every event (
   const { ctx, audio, game, bus, strain } = setup(available);
   await audio.unlock();
   bus.emit('shell:tap', contact);
+  ctx.currentTime = .15;
   bus.emit('shell:crack', contact);
+  ctx.currentTime = .35;
   bus.emit('shell:buckle', contact);
+  ctx.currentTime = .6;
   bus.emit('shell:shatter', { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 12 });
   ctx.currentTime = 1;
   bus.emit('squish:impulse', { ...touch, intensity: .6 });
   bus.emit('squish:strain', strain);
   bus.emit('squish:release_wobble', { ...touch, stretchAmount: .7, wobbleEnergy: .2 });
+  ctx.currentTime = 1.4;
   bus.emit('squish:release_wobble', { ...touch, audioProfile: 'foam', stretchAmount: 0, wobbleEnergy: 0 });
   bus.emit('bag:crinkle', { pos, intensity: 1 });
   bus.emit('bubble:pop', pop);
@@ -89,18 +94,18 @@ it.each([true, false])('uses only samples or physical noise across every event (
   expect(ctx.createOscillator).not.toHaveBeenCalled();
   expect(ctx.samples.length > 0).toBe(available);
   const noise = ctx.sources.filter(s => s.name === 'noise');
-  // Only the slow-rise breath layers noise over a decoded recording.
-  expect(noise).toHaveLength(available ? 1 : 6);
-  expect(new Set(noise.map(s => s.buffer)).size).toBe(1);
-  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 96000, 48000);
+  // Noise is reserved for missing recordings.
+  expect(noise).toHaveLength(available ? 0 : 6);
   if (!available) {
+    expect(new Set(noise.map(s => s.buffer)).size).toBe(1);
+    expect(ctx.createBuffer).toHaveBeenCalledWith(1, 96000, 48000);
+    expect(noise.at(-1)!.envelope.linearRampToValueAtTime.mock.calls[0][0]).toBeLessThanOrEqual(.018);
     const tap = noise[0];
     expect(tap.start.mock.calls[0][2]).toBeCloseTo(.005);
     expect(tap.filter?.type).toBe('lowpass');
     expect(tap.filter?.frequency.value).toBe(2600);
     expect(tap.envelope.linearRampToValueAtTime.mock.calls[0]).toEqual([(.22 + .2 * .9) * .045, .003]);
   }
-  expect(noise.at(-1)!.envelope.linearRampToValueAtTime.mock.calls[0][0]).toBeLessThanOrEqual(.035);
   audio.dispose();
 });
 
@@ -129,8 +134,8 @@ it.each([
   expect(pressUntil('cracked')[0].bank).toBe(crack);
   const collapse = pressUntil('buckled');
   const chocolate = style === 'dark_chocolate', sugar = style === 'amber_tanghulu';
-  expect(collapse.map(s => s.bank)).toEqual([buckle, crack]);
-  expect(collapse[1].when - ctx.currentTime).toBeCloseTo(chocolate ? .042 : .04, 5);
+  expect(collapse.map(s => s.bank)).toEqual(chocolate ? [buckle, crack] : [buckle]);
+  if (chocolate) expect(collapse[1].when - ctx.currentTime).toBeCloseTo(.042, 5);
   const [primary, ...scatter] = pressUntil('shattered');
   expect(primary.bank).toBe(crack);
   expect(primary.playbackRate.value).toBe(chocolate ? .84 : sugar ? .98 : .94);
@@ -209,6 +214,8 @@ it('runs dual decks for toy and wrapper, then silences even a heavily compressed
   for (const name of ['silicone_loop', 'bag_loop']) {
     const [a, b] = ctx.loops.filter(s => s.bank === name);
     expect(a.name).not.toBe(b.name);
+    const [first, start, duration] = a.envelope.setValueCurveAtTime.mock.calls[0];
+    expect([first[0], first.at(-1), start, duration]).toEqual([0, 1, 0, .025]);
     expect(b.when).toBeGreaterThanOrEqual(1.8);
     expect(b.when).toBeLessThanOrEqual(2.2);
     expect(a.stop).toHaveBeenCalledWith(b.when + .18);
@@ -232,7 +239,7 @@ it('runs dual decks for toy and wrapper, then silences even a heavily compressed
   audio.dispose();
 });
 
-it('layers snaps, sticky releases and a swept breath on slow-rise finishes', async () => {
+it('uses a single recorded breath after a sticky release on slow-rise finishes', async () => {
   const { ctx, game, bus, audio, strain } = setup();
   await audio.unlock();
   bus.emit('bag:crinkle', { pos, intensity: .86 });
@@ -242,11 +249,13 @@ it('layers snaps, sticky releases and a swept breath on slow-rise finishes', asy
   bus.emit('squish:release_wobble', { ...touch, stretchAmount: .8, wobbleEnergy: 0 });
   expect(ctx.samples.at(-1)?.bank).toBe('silicone_peel');
   expect(ctx.loops.every(s => s.stop.mock.calls.at(-1)?.[0] === .14)).toBe(true);
+  ctx.currentTime = .5;
   game.updateRecipe({ finish: 'memory_foam' });
   game.beginFingerContact(1, pos, down);
   game.endFingerContact(1);
   expect(ctx.samples.at(-1)?.bank).toBe('foam_exhale');
-  expect(ctx.filters.at(-1)?.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(1000, .78);
+  expect(ctx.samples.filter(s => s.bank === 'foam_exhale')).toHaveLength(1);
+  expect(ctx.samples.at(-1)?.envelope.linearRampToValueAtTime.mock.calls[0][1]).toBeCloseTo(.518);
   audio.dispose();
 });
 
@@ -284,7 +293,7 @@ it('fades a stolen voice before its delayed stop and keeps eight active transien
   expect(last.bank).toBe('slime_pop');
   const end = last.when + last.buffer.duration / last.playbackRate.value;
   const env = ctx.gains.at(-1)!;
-  expect(env.linearRampToValueAtTime.mock.calls[0]).toEqual([.62, last.when + .004]);
+  expect(env.linearRampToValueAtTime.mock.calls[0]).toEqual([.5, last.when + .004]);
   expect(env.setValueAtTime.mock.calls[1][1]).toBeCloseTo(end - .026, 5);
   expect(env.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, end);
   last.onended?.();
@@ -293,7 +302,7 @@ it('fades a stolen voice before its delayed stop and keeps eight active transien
   expect(last.stop).not.toHaveBeenCalled();
 });
 
-it('compresses before the safety limiter and bypasses only the limiter on low quality', async () => {
+it('keeps the compressor and oversampled peak ceiling connected at both quality levels', async () => {
   const { ctx, game, audio } = setup();
   game.updateSettings({ highQuality: true, masterVolume: 1, asmrVolume: 1 });
   await audio.unlock();
@@ -305,39 +314,44 @@ it('compresses before the safety limiter and bypasses only the limiter on low qu
     .toEqual([-14, 16, 5, .0015, .09]);
   expect(comp.outputs).toEqual([limiter]);
   expect(limiter.oversample).toBe('2x');
-  expect(limiter.curve.at(-1)).toBeCloseTo(Math.tanh(.9), 6);
+  expect(limiter.curve.at(-1)).toBeCloseTo(Math.tanh(1), 6);
   expect(limiter.outputs).toEqual([master]);
   expect(master.gain.value).toBe(.78);
   expect(master.outputs).toEqual([ctx.destination]);
   game.updateSettings({ highQuality: false });
-  expect(comp.outputs).toEqual([master]);
-  expect(limiter.outputs).toHaveLength(0);
+  expect(comp.outputs).toEqual([limiter]);
+  expect(limiter.outputs).toEqual([master]);
   audio.dispose();
 });
 
-it('bypasses expensive processing on low quality and rewires live paths when settings change', async () => {
+it('ramps ITD and room sends without disconnecting active routes when quality changes', async () => {
   const { ctx, game, bus, platform, audio, strain } = setup();
   game.updateSettings({ highQuality: false, hapticsEnabled: false });
   await audio.unlock();
   bus.emit('squish:strain', { ...strain, contactPos: { ...pos, x: 4 }, bagEnabled: false });
   expect(platform.hapticsEnabled).toBe(false);
   expect(ctx.createConvolver).not.toHaveBeenCalled();
-  expect(ctx.createWaveShaper).not.toHaveBeenCalled();
-  expect(ctx.createDelay).not.toHaveBeenCalled();
+  expect(ctx.createWaveShaper).toHaveBeenCalledOnce();
+  expect(ctx.delays.map(d => d.value)).toEqual([0, 0]);
   expect(ctx.pans[0].value).toBe(.55);
   expect(ctx.filters.slice(0, 4).map(f => [f.type, f.frequency.value, f.gain.value])).toEqual([
-    ['highpass', 35, 0], ['lowshelf', 150, 1.6], ['peaking', 340, -1], ['highshelf', 8500, .5],
+    ['highpass', 35, 0], ['lowshelf', 210, 1.2], ['peaking', 3700, -1], ['highshelf', 7600, -1.5],
   ]);
   game.updateSettings({ highQuality: true, masterVolume: .8, asmrVolume: .5 });
   expect(ctx.gains[0].setTargetAtTime).toHaveBeenLastCalledWith(.4 * .78, 0, .018);
   expect(ctx.createConvolver).toHaveBeenCalledTimes(1);
-  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 4080, 48000);
+  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 3264, 48000);
   expect(ctx.createWaveShaper).toHaveBeenCalledTimes(1);
-  expect(ctx.delays[0].value).toBeCloseTo(.0004, 7);
-  expect(ctx.delays[1].value).toBe(0);
+  expect(ctx.delays[0].setTargetAtTime.mock.calls[0][0]).toBeCloseTo(.0004, 7);
+  expect(ctx.gains[1].setTargetAtTime).toHaveBeenLastCalledWith(.04, 0, .012);
+  ctx.currentTime = .1;
+  bus.emit('squish:strain', { ...strain, contactPos: { ...pos, x: -4 }, bagEnabled: false });
+  expect(ctx.pans[0].setTargetAtTime).toHaveBeenLastCalledWith(-.55, .1, .024);
+  expect(ctx.delays[1].setTargetAtTime.mock.calls.at(-1)?.[0]).toBeCloseTo(.0004, 7);
   game.updateSettings({ highQuality: false });
-  expect(ctx.createConvolver.mock.results[0].value.outputs).toHaveLength(0);
-  expect(ctx.createWaveShaper.mock.results[0].value.outputs).toHaveLength(0);
+  expect(ctx.delays[1].setTargetAtTime).toHaveBeenLastCalledWith(0, .1, .032);
+  expect(ctx.gains[1].setTargetAtTime).toHaveBeenLastCalledWith(0, .1, .012);
+  expect(ctx.createStereoPanner.mock.results[0].value.disconnect).not.toHaveBeenCalled();
   audio.dispose();
   bus.emit('bubble:pop', pop);
   expect(platform.vibrate).not.toHaveBeenCalled();
@@ -352,7 +366,7 @@ it('keeps the dry stereo path and sample-rate-matched room without delay nodes',
   bus.emit('bubble:pop', { ...pop, pos: { ...pos, x: -2 } });
   expect(ctx.createChannelSplitter).not.toHaveBeenCalled();
   expect(ctx.pans[0].value).toBe(-.55);
-  expect(ctx.createBuffer).toHaveBeenCalledWith(2, Math.round(.085 * 44100), 44100);
+  expect(ctx.createBuffer).toHaveBeenCalledWith(2, Math.round(.068 * 44100), 44100);
   expect(ctx.createStereoPanner.mock.results[0].value.outputs).toHaveLength(2);
   audio.dispose();
 });
@@ -367,4 +381,83 @@ it('aborts in-flight loads on dispose and never reopens a closed graph', async (
   expect(fetch.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
   expect(ctx.decodeAudioData).not.toHaveBeenCalled();
   expect(ctx.close).toHaveBeenCalledOnce();
+});
+
+it('keeps the tabletop diffuse, DC-free and progressively darker in each ear', async () => {
+  const { ctx, audio } = setup();
+  await audio.unlock();
+  const room = ctx.createConvolver.mock.results[0].value;
+  expect(room.normalize).toBe(false);
+  const ir = room.buffer as AudioBuffer;
+  const brightness = (x: Float32Array) => x.reduce((v, y, i) => v + (y - (x[i - 1] ?? 0)) ** 2, 0)
+    / x.reduce((v, y) => v + y * y, 0);
+  for (let ear = 0; ear < 2; ear++) {
+    const data = ir.getChannelData(ear);
+    expect(data.filter(v => v !== 0).length).toBeGreaterThan(.9 * data.length);
+    expect(data.slice(0, 120).every(v => !v)).toBe(true);
+    expect(data.reduce((v, y) => v + y, 0)).toBeCloseTo(0, 5);
+    expect(Math.sqrt(data.reduce((v, y) => v + y * y, 0))).toBeCloseTo(.85, 5);
+    expect(brightness(data.slice(1800))).toBeLessThan(brightness(data.slice(180, 800)));
+  }
+  audio.dispose();
+});
+
+it('coalesces five concurrent presses across every toy, shell and wrapper combination', async () => {
+  const { ctx, audio, bus, game } = setup();
+  await audio.unlock();
+  for (const toy of TOY_CATALOG) for (const shell of SHELL_STYLES) for (const bagEnabled of [true, false]) {
+    ctx.currentTime += 1;
+    game.selectToy(toy.id);
+    game.updateRecipe({ shellStyle: shell.id, shellEnabled: true, bagEnabled });
+    const first = ctx.samples.length;
+    for (let id = 0; id < 5; id++) game.beginFingerContact(id, pos, down);
+    if (bagEnabled) bus.emit('bag:crinkle', { pos, intensity: 1 });
+    const sugar = shell.audioKind === 'sugar' && !game.isSlimeFluidMode();
+    const taps = ctx.samples.slice(first);
+    expect(taps.map(s => s.bank)).toEqual([game.isSlimeFluidMode() ? 'slime_loop' : sugar ? 'tap_sugar' : 'tap_choco']);
+    expect(taps[0].filter?.frequency.value).toBe(game.isSlimeFluidMode() ? 1670
+      : sugar ? 4000 : shell.audioKind === 'icing' ? 2400 : 1800);
+    game.clearAllFingers();
+  }
+  audio.dispose();
+});
+
+it('uses one short material stroke on a bare press and reserves the snap for later motion', async () => {
+  const { ctx, audio, bus, game } = setup();
+  await audio.unlock();
+  for (const toy of TOY_CATALOG) {
+    ctx.currentTime += 1;
+    game.selectToy(toy.id);
+    game.updateRecipe({ shellEnabled: false, bagEnabled: true });
+    const start = ctx.samples.length;
+    for (let id = 0; id < 5; id++) game.beginFingerContact(id, pos, down);
+    bus.emit('bag:crinkle', { pos, intensity: 1 });
+    const bank = { silicone: 'silicone_loop', crispy: 'silicone_loop', custard: 'slime_loop',
+      slime: 'slime_loop', foam: 'foam_loop', biscuit: 'foam_loop' }[toy.audioProfile];
+    const hits = ctx.samples.slice(start);
+    expect(hits.map(s => s.bank)).toEqual([bank]);
+    expect(hits[0].loop).toBe(false);
+    expect(hits[0].start.mock.calls[0][2]).toBe(.12);
+    ctx.currentTime += .2;
+    bus.emit('bag:crinkle', { pos, intensity: .1 });
+    bus.emit('bag:crinkle', { pos, intensity: .95 });
+    expect(ctx.samples.at(-1)?.bank).toBe('bag_snap');
+    game.clearAllFingers();
+  }
+  audio.dispose();
+});
+
+it('fades an adjacent crack when a shatter needs the same bank in the same frame', async () => {
+  const { ctx, audio, bus } = setup();
+  await audio.unlock();
+  bus.emit('shell:crack', contact);
+  const shatter = { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 12 };
+  for (let i = 0; i < 5; i++) bus.emit('shell:shatter', shatter);
+  const cracks = ctx.samples.filter(s => s.bank === 'choco_crack');
+  expect(cracks).toHaveLength(2);
+  expect(cracks[0].envelope.cancelAndHoldAtTime).toHaveBeenCalledWith(0);
+  expect(cracks[0].stop.mock.calls[0][0]).toBeCloseTo(.018);
+  expect(cracks[1].stop).not.toHaveBeenCalled();
+  expect(cracks[1].playbackRate.value).toBe(.84);
+  audio.dispose();
 });

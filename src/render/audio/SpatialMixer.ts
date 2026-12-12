@@ -1,14 +1,34 @@
 import type { MasterChain } from './MasterChain';
 
-// Sparse, asymmetric early reflections. Keep the direct sound out of the wet path.
+// A diffuse tabletop return, with no direct impulse or repeated tap spacing.
 function tabletop(ctx: AudioContext) {
-  const ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * .085), ctx.sampleRate);
+  const rate = ctx.sampleRate;
+  const ir = ctx.createBuffer(2, Math.round(rate * .068), rate);
+  let seed = 7283;
   for (let ear = 0; ear < 2; ear++) {
     const data = ir.getChannelData(ear);
-    for (let i = 0; i < 52; i++) {
-      const t = .003 + (i + Math.random()) * .081 / 52;
-      data[Math.floor(t * ctx.sampleRate)] = (i % 2 ? -1 : 1) * .48 * Math.exp(-t * 48);
+    const start = Math.round(rate * (.0028 + ear * .00019));
+    const envelope = new Float32Array(data.length);
+    let low = 0, sum = 0, weight = 0;
+    for (let i = start; i < data.length; i++) {
+      const t = (i - start) / rate;
+      const cutoff = 1200 + 6100 * Math.exp(-62 * t);
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      low += (seed / 2147483648 - 1 - low) * (1 - Math.exp(-2 * Math.PI * cutoff / rate));
+      const edge = Math.min(1, t / .0015, (data.length - 1 - i) / (.006 * rate));
+      envelope[i] = edge * Math.exp(-79 * t);
+      data[i] = low * envelope[i];
+      sum += data[i];
+      weight += envelope[i];
     }
+    // Remove the weighted mean without introducing a pedestal in the tail.
+    let energy = 0;
+    for (let i = start; i < data.length; i++) {
+      data[i] -= envelope[i] * sum / weight;
+      energy += data[i] ** 2;
+    }
+    const scale = .85 / Math.sqrt(energy);
+    for (let i = start; i < data.length; i++) data[i] *= scale;
   }
   return ir;
 }
@@ -19,31 +39,33 @@ export interface SpatialPath {
   dispose(): void;
 }
 
+const width = (x: number) => Math.max(-.55, Math.min(.55, x * .36));
+const delay = (p: number) => Math.max(0, p) * (.0004 / .55);
+
 export class SpatialMixer {
-  private readonly routes = new Set<SpatialPath & { wire(): void }>();
-  private send?: GainNode;
+  private readonly routes = new Set<SpatialPath & { updateDelay(): void }>();
+  private readonly send: GainNode;
   private room?: ConvolverNode;
-  private quality?: boolean;
+  private quality = false;
 
   constructor(private readonly ctx: AudioContext, private readonly master: MasterChain, highQuality: boolean) {
+    this.send = ctx.createGain();
+    this.send.gain.value = 0;
     this.configure(highQuality);
   }
 
   configure(highQuality: boolean) {
     if (this.quality === highQuality) return;
     this.quality = highQuality;
-    this.send?.disconnect();
-    this.room?.disconnect();
-    this.send = this.room = undefined;
-    if (highQuality && this.ctx.createConvolver) {
-      const room = this.room = this.ctx.createConvolver();
-      room.normalize = false;
-      room.buffer = tabletop(this.ctx);
-      this.send = this.ctx.createGain();
-      this.send.gain.value = .045;
-      this.send.connect(room).connect(this.master.input);
+    if (highQuality && !this.room && this.ctx.createConvolver) {
+      this.room = this.ctx.createConvolver();
+      this.room.normalize = false;
+      this.room.buffer = tabletop(this.ctx);
+      this.send.connect(this.room).connect(this.master.input);
     }
-    for (const route of this.routes) route.wire();
+    // Leave the dry graph intact and let the last room tail decay naturally.
+    this.send.gain.setTargetAtTime(highQuality ? .04 : 0, this.ctx.currentTime, .012);
+    for (const route of this.routes) route.updateDelay();
   }
 
   path(x: number): SpatialPath {
@@ -51,49 +73,43 @@ export class SpatialMixer {
     const pan = ctx.createStereoPanner?.();
     const input = pan ?? ctx.createGain();
     const nodes: AudioNode[] = [input];
-    let left: DelayNode | undefined, right: DelayNode | undefined;
-    const width = (pos: number) => Math.max(-.55, Math.min(.55, pos * .36));
     let p = width(x);
     if (pan) pan.pan.value = p;
-
-    const disconnect = () => {
-      for (const node of nodes) node.disconnect();
-      nodes.length = 1;
-      left = right = undefined;
-    };
+    let out: AudioNode = input;
+    let left: DelayNode | undefined, right: DelayNode | undefined;
+    if (pan && ctx.createChannelSplitter && ctx.createChannelMerger && ctx.createDelay) {
+      // StereoPanner expands mono before the split. Only delay the far ear.
+      const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
+      left = ctx.createDelay(.001);
+      right = ctx.createDelay(.001);
+      left.delayTime.value = this.quality ? delay(p) : 0;
+      right.delayTime.value = this.quality ? delay(-p) : 0;
+      input.connect(split);
+      split.connect(left, 0).connect(merge, 0, 0);
+      split.connect(right, 1).connect(merge, 0, 1);
+      nodes.push(split, left, right, merge);
+      out = merge;
+    }
+    out.connect(this.master.input);
+    out.connect(this.send);
     const route = {
       input,
-      wire: () => {
-        disconnect();
-        let out: AudioNode = input;
-        if (this.quality && pan && ctx.createChannelSplitter && ctx.createChannelMerger && ctx.createDelay) {
-          const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
-          left = ctx.createDelay(.001);
-          right = ctx.createDelay(.001);
-          left.delayTime.value = Math.max(0, p) * (.0004 / .55);
-          right.delayTime.value = Math.max(0, -p) * (.0004 / .55);
-          input.connect(split);
-          split.connect(left, 0).connect(merge, 0, 0);
-          split.connect(right, 1).connect(merge, 0, 1);
-          nodes.push(split, left, right, merge);
-          out = merge;
-        }
-        out.connect(this.master.input);
-        if (this.send) out.connect(this.send);
+      updateDelay: () => {
+        const now = ctx.currentTime;
+        left?.delayTime.setTargetAtTime(this.quality ? delay(p) : 0, now, .032);
+        right?.delayTime.setTargetAtTime(this.quality ? delay(-p) : 0, now, .032);
       },
       move(pos: number) {
+        if (p === width(pos)) return;
         p = width(pos);
-        const now = ctx.currentTime;
-        pan?.pan.setTargetAtTime(p, now, .024);
-        left?.delayTime.setTargetAtTime(Math.max(0, p) * (.0004 / .55), now, .024);
-        right?.delayTime.setTargetAtTime(Math.max(0, -p) * (.0004 / .55), now, .024);
+        pan?.pan.setTargetAtTime(p, ctx.currentTime, .024);
+        route.updateDelay();
       },
       dispose: () => {
-        disconnect();
+        for (const node of nodes) node.disconnect();
         this.routes.delete(route);
       },
     };
-    route.wire();
     this.routes.add(route);
     return route;
   }
@@ -101,6 +117,6 @@ export class SpatialMixer {
   dispose() {
     for (const route of this.routes) route.dispose();
     this.room?.disconnect();
-    this.send?.disconnect();
+    this.send.disconnect();
   }
 }

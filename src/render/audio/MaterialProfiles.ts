@@ -28,12 +28,12 @@ interface Material extends BedProfile {
 }
 
 export const bag: BedProfile = {
-  bank: 'bag_loop', type: 'lowpass', minHz: 2800, maxHz: 14000, baseRate: .96, velocityPitch: .11,
+  bank: 'bag_loop', type: 'lowpass', minHz: 3200, maxHz: 8200, baseRate: .96, velocityPitch: .11,
 };
 
 export const materials: Record<Profile, Material> = {
   silicone: {
-    bank: 'silicone_loop', type: 'lowpass', minHz: 950, maxHz: 5300, baseRate: .96, velocityPitch: .10,
+    bank: 'silicone_loop', type: 'lowpass', minHz: 980, maxHz: 3200, baseRate: .96, velocityPitch: .10,
     release: 'silicone_peel', accent: 'silicone_peel',
   },
   custard: {
@@ -41,11 +41,11 @@ export const materials: Record<Profile, Material> = {
     release: 'squish', accent: 'slime_pop',
   },
   crispy: {
-    bank: 'silicone_loop', type: 'bandpass', minHz: 1600, maxHz: 5900, baseRate: .99, velocityPitch: .09,
+    bank: 'silicone_loop', type: 'lowpass', minHz: 1350, maxHz: 3700, baseRate: .99, velocityPitch: .09,
     release: 'squish', accent: 'sugar_crack',
   },
   slime: {
-    bank: 'slime_loop', type: 'lowpass', minHz: 1200, maxHz: 6100, baseRate: .95, velocityPitch: .13,
+    bank: 'slime_loop', type: 'lowpass', minHz: 1150, maxHz: 3900, baseRate: .95, velocityPitch: .13,
     release: 'silicone_peel', accent: 'slime_pop',
   },
   foam: {
@@ -54,7 +54,7 @@ export const materials: Record<Profile, Material> = {
   },
   biscuit: {
     bank: 'foam_loop', type: 'bandpass', minHz: 1100, maxHz: 4100, baseRate: .98, velocityPitch: .10,
-    release: 'squish', accent: 'icing_crack',
+    release: 'foam_exhale', accent: 'icing_crack',
   },
 };
 

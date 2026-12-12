@@ -33,7 +33,8 @@ class Bed {
     this.filter = ctx.createBiquadFilter();
     this.filter.type = profile.type;
     this.filter.frequency.value = profile.minHz;
-    this.filter.Q.value = .55;
+    // Web Audio lowpass Q is in dB, bandpass Q is linear.
+    this.filter.Q.value = profile.type === 'lowpass' ? -3 : .6;
     this.filter.connect(this.level).connect(this.path.input);
   }
 
@@ -45,7 +46,8 @@ class Bed {
     source.loop = true;
     source.playbackRate.value = rate;
     source.connect(blend).connect(this.filter);
-    if (this.decks.size) blend.gain.setValueCurveAtTime(fadeIn, when, overlap);
+    blend.gain.value = 0;
+    blend.gain.setValueCurveAtTime(fadeIn, when, this.decks.size && when === this.next ? overlap : .025);
     this.next = when + 1.8 + Math.random() * .4;
     blend.gain.setValueCurveAtTime(fadeOut, this.next, overlap);
     this.decks.add(source);
@@ -66,12 +68,12 @@ class Bed {
     const { baseRate, velocityPitch, minHz, maxHz } = this.profile;
     const rate = Math.min(1.08, Math.max(.92, baseRate + velocityPitch * activity));
     // Schedule both sides against the audio clock, ahead of the render frame.
-    if (!this.decks.size || now + .12 >= this.next) this.startDeck(Math.max(now, this.next), rate);
+    if (!this.decks.size || now + .24 >= this.next) this.startDeck(Math.max(now, this.next), rate);
     for (const source of this.decks) source.playbackRate.setTargetAtTime(rate, now, .065);
     const brightness = unit(activity * .84 + compression * .16);
     this.filter.frequency.setTargetAtTime(minHz + (maxHz - minHz) * brightness, now, .042);
     this.path.move(x);
-    const target = gain * Math.sqrt(activity) * (.6 + .4 * compression);
+    const target = gain * activity ** .62 * (.64 + .36 * compression);
     this.level.gain.setTargetAtTime(target, now, .042);
     // Detect stalled simulation frames without interrupting the gain envelope.
     if (typeof window !== 'undefined') {
@@ -108,7 +110,7 @@ export class ContinuousLayer {
     private readonly mixer: SpatialMixer) {}
 
   update({ active, activity, compression, x, profile, bagEnabled, shellIntact }: Movement) {
-    if (!active || activity < .03 || this.ctx.state !== 'running') {
+    if (!active || activity < (this.toy ? .018 : .04) || this.ctx.state !== 'running') {
       this.stop();
       return;
     }
@@ -117,11 +119,11 @@ export class ContinuousLayer {
       this.toy?.fade();
       this.toy = new Bed(this.ctx, this.bank, this.mixer, material, x);
     }
-    const gain = (bagEnabled ? .32 : .44) * (1 - .65 * unit(shellIntact));
+    const gain = (bagEnabled ? .31 : .39) * (1 - .65 * unit(shellIntact));
     this.toy.update(unit(activity), unit(compression), x, gain);
     if (bagEnabled) {
       if (!this.wrapper || this.wrapper.retiring) this.wrapper = new Bed(this.ctx, this.bank, this.mixer, bag, x);
-      this.wrapper.update(unit(activity), unit(compression), x, .24);
+      this.wrapper.update(unit(activity), unit(compression), x, .17 * (1 - .4 * unit(shellIntact)));
     } else if (this.wrapper) {
       this.wrapper.fade();
       this.wrapper = undefined;

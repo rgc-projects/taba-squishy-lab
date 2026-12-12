@@ -1,60 +1,61 @@
-All audio samples in this directory are derived from verified CC0 1.0 Universal
-(Public Domain) real-world Foley recordings from Freesound.org, trimmed, high-pass
-cleaned (38 Hz), spectrally shaped per material, peak-limited (-4 dBFS headroom),
-equal-power loop-crossfaded, and mastered to 48 kHz MP3:
+All 63 MP3s are derived from CC0 1.0 Universal recordings.
+https://creativecommons.org/publicdomain/zero/1.0/
+Edits include cutting, playback-rate changes, layering, filtering, envelope
+and peak control, fades and loop crossfades. Encoded at 48 kHz mono.
 
-1. Breadbag Crinkling (by jay_mar) [CC0 1.0]
-   https://freesound.org/s/559764/
-2. Plastic Bag Crinkle.wav (by gmodeath) [CC0 1.0]
-   https://freesound.org/s/278125/
-3. Opening Candy Wrapper (by G.M_Isaac) [CC0 1.0]
-   https://freesound.org/s/860166/
-4. Pouring Beads into Glass Bowl: Beads dropping into a glass bowl, light sound, magical. Recorded with ZoomH6, with rifle microphone. (by RileyB711) [CC0 1.0]
-   https://freesound.org/s/708193/
-5. mini-bubble wrap pops (by itinerantmonk108) [CC0 1.0]
-   https://freesound.org/s/749203/
-6. Bubble Wrap Pops Small (by loganzsound) [CC0 1.0]
-   https://freesound.org/s/875514/
-7. Clink.ogg (by egomassive) [CC0 1.0]
-   https://freesound.org/s/536780/
-8. ceramicCups7.wav (by kikuchiyo) [CC0 1.0]
-   https://freesound.org/s/214193/
-9. Ceramic Lid (by FishPlinko) [CC0 1.0]
-   https://freesound.org/s/756421/
-10. choc_unwrap_break (by pbeare70) [CC0 1.0]
-   https://freesound.org/s/851574/
-11. Chocolate Crumble and Snapping / Cutting ( Moderately thick and hard dark chocolate ).wav (by Finnssound) [CC0 1.0]
-   https://freesound.org/s/660866/
-12. Crack and Crunch (by Aurelon) [CC0 1.0]
-   https://freesound.org/s/422623/
-13. Cracker Foley 6 Close.wav (by newagesoup) [CC0 1.0]
-   https://freesound.org/s/415640/
-14. Crisp Crunch.m4a (by Yin_Yang_Jake007) [CC0 1.0]
-   https://freesound.org/s/443469/
-15. squishing gel between hands (by breadparticles) [CC0 1.0]
-   https://freesound.org/s/575333/
-16. ice cracking (by getwecked) [CC0 1.0]
-   https://freesound.org/s/764657/
-17. Metalic paper - Handling and crushing - icy breaking shards like (by Sadiquecat) [CC0 1.0]
-   https://freesound.org/s/716395/
-18. Liquid Gurgle Pour Splash FF211.aif (by martinimeniscus) [CC0 1.0]
-   https://freesound.org/s/200349/
-19. 190135_Tapping nails on a table.wav (by AlbertCoetser) [CC0 1.0]
-   https://freesound.org/s/492141/
-20. Scotch Tape.wav (by Mrthenoronha) [CC0 1.0]
-   https://freesound.org/s/369915/
-21. slime - squishing sounds (by rubberduck9999) [CC0 1.0]
-   https://freesound.org/s/680447/
-22. Pressing down on sponge (by emilyneiswonger) [CC0 1.0]
-   https://freesound.org/s/594753/
-23. Sponge Being Squeezed.wav (by mlsulli) [CC0 1.0]
-   https://freesound.org/s/234872/
-24. Sprinkles (by AlanFlores02) [CC0 1.0]
-   https://freesound.org/s/803174/
-25. Cellotape Peeling Perc 01.mp3 (by morganjbryan) [CC0 1.0]
-   https://freesound.org/s/642316/
-26. Teapot Lid Small 170428_1476.wav (by megashroom) [CC0 1.0]
-   https://freesound.org/s/390342/
+Sources by bank (Freesound IDs and Kenney Impact Sounds)
+bag_loop             559764, 278125
+bag_snap             559764
+tap_choco            Kenney impactWood_light_000 through 003, 660866
+choco_crack, choco_buckle, choco_flake   660866
+tap_sugar            Kenney impactWood_light_000 through 002, 390342
+sugar_crack          764657, 716395
+icing_crack          415640, 422623
+ceramic_clink        214193, 390342
+silicone_loop        575333, 594753
+silicone_peel        575333, 369915
+slime_loop           680447, 575333
+slime_pop            680447
+foam_loop, foam_exhale   594753
+pour                 200349, 680447
+sprinkle             803174, 708193
+tray_set             Kenney impactWood_light_001 and 002, 214193, 756421
 
-Kenney Impact Sounds (impactWood_light_000..003) [CC0 1.0]
-   https://kenney.nl/assets/impact-sounds
+Kenney Impact Sounds
+https://kenney.nl/assets/impact-sounds
+
+Freesound recordings
+Breadbag Crinkling (by jay_mar)
+https://freesound.org/s/559764/
+Plastic Bag Crinkle.wav (by gmodeath)
+https://freesound.org/s/278125/
+Pouring Beads into Glass Bowl: Beads dropping into a glass bowl, light sound, magical. Recorded with ZoomH6, with rifle microphone. (by RileyB711)
+https://freesound.org/s/708193/
+ceramicCups7.wav (by kikuchiyo)
+https://freesound.org/s/214193/
+Ceramic Lid (by FishPlinko)
+https://freesound.org/s/756421/
+Chocolate Crumble and Snapping / Cutting ( Moderately thick and hard dark chocolate ).wav (by Finnssound)
+https://freesound.org/s/660866/
+Crack and Crunch (by Aurelon)
+https://freesound.org/s/422623/
+Cracker Foley 6 Close.wav (by newagesoup)
+https://freesound.org/s/415640/
+squishing gel between hands (by breadparticles)
+https://freesound.org/s/575333/
+ice cracking (by getwecked)
+https://freesound.org/s/764657/
+Metalic paper - Handling and crushing - icy breaking shards like (by Sadiquecat)
+https://freesound.org/s/716395/
+Liquid Gurgle Pour Splash FF211.aif (by martinimeniscus)
+https://freesound.org/s/200349/
+Scotch Tape.wav (by Mrthenoronha)
+https://freesound.org/s/369915/
+slime - squishing sounds (by rubberduck9999)
+https://freesound.org/s/680447/
+Pressing down on sponge (by emilyneiswonger)
+https://freesound.org/s/594753/
+Sprinkles (by AlanFlores02)
+https://freesound.org/s/803174/
+Teapot Lid Small 170428_1476.wav (by megashroom)
+https://freesound.org/s/390342/

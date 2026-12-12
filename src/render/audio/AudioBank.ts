@@ -26,8 +26,10 @@ export class AudioBank {
       const res = await fetch(`./audio/asmr/${bank}_${i}.mp3`, { signal });
       if (!res.ok || signal.aborted) return;
       const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
-      if (signal.aborted) return;
+      if (signal.aborted || !buffer.duration) return;
       const group: Variations = this.banks.get(bank) ?? { buffers: [], remaining: [] };
+      // Include late decodes in the current round without replaying an earlier pick.
+      if (group.remaining.length) group.remaining.unshift(buffer);
       group.buffers.push(buffer);
       this.banks.set(bank, group);
     } catch { /* Missing or cancelled clips leave the other variations playable. */ }

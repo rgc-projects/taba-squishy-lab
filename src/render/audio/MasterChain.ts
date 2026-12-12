@@ -1,12 +1,9 @@
 export class MasterChain {
   readonly input: BiquadFilterNode;
-  private readonly compressor: DynamicsCompressorNode;
   private readonly master: GainNode;
   private readonly nodes: AudioNode[] = [];
-  private safetyLimiter?: WaveShaperNode;
-  private highQuality?: boolean;
 
-  constructor(private readonly ctx: AudioContext, volume: number, highQuality: boolean) {
+  constructor(private readonly ctx: AudioContext, volume: number) {
     const eq = (type: BiquadFilterType, hz: number, db: number) => {
       const filter = ctx.createBiquadFilter();
       filter.type = type;
@@ -16,10 +13,11 @@ export class MasterChain {
       return filter;
     };
     this.input = eq('highpass', 35, 0);
-    const warmth = eq('lowshelf', 150, 1.6);
-    const clarity = eq('peaking', 340, -1);
-    const air = eq('highshelf', 8500, .5);
-    const comp = this.compressor = ctx.createDynamicsCompressor();
+    this.input.Q.value = -3;
+    const warmth = eq('lowshelf', 210, 1.2);
+    const clarity = eq('peaking', 3700, -1);
+    const air = eq('highshelf', 7600, -1.5);
+    const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.knee.value = 16;
     comp.ratio.value = 5;
@@ -30,29 +28,19 @@ export class MasterChain {
     this.master.gain.value = volume * .78;
     this.master.connect(ctx.destination);
     this.nodes.push(comp, this.master);
-    this.configure(volume, highQuality);
+    // Keep the latency and peak ceiling constant across quality changes.
+    const limiter = ctx.createWaveShaper();
+    limiter.oversample = '2x';
+    limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => Math.tanh(i / 2048 - 1));
+    comp.connect(limiter).connect(this.master);
+    this.nodes.push(limiter);
   }
 
-  configure(volume: number, highQuality: boolean) {
+  configure(volume: number) {
     this.master.gain.setTargetAtTime(volume * .78, this.ctx.currentTime, .018);
-    if (this.highQuality === highQuality) return;
-    this.highQuality = highQuality;
-    this.compressor.disconnect();
-    this.safetyLimiter?.disconnect();
-    this.safetyLimiter = undefined;
-    if (highQuality && this.ctx.createWaveShaper) {
-      const shaper = this.safetyLimiter = this.ctx.createWaveShaper();
-      shaper.oversample = '2x';
-      shaper.curve = Float32Array.from({ length: 2049 }, (_, i) => {
-        const x = i / 1024 - 1;
-        return Math.tanh(.9 * x);
-      });
-      this.compressor.connect(shaper).connect(this.master);
-    } else this.compressor.connect(this.master);
   }
 
   dispose() {
-    this.safetyLimiter?.disconnect();
     for (const node of this.nodes) node.disconnect();
   }
 }
