@@ -1,0 +1,148 @@
+import * as T from 'three';
+import type { SoftBodySculptEngine } from '../../core/physics/SoftBodySculptEngine';
+import type { FingerContact } from '../../core/types';
+import type { SculptBounds } from '../StudioStage';
+
+const W = 48, H = 36, stride = W + 1, count = stride * (H + 1);
+const smooth = T.MathUtils.smoothstep;
+
+function film() {
+  const mat = new T.MeshPhysicalMaterial({
+    transparent: true, opacity: .3, depthWrite: false, roughness: .05, clearcoat: 1,
+    clearcoatRoughness: .043, ior: 1.48, iridescence: .63, iridescenceIOR: 1.34,
+    specularIntensity: 1, envMapIntensity: 1.24,
+  });
+  mat.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec2 vFilm;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nvFilm = uv;');
+    shader.fragmentShader = 'varying vec2 vFilm;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float angleFilm = 1. - saturate(dot(normal, normalize(vViewPosition)));
+      float fresnelFilm = pow(angleFilm, 2.12);
+      float endBand = abs(vFilm.y * 2. - 1.);
+      float seal = smoothstep(.827, .842, endBand);
+      float ribs = pow(.5 + .5 * cos(vFilm.x * 490.), 4.) * seal;
+      float line = 1. - smoothstep(.002, .009, min(abs(endBand - .857), abs(endBand - .968)));
+      float border = smoothstep(.485, .498, abs(vFilm.x - .5));
+      vec3 spectrum = .69 + .31 * cos(vec3(.0, 2.09, 4.19) + angleFilm * 12.
+        + 3. * sin(7. * vFilm.x + 4. * vFilm.y));
+      float edgeFilm = fresnelFilm + .33 * seal + .44 * ribs + line + .73 * border;
+      vec3 gleam = max(vec3(0.), outgoingLight - totalDiffuse);
+      outgoingLight = gleam * 1.75 + spectrum * (.68 + edgeFilm);
+      diffuseColor.a *= clamp(.11 + .94 * edgeFilm + dot(gleam, vec3(.65)), .11, 2.65);
+      #include <opaque_fragment>
+    `);
+  };
+  return mat;
+}
+
+function pouch() {
+  const geometry = new T.BufferGeometry();
+  const triangles: number[] = [], uv = new Float32Array(count * 4);
+  // Share the entire perimeter so the two heat-sealed skins meet exactly.
+  function index(x: number, z: number, bottom: boolean) {
+    const id = z * stride + x;
+    return bottom && x && z && x < W && z < H ? id + count : id;
+  }
+  for (const lower of [false, true]) {
+    for (let z = 0; z <= H; z++) for (let x = 0; x <= W; x++) {
+      const a = index(x, z, lower);
+      uv.set([x / W, z / H], a * 2);
+      if (x === W || z === H) continue;
+      const b = index(x + 1, z, lower), c = index(x, z + 1, lower), d = index(x + 1, z + 1, lower);
+      if (lower) triangles.push(a,b,c,b,d,c);
+      else triangles.push(a,c,b,b,c,d);
+    }
+  }
+  geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
+  geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
+  geometry.setIndex(triangles);
+  return geometry;
+}
+
+export class IridescentBagMesh {
+  readonly mesh = new T.Mesh(pouch(), film());
+  private readonly roof = new Float32Array(count);
+  private readonly envelope = new Float32Array(count);
+  private folds = new Map<number, { x: number; z: number; energy: number }>();
+  private lastTime = 0;
+
+  constructor() {
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
+  }
+
+  reset() {
+    this.lastTime = 0;
+    this.folds.clear();
+    this.envelope.fill(0);
+  }
+
+  update(sculpt: SoftBodySculptEngine, b: SculptBounds, fingers: readonly FingerContact[],
+    crinkleEnergy: number, timeSec: number) {
+    const dt = Math.min(.1, Math.max(0, timeSec - this.lastTime));
+    this.lastTime = timeSec;
+    const cx = (b.maxX + b.minX) / 2, cz = (b.maxZ + b.minZ) / 2;
+    const rx = (b.maxX - b.minX) / 2 + .31, rz = ((b.maxZ - b.minZ) / 2 + .28) * 1.2;
+    const top = this.roof, p = sculpt.pos;
+    top.fill(0);
+    // Conservatively splat each vertex onto its four surrounding film nodes.
+    for (let i = 0; i < p.length; i += 3) {
+      const x = Math.floor((1 + (p[i] - cx) / rx) * W / 2);
+      const z = Math.floor((1 + (p[i + 2] - cz) / rz) * H / 2);
+      const k = z * stride + x, h = p[i + 1] + .057;
+      top[k] = Math.max(top[k], h);
+      top[k + 1] = Math.max(top[k + 1], h);
+      top[k + stride] = Math.max(top[k + stride], h);
+      top[k + stride + 1] = Math.max(top[k + stride + 1], h);
+    }
+    // Limit local slope in both directions to bridge hollows under taut film.
+    for (const step of [1, -1, stride, -stride]) {
+      const drop = Math.abs(step) === 1 ? .245 : .32;
+      for (let i = step > 0 ? step : count + step - 1; i >= 0 && i < count; i += Math.sign(step)) {
+        if (Math.abs(step) === 1 && i % stride === (step > 0 ? 0 : W)) continue;
+        top[i] = Math.max(top[i], top[i - step] - drop);
+      }
+    }
+    for (const [id, f] of this.folds) {
+      f.energy *= Math.exp(-5.6 * dt);
+      if (f.energy < .005) this.folds.delete(id);
+    }
+    for (const f of fingers) {
+      const fold = this.folds.get(f.id) ?? { x: f.pos.x, z: f.pos.z, energy: .7 };
+      const movement = Math.hypot(f.pos.x - fold.x, f.pos.z - fold.z);
+      fold.energy = Math.min(1, fold.energy + movement * 4 + crinkleEnergy * dt * 1.7);
+      fold.x = f.pos.x;
+      fold.z = f.pos.z;
+      this.folds.set(f.id, fold);
+    }
+
+    const position = this.mesh.geometry.attributes.position;
+    for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) {
+      const k = j * stride + i, u = 2 * i / W - 1, v = 2 * j / H - 1;
+      const edge = Math.abs(u), end = Math.abs(v);
+      const corner = smooth(edge, .84, 1) * smooth(end, .88, 1);
+      const notch = j === 2 ? .075 * smooth(edge, .93, 1) : 0;
+      const x = cx + u * (rx - .062 * corner - notch), z = cz + v * (rz - .058 * corner);
+      const seam = .175 + .009 * Math.sin(1.79 * i) + .012 * Math.cos(2.3 * j);
+      const open = (1 - smooth(edge, .905, 1)) * (1 - smooth(end, .761, .836));
+      let ripple = .008 * Math.sin(20 * x + 7 * z) * Math.sin(16 * z - 8 * x);
+      for (const f of this.folds.values()) {
+        const dx = x - f.x, dz = z - f.z, d = Math.hypot(dx, dz);
+        ripple += f.energy * .04 * Math.exp(-2.1 * d)
+          * Math.sin(31 * d - timeSec * 11 + 3 * Math.sin(6 * Math.atan2(dz, dx)));
+      }
+      const target = Math.max(top[k], .28 + .46 * (b.maxY - .2) * (1 - u * u) * (1 - v * v));
+      const roof = this.envelope[k] = Math.max(target, this.envelope[k] * Math.exp(-5 * dt));
+      position.setXYZ(k, x, seam + open * (roof + ripple - seam), z);
+      position.setXYZ(k + count, x, seam + open * (.014 - seam), z);
+    }
+    position.needsUpdate = true;
+    this.mesh.geometry.computeVertexNormals();
+  }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}

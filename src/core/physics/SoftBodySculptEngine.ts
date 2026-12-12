@@ -1,0 +1,294 @@
+import type { FingerContact, SoftBodyMaterialParams, StepMetrics, Vec3 } from '../types';
+import { adjacency, type Indices, volume6 } from './mesh';
+
+const FLOOR = .025000001; // round upward in Float32
+const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
+
+interface Grab {
+  anchor: Vec3;
+  weights: Float32Array;
+}
+
+function pinchAxis(fingers: readonly FingerContact[]) {
+  let best = 0, x = 0, z = 0, height = 0;
+  for (const a of fingers) {
+    for (const b of fingers) {
+      if (a.mode !== 'knead' || b.mode !== 'knead' || a === b) continue;
+      const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+      const len = Math.hypot(dx, dz);
+      if (len < .01) continue;
+      const nx = dx / len, nz = dz / len;
+      const opposed = Math.min(a.pushDir.x * nx + a.pushDir.z * nz,
+        -b.pushDir.x * nx - b.pushDir.z * nz);
+      const strength = clamp(opposed) * clamp(Math.min(a.pressure, b.pressure));
+      if (strength <= best) continue;
+      best = strength;
+      x = nx;
+      z = nz;
+      height = (a.pos.y + b.pos.y) * .5;
+    }
+  }
+  return { x, z, height, strength: best };
+}
+
+export class SoftBodySculptEngine {
+  pos = new Float32Array(0);
+  rest = new Float32Array(0);
+  holdShape = false;
+  private params!: SoftBodyMaterialParams;
+  private graph = adjacency(this.rest, null);
+  private indices: Indices = null;
+  private restVolume = 0;
+  private grabs = new Map<number, Grab>();
+  private base = new Float32Array(0);
+  private release = new Float32Array(0);
+  private releaseAge = 0;
+  private releasing = false;
+  private pressed = false;
+  private energy = 0;
+  private center = { x: 0, y: 0, z: 0 };
+  private span = { x: 1, y: 1, z: 1 };
+
+  loadMesh(restPositions: Float32Array, indices: Indices, params: SoftBodyMaterialParams): void {
+    if (!restPositions.length || restPositions.length % 3 || !restPositions.every(Number.isFinite)
+      || (indices && (indices.length % 3 || indices.some(i => i * 3 >= restPositions.length)))) {
+      throw new RangeError('Invalid mesh positions or triangle indices');
+    }
+    this.rest = restPositions.slice();
+    for (let k = 1; k < this.rest.length; k += 3) this.rest[k] = Math.max(FLOOR, this.rest[k]);
+    this.graph = adjacency(this.rest, indices);
+    this.indices = indices;
+    this.restVolume = this.graph.closed ? volume6(this.rest, indices) : 0;
+    this.pos = this.rest.slice();
+    this.base = this.rest.slice();
+    this.release = this.rest.slice();
+    this.setParams(params);
+    const b = this.computeBounds();
+    this.center = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, z: (b.minZ + b.maxZ) / 2 };
+    this.span = { x: Math.max(.01, b.maxX - b.minX), y: Math.max(.01, b.maxY - b.minY),
+      z: Math.max(.01, b.maxZ - b.minZ) };
+    this.reset();
+  }
+
+  setParams(params: SoftBodyMaterialParams): void {
+    this.params = { ...params };
+    this.releasing = false;
+  }
+
+  reset(): void {
+    this.pos.set(this.rest);
+    this.base.set(this.rest);
+    this.grabs.clear();
+    this.energy = this.releaseAge = 0;
+    this.releasing = this.pressed = false;
+  }
+
+  computeBounds() {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let k = 0; k < this.pos.length; k += 3) {
+      minX = Math.min(minX, this.pos[k]);
+      minY = Math.min(minY, this.pos[k + 1]);
+      minZ = Math.min(minZ, this.pos[k + 2]);
+      maxX = Math.max(maxX, this.pos[k]);
+      maxY = Math.max(maxY, this.pos[k + 1]);
+      maxZ = Math.max(maxZ, this.pos[k + 2]);
+    }
+    return { minX, minY, minZ, maxX, maxY, maxZ };
+  }
+
+  getVertexDisplacement(idx: number): Vec3 {
+    const k = idx * 3;
+    if (!Number.isInteger(idx) || k < 0 || k >= this.pos.length) throw new RangeError('Invalid vertex');
+    return { x: this.pos[k] - this.rest[k], y: this.pos[k + 1] - this.rest[k + 1],
+      z: this.pos[k + 2] - this.rest[k + 2] };
+  }
+
+  beginStretchGrab(id: number, anchor: Vec3, radius = .62): void {
+    // Smooth the scalar influence once. The Laplacian commutes with multiplying
+    // this field by the same drag vector for every vertex.
+    const { offsets, neighbors } = this.graph;
+    const weights = new Float32Array(this.pos.length / 3);
+    const tmp = new Float32Array(weights.length);
+    let nearest = 0, distance = Infinity;
+    for (let i = 0; i < weights.length; i++) {
+      const k = i * 3;
+      const d = (this.pos[k] - anchor.x) ** 2 + (this.pos[k + 1] - anchor.y) ** 2
+        + (this.pos[k + 2] - anchor.z) ** 2;
+      if (d < distance) { nearest = i; distance = d; }
+      weights[i] = d;
+    }
+    const sigma = Math.max(.12, radius * this.params.brushScale);
+    for (let i = 0; i < weights.length; i++) {
+      weights[i] = Math.exp(-Math.max(0, weights[i] - distance) / (2 * sigma ** 2));
+    }
+    for (let pass = 0; pass < 4; pass++) {
+      tmp.set(weights);
+      for (let i = 0; i < weights.length; i++) {
+        const start = offsets[i], end = offsets[i + 1];
+        if (end === start) continue;
+        let sum = 0;
+        for (let j = start; j < end; j++) sum += tmp[neighbors[j]];
+        weights[i] = .55 * tmp[i] + .45 * sum / (end - start);
+      }
+    }
+    const peak = Math.max(1e-8, weights[nearest]);
+    for (let i = 0; i < weights.length; i++) weights[i] = clamp(weights[i] / peak);
+    this.grabs.set(id, { anchor: { ...anchor }, weights });
+  }
+
+  endStretchGrab(id: number): void {
+    this.grabs.delete(id);
+  }
+
+  poke(origin: Vec3, dir: Vec3, strength = .55): void {
+    this.deform([{ id: -1, mode: 'knead', pos: origin, pushDir: dir, pressure: clamp(strength),
+      radius: .78, vel: { x: 0, y: 0, z: 0 } }]);
+    this.pressed = false;
+  }
+
+  private deform(fingers: readonly FingerContact[]): number {
+    if (!this.pressed) this.base.set(this.holdShape ? this.pos : this.rest);
+    this.pressed = true;
+    this.releasing = false;
+    const p = this.params, s = this.span, c = this.center;
+    const pinch = pinchAxis(fingers);
+    const presses = fingers.filter(f => f.mode === 'knead').map(f => {
+      const r = Math.max(.1, f.radius * p.brushScale);
+      const d = f.pushDir;
+      const norm = Math.hypot(d.x, d.y, d.z) || 1;
+      const depth = clamp(f.pressure) * clamp(p.brushScale, .5, 1.3);
+      return { pos: f.pos, r, down: clamp(-d.y / norm) * depth,
+        x: d.x / norm * depth, z: d.z / norm * depth };
+    });
+    let stretchAmount = 0;
+    const pulls = fingers.filter(f => f.mode === 'stretch').map(f => {
+      if (!this.grabs.has(f.id)) this.beginStretchGrab(f.id, f.pos, f.radius);
+      const { anchor, weights } = this.grabs.get(f.id)!;
+      const x = f.pos.x - anchor.x, y = f.pos.y - anchor.y, z = f.pos.z - anchor.z;
+      const scale = 1 / Math.max(1, Math.abs(x) / (1.6 * s.x), Math.abs(y) / (1.6 * s.y),
+        Math.abs(z) / (1.6 * s.z));
+      stretchAmount = Math.max(stretchAmount, Math.hypot(x, y, z) * scale);
+      return { weights, x: x * scale, y: y * scale, z: z * scale };
+    });
+    // Opposite grabs share one extension budget. Scaling their displacement
+    // vectors together avoids a flat cut across the tip at the limit.
+    let extension = 1;
+    for (const a of pulls) {
+      for (const b of pulls) {
+        extension = Math.max(extension, Math.abs(a.x - b.x) / (1.6 * s.x),
+          Math.abs(a.y - b.y) / (1.6 * s.y), Math.abs(a.z - b.z) / (1.6 * s.z));
+      }
+    }
+
+    for (let k = 0; k < this.pos.length; k += 3) {
+      const x = this.base[k], y = this.base[k + 1], z = this.base[k + 2];
+      const rx = x - c.x, rz = z - c.z;
+      const h = clamp((y - c.y) / s.y + .5);
+      let dx = 0, dy = 0, dz = 0, compression = 0, spread = 0;
+      for (const f of presses) {
+        const r2 = (x - f.pos.x) ** 2 + (z - f.pos.z) ** 2;
+        const near = Math.exp(-r2 / (1.6 * f.r ** 2));
+        const broad = Math.exp(-r2 / (.55 * s.x * s.z));
+        const vertical = Math.exp(-((f.pos.y - c.y) ** 2) / (2 * s.y ** 2));
+        const load = f.down * vertical;
+        // Narrow crater on top of bulk compression. Displace material into
+        // a broad annular rim and spread it more strongly near the table.
+        compression = Math.max(compression, load * (.49 * broad + .45 * near));
+        spread = Math.max(spread, load * (.38 * broad + .23 * (1 - near) * broad));
+        const side = near * Math.exp(-((y - f.pos.y) ** 2) / (2 * f.r ** 2)) * (1 - pinch.strength);
+        dx += f.x * side * f.r * .82;
+        dz += f.z * side * f.r * .82;
+      }
+      dy -= Math.min(.95, compression) * s.y * h;
+      const radial = spread * p.bulgeFactor * (1.36 - .68 * h);
+      dx += rx * radial;
+      dz += rz * radial;
+      if (pinch.strength) {
+        const axial = rx * pinch.x + rz * pinch.z;
+        const waist = Math.exp(-10 * ((y - pinch.height) / s.y) ** 2);
+        const squeeze = pinch.strength * axial * (.22 + .46 * waist);
+        dx -= squeeze * pinch.x;
+        dz -= squeeze * pinch.z;
+        dy += pinch.strength * s.y * .235 * h * Math.exp(-4 * (axial / Math.max(s.x, s.z)) ** 2);
+      }
+      let tx = 0, ty = 0, tz = 0, weight = 0;
+      for (const pull of pulls) {
+        const w = pull.weights[k / 3];
+        weight += w;
+        tx += pull.x * w;
+        ty += pull.y * w;
+        tz += pull.z * w;
+      }
+      const divisor = Math.max(1, weight) * extension;
+      this.pos[k] = c.x + clamp(rx + dx + tx / divisor, -2.1 * s.x, 2.1 * s.x);
+      this.pos[k + 1] = clamp(y + dy + ty / divisor, FLOOR, c.y + s.y * (pulls.length ? 2.1 : .84));
+      this.pos[k + 2] = c.z + clamp(rz + dz + tz / divisor, -2.1 * s.z, 2.1 * s.z);
+    }
+    if (!pulls.length && !this.holdShape && this.restVolume && presses.some(f => f.down > 0)) {
+      this.preserveVolume();
+    }
+    return stretchAmount / extension;
+  }
+
+  private preserveVolume(): void {
+    // Horizontal scaling changes the enclosed volume by scale squared. Keep
+    // the crater height and floor constraint unchanged, even on irregular toys.
+    const volume = volume6(this.pos, this.indices);
+    if (volume * this.restVolume <= 0) return;
+    const scale = clamp(Math.sqrt(this.restVolume / volume), .85, 1.32);
+    const { x, z } = this.center;
+    for (let k = 0; k < this.pos.length; k += 3) {
+      this.pos[k] = x + (this.pos[k] - x) * scale;
+      this.pos[k + 2] = z + (this.pos[k + 2] - z) * scale;
+    }
+  }
+
+  // Exact damped modal solution with zero initial velocity, plus a slower
+  // viscoplastic residual. The release snapshot supplies the spatial mode.
+  private recover(dt: number): number {
+    this.pressed = false;
+    if (this.holdShape) { this.releasing = false; return 0; }
+    if (!this.releasing) {
+      this.release.set(this.pos);
+      this.releaseAge = 0;
+      this.releasing = true;
+    }
+    this.releaseAge += dt;
+    const t = this.releaseAge, p = this.params;
+    const omega = 2 * Math.PI * Math.max(.01, p.wobbleFreq);
+    const damp = Math.max(.01, p.wobbleDamp);
+    const mix = clamp(p.wobbleAmp) * (1 - .5 * clamp(p.plasticity));
+    const envelope = mix * Math.exp(-damp * t);
+    const elastic = envelope * (Math.cos(omega * t) + damp / omega * Math.sin(omega * t));
+    const residual = (1 - mix) * Math.exp(-3 * t / Math.max(.01, p.recoverySec));
+    const factor = elastic + residual;
+    let motion = 0;
+    for (let i = 0; i < this.pos.length; i++) {
+      const delta = this.release[i] - this.rest[i];
+      const value = this.rest[i] + delta * factor;
+      this.pos[i] = i % 3 === 1 ? Math.max(FLOOR, value) : value;
+      motion += delta * delta;
+    }
+    return envelope * Math.sqrt(motion / this.pos.length);
+  }
+
+  step(dt: number, fingers: readonly FingerContact[], _timeSec = 0): StepMetrics & { stretchAmount: number } {
+    for (const id of this.grabs.keys()) {
+      if (!fingers.some(f => f.mode === 'stretch' && f.id === id)) this.grabs.delete(id);
+    }
+    const stretchAmount = fingers.length ? this.deform(fingers) : 0;
+    const wobbleEnergy = fingers.length ? 0 : this.recover(dt);
+    let sum = 0, peakCompression = 0;
+    for (let k = 0; k < this.pos.length; k += 3) {
+      const dy = this.rest[k + 1] - this.pos[k + 1];
+      sum += (this.rest[k] - this.pos[k]) ** 2 + dy ** 2 + (this.rest[k + 2] - this.pos[k + 2]) ** 2;
+      peakCompression = Math.max(peakCompression, dy / this.span.y);
+    }
+    const strainEnergy = Math.sqrt(3 * sum / this.pos.length);
+    const strainRate = (strainEnergy - this.energy) / Math.max(dt, 1e-6);
+    this.energy = strainEnergy;
+    return { strainEnergy, strainRate, peakCompression, stretchAmount, wobbleEnergy,
+      contactPos: { ...(fingers[0]?.pos ?? this.center) } };
+  }
+}

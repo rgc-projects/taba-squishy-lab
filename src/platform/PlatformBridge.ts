@@ -1,10 +1,12 @@
 import { sdk } from 'virtual:rgc-sdk';
 import type { HapticLevel } from '@rgc/game-kit/sdk';
 
-export type HapticPattern = 'poke' | 'squish' | 'crack' | 'shatter' | 'pop' | 'ui';
+export type HapticPattern = 'poke' | 'squish' | 'crack' | 'shatter' | 'pop' | 'ui' | 'pour' | 'craft';
 
 const PATTERN_TO_LEVEL: Record<HapticPattern, HapticLevel> = {
   ui: 'light',
+  pour: 'light',
+  craft: 'medium',
   squish: 'light',
   pop: 'light',
   poke: 'medium',

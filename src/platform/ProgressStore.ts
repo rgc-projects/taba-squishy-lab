@@ -1,195 +1,180 @@
 import { sdk } from 'virtual:rgc-sdk';
+import { decodeSaveCode as decode, encodeSaveCode as encode } from '@rgc/game-kit/core';
+import type { DualSlotLocalStore, KeyValueStorageLike, SyncCoordinator } from '@rgc/game-kit/sdk';
+import { CRAFT_ORDERS } from '../core/data/orders';
 import {
-  decodeSaveCode as coreDecodeSaveCode,
-  encodeSaveCode as coreEncodeSaveCode,
-} from '@rgc/game-kit/core';
-import type { DualSlotLocalStore, SyncCoordinator } from '@rgc/game-kit/sdk';
-import { DEFAULT_SETTINGS } from '../core/GameEngine';
-import type { SaveDataV1, ToyId } from '../core/types';
+  ADDIN_CATALOG, DEFAULT_SETTINGS, defaultRecipe, GLAZE_PALETTES, MATERIAL_FINISHES,
+  savedRecipe, TOY_CATALOG,
+} from '../core/data/toys';
+import { SHOWCASE_LIMIT } from '../core/systems/CraftWorkshopSystem';
+import { emptyStats } from '../core/systems/ProgressSystem';
+import type { SaveDataV2, SavedRecipe, ShowcaseCreation } from '../core/types';
 
-const LEGACY_STORAGE_KEY = 'taba_squishy_lab_save_v1';
-const VALID_TOYS: ToyId[] = ['taba_paw', 'crispy_berry', 'slow_pudding', 'boba_slime', 'custom_bun'];
+const STORAGE_KEY = 'rgc_taba_squishy_lab_save_v2';
+const LEGACY_KEYS = ['rgc_taba_squishy_lab_save_v1', 'taba_squishy_lab_save_v1'];
+const PREFIX = 'SQ2';
 
-export function createDefaultSave(): SaveDataV1 {
+export function createDefaultSave(): SaveDataV2 {
   return {
-    schemaVersion: 1,
-    coins: 30,
-    zenPoints: 0,
-    zenLevel: 1,
-    unlockedToyIds: [...VALID_TOYS],
-    stats: {
-      totalSquishSec: 0,
-      totalShellShatters: 0,
-      totalBubblePops: 0,
-      totalStretches: 0,
-      bagKneadSec: 0,
-    },
-    completedOrderIds: [],
-    activeOrderIndex: 0,
-    selectedToyId: 'taba_paw',
-    diy: {
-      colorId: 'sakura_pink',
-      bagEnabled: true,
-      shellEnabled: false,
-      holdShape: false,
-      addin: 'glitter',
-      softnessBias: 0,
-    },
-    settings: { ...DEFAULT_SETTINGS },
+    schemaVersion: 2, coins: 30, zenPoints: 0, zenLevel: 1, stats: emptyStats(),
+    completedOrderIds: [], activeOrderIndex: 0, activeRecipe: savedRecipe(defaultRecipe('taba_paw')),
+    showcase: [], settings: { ...DEFAULT_SETTINGS },
   };
 }
 
-/**
- * Pure migration and sanitization pipeline for persisted save JSON.
- * Guarantees forward/backward compatibility and never throws on malformed input.
- */
-export function migrateSaveData(raw: unknown): SaveDataV1 {
-  const base = createDefaultSave();
-  if (!raw || typeof raw !== 'object') return base;
-  const obj = raw as Record<string, unknown>;
+type Fields = Record<string, unknown>;
 
-  const num = (val: unknown, fallback: number, min = 0, max = 1e9): number => {
-    if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-    return Math.max(min, Math.min(max, val));
-  };
-
-  const selectedToyId =
-    typeof obj.selectedToyId === 'string' && VALID_TOYS.includes(obj.selectedToyId as ToyId)
-      ? (obj.selectedToyId as ToyId)
-      : base.selectedToyId;
-
-  const statsObj = (obj.stats && typeof obj.stats === 'object' ? obj.stats : {}) as Record<
-    string,
-    unknown
-  >;
-  const diyObj = (obj.diy && typeof obj.diy === 'object' ? obj.diy : {}) as Record<string, unknown>;
-  const settingsObj = (
-    obj.settings && typeof obj.settings === 'object' ? obj.settings : {}
-  ) as Record<string, unknown>;
-
-  const validAddins = ['none', 'glitter', 'pearls', 'sprinkles'] as const;
-  const addin =
-    typeof diyObj.addin === 'string' && (validAddins as readonly string[]).includes(diyObj.addin)
-      ? (diyObj.addin as SaveDataV1['diy']['addin'])
-      : base.diy.addin;
-
-  const validProfiles = ['cream_studio', 'sakura_candy', 'midnight_cozy'] as const;
-  const visualProfile =
-    typeof settingsObj.visualProfile === 'string' &&
-    (validProfiles as readonly string[]).includes(settingsObj.visualProfile)
-      ? (settingsObj.visualProfile as SaveDataV1['settings']['visualProfile'])
-      : base.settings.visualProfile;
-
-  const validTools = ['knead', 'pinch', 'stretch', 'orbit'] as const;
-  const defaultTool =
-    typeof settingsObj.defaultTool === 'string' &&
-    (validTools as readonly string[]).includes(settingsObj.defaultTool)
-      ? (settingsObj.defaultTool as SaveDataV1['settings']['defaultTool'])
-      : base.settings.defaultTool;
-
-  return {
-    schemaVersion: 1,
-    coins: Math.floor(num(obj.coins, base.coins)),
-    zenPoints: Math.floor(num(obj.zenPoints, base.zenPoints)),
-    zenLevel: Math.floor(num(obj.zenLevel, base.zenLevel, 1, 999)),
-    unlockedToyIds: [...VALID_TOYS],
-    stats: {
-      totalSquishSec: num(statsObj.totalSquishSec, 0),
-      totalShellShatters: Math.floor(num(statsObj.totalShellShatters, 0)),
-      totalBubblePops: Math.floor(num(statsObj.totalBubblePops, 0)),
-      totalStretches: Math.floor(num(statsObj.totalStretches, 0)),
-      bagKneadSec: num(statsObj.bagKneadSec, 0),
-    },
-    completedOrderIds: Array.isArray(obj.completedOrderIds)
-      ? obj.completedOrderIds.filter((x): x is string => typeof x === 'string').slice(0, 64)
-      : [],
-    activeOrderIndex: Math.floor(num(obj.activeOrderIndex, 0, 0, 100)),
-    selectedToyId,
-    diy: {
-      colorId: typeof diyObj.colorId === 'string' ? diyObj.colorId : base.diy.colorId,
-      bagEnabled: typeof diyObj.bagEnabled === 'boolean' ? diyObj.bagEnabled : base.diy.bagEnabled,
-      shellEnabled:
-        typeof diyObj.shellEnabled === 'boolean' ? diyObj.shellEnabled : base.diy.shellEnabled,
-      holdShape: typeof diyObj.holdShape === 'boolean' ? diyObj.holdShape : base.diy.holdShape,
-      addin,
-      softnessBias: num(diyObj.softnessBias, 0, -0.5, 0.5),
-    },
-    settings: {
-      masterVolume: num(settingsObj.masterVolume, base.settings.masterVolume, 0, 1),
-      asmrVolume: num(settingsObj.asmrVolume, base.settings.asmrVolume, 0, 1),
-      hapticsEnabled:
-        typeof settingsObj.hapticsEnabled === 'boolean'
-          ? settingsObj.hapticsEnabled
-          : base.settings.hapticsEnabled,
-      visualProfile,
-      highQuality:
-        typeof settingsObj.highQuality === 'boolean'
-          ? settingsObj.highQuality
-          : base.settings.highQuality,
-      defaultTool,
-    },
-  };
+function fields(value: unknown): Fields {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
 }
 
-export function encodeSaveCode(save: SaveDataV1): string {
-  return coreEncodeSaveCode(save, 'SQ1');
+function num(value: unknown, fallback = 0, min = 0, max = 1e9): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
-export function decodeSaveCode(code: string): SaveDataV1 | null {
-  return coreDecodeSaveCode<SaveDataV1>(code, {
-    expectedPrefix: 'SQ1',
-    migrate: migrateSaveData,
+function bool(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function choice<T extends string>(value: unknown, ids: readonly T[], fallback: T,
+  aliases: Record<string, T> = {}): T {
+  if (typeof value !== 'string') return fallback;
+  if (Object.hasOwn(aliases, value)) return aliases[value];
+  return ids.find(id => id === value) ?? fallback;
+}
+
+function readRecipe(value: unknown, legacyToy?: unknown): SavedRecipe {
+  const raw = fields(value);
+  const toyId = choice(raw.toyId ?? legacyToy, TOY_CATALOG.map(t => t.id), 'taba_paw', {
+    crispy_berry: 'crystal_berry', slow_pudding: 'custard_pudding',
+    boba_slime: 'galaxy_slime', custom_bun: 'cloud_bear',
   });
+  const base = defaultRecipe(toyId);
+  return {
+    toyId,
+    paletteId: choice(raw.paletteId ?? raw.colorId, GLAZE_PALETTES.map(p => p.id), base.paletteId, {
+      sakura_pink: 'peach_sakura', berry_jam: 'strawberry_candy', caramel_cheese: 'caramel_custard',
+      starry_soda: 'nebula_soda', matcha_milk: 'matcha_cream', taro_mochi: 'taro_velvet',
+      peach_jelly: 'peach_sakura', crystal_clear: 'milk_cloud',
+    }),
+    finish: choice(raw.finish, MATERIAL_FINISHES.map(f => f.id), base.finish),
+    addin: choice(raw.addin, ADDIN_CATALOG.map(a => a.id), base.addin, {
+      glitter: 'holo_glitter', pearls: 'boba_pearls', sprinkles: 'sugar_sprinkles',
+    }),
+    bagEnabled: bool(raw.bagEnabled, base.bagEnabled),
+    shellEnabled: bool(raw.shellEnabled, base.shellEnabled),
+    holdShape: bool(raw.holdShape, false),
+    softnessBias: num(raw.softnessBias, 0, -.5, .5),
+  };
 }
 
-/**
- * Dual-slot local store backed by `@rgc/game-kit/sdk` with seamless inheritance of
- * legacy `taba_squishy_lab_save_v1` saves and pluggable cloud sync support.
- */
-export class ProgressStore {
-  private readonly store: DualSlotLocalStore<SaveDataV1>;
+function readShowcase(value: unknown): ShowcaseCreation[] {
+  const items: ShowcaseCreation[] = [];
+  if (!Array.isArray(value)) return items;
+  const ids = new Set<string>();
+  for (const entry of value) {
+    const { id, name, createdAt, squishCount, thumbnailDataUrl, recipe } = fields(entry);
+    if (typeof id !== 'string' || !id.trim() || ids.has(id) || typeof name !== 'string'
+      || !name.trim() || typeof fields(recipe).toyId !== 'string') continue;
+    ids.add(id);
+    items.push({
+      id, name, createdAt: num(createdAt, 0, 0, Number.MAX_SAFE_INTEGER - 1),
+      squishCount: Math.floor(num(squishCount)), recipe: readRecipe(recipe),
+      thumbnailDataUrl: typeof thumbnailDataUrl === 'string' && thumbnailDataUrl.startsWith('data:image/')
+        ? thumbnailDataUrl : null,
+    });
+    if (items.length === SHOWCASE_LIMIT) break;
+  }
+  return items;
+}
 
-  constructor() {
-    this.store = sdk.storage.createLocalStore<SaveDataV1>({
-      storageKey: 'rgc_taba_squishy_lab_save_v1',
-      legacyStorageKeys: [LEGACY_STORAGE_KEY],
-      saveCodePrefix: 'SQ1',
-      createDefault: createDefaultSave,
-      migrate: migrateSaveData,
+function sanitize(raw: Fields): SaveDataV2 {
+  const stats = fields(raw.stats), settings = fields(raw.settings), defaults = DEFAULT_SETTINGS;
+  const completed = Array.isArray(raw.completedOrderIds)
+    ? raw.completedOrderIds.filter((id): id is string => CRAFT_ORDERS.some(def => def.id === id)) : [];
+  return {
+    schemaVersion: 2,
+    coins: Math.floor(num(raw.coins, 30)),
+    zenPoints: num(raw.zenPoints),
+    zenLevel: Math.floor(num(raw.zenLevel, 1, 1, 9999)),
+    stats: {
+      totalSquishSec: num(stats.totalSquishSec),
+      totalShellShatters: Math.floor(num(stats.totalShellShatters)),
+      totalBubblePops: Math.floor(num(stats.totalBubblePops)),
+      totalStretches: Math.floor(num(stats.totalStretches)),
+      bagKneadSec: num(stats.bagKneadSec),
+      totalCrafted: Math.floor(num(stats.totalCrafted)),
+    },
+    completedOrderIds: Array.from(new Set(completed)),
+    activeOrderIndex: Math.floor(num(raw.activeOrderIndex)) % CRAFT_ORDERS.length,
+    activeRecipe: readRecipe(raw.activeRecipe ?? raw.diy, raw.selectedToyId),
+    showcase: readShowcase(raw.showcase),
+    settings: {
+      masterVolume: num(settings.masterVolume, defaults.masterVolume, 0, 1),
+      asmrVolume: num(settings.asmrVolume, defaults.asmrVolume, 0, 1),
+      hapticsEnabled: bool(settings.hapticsEnabled, defaults.hapticsEnabled),
+      visualProfile: choice(settings.visualProfile,
+        ['cream_atelier', 'sakura_patisserie', 'midnight_lofi'] as const, defaults.visualProfile, {
+          cream_studio: 'cream_atelier', sakura_candy: 'sakura_patisserie', midnight_cozy: 'midnight_lofi',
+        }),
+      highQuality: bool(settings.highQuality, defaults.highQuality),
+      defaultTool: choice(settings.defaultTool, ['knead', 'pinch', 'stretch', 'orbit'] as const, defaults.defaultTool),
+    },
+  };
+}
+
+export function migrateSaveData(raw: unknown): SaveDataV2 {
+  try {
+    return sanitize(fields(raw));
+  } catch {
+    return createDefaultSave();
+  }
+}
+
+export function encodeSaveCode(save: SaveDataV2): string {
+  return encode(migrateSaveData(save), PREFIX);
+}
+
+export function decodeSaveCode(code: string): SaveDataV2 | null {
+  if (typeof code !== 'string' || !/^SQ2:[a-f0-9]{8}:[A-Za-z0-9+/]+={0,2}$/.test(code.trim())) return null;
+  const raw = decode<unknown>(code, { expectedPrefix: PREFIX });
+  if (fields(raw).schemaVersion !== 2) return null;
+  return migrateSaveData(raw);
+}
+
+export class ProgressStore {
+  private readonly store: DualSlotLocalStore<SaveDataV2>;
+
+  constructor(backend?: KeyValueStorageLike) {
+    this.store = sdk.storage.createLocalStore<SaveDataV2>({
+      storageKey: STORAGE_KEY, legacyStorageKeys: LEGACY_KEYS, saveCodePrefix: PREFIX,
+      createDefault: createDefaultSave, migrate: migrateSaveData, backend,
     });
   }
 
-  load(): SaveDataV1 {
+  load(): SaveDataV2 {
     return this.store.load();
   }
 
-  save(data: SaveDataV1): void {
+  save(data: SaveDataV2): void {
     this.store.save(data);
   }
 
-  reset(): SaveDataV1 {
+  reset(): SaveDataV2 {
     return this.store.reset();
   }
 
   createCloudSync(handlers: {
-    readLocal: () => SaveDataV1;
-    writeLocal: (data: SaveDataV1) => void;
-  }): SyncCoordinator<SaveDataV1> {
-    return sdk.storage.createCloudSync<SaveDataV1>({
-      schemaVersion: 1,
-      readLocal: handlers.readLocal,
-      writeLocal: handlers.writeLocal,
-      isFreshEmpty: (s) =>
-        s.zenPoints === 0 &&
-        s.zenLevel === 1 &&
-        s.coins === 30 &&
-        s.completedOrderIds.length === 0 &&
-        s.stats.totalSquishSec === 0,
-      scoreProgress: (s) =>
-        s.zenLevel * 1000 +
-        s.zenPoints +
-        s.completedOrderIds.length * 250 +
-        Math.floor(s.stats.totalSquishSec),
+    readLocal: () => SaveDataV2;
+    writeLocal: (data: SaveDataV2) => void;
+  }): SyncCoordinator<SaveDataV2> {
+    return sdk.storage.createCloudSync<SaveDataV2>({
+      schemaVersion: 2, ...handlers,
+      isFreshEmpty: s => s.zenPoints === 0 && s.zenLevel === 1 && s.coins === 30 &&
+        !s.completedOrderIds.length && !s.stats.totalSquishSec && !s.stats.totalCrafted && !s.showcase.length,
+      scoreProgress: s => s.zenLevel * 1000 + s.zenPoints + s.completedOrderIds.length * 250
+        + Math.floor(s.stats.totalSquishSec) + s.stats.totalCrafted * 25 + s.showcase.length,
     });
   }
 }

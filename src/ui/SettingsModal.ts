@@ -1,278 +1,173 @@
 import type { GameEngine } from '../core/GameEngine';
-import type { InteractionTool, VisualProfileId } from '../core/types';
-import { decodeSaveCode, encodeSaveCode } from '../platform/ProgressStore';
+import type { InteractionTool } from '../core/types';
+import { encodeSaveCode } from '../platform/ProgressStore';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
+import { button, pressed, sheet, tools } from './controls';
 
-type SettingsTab = 'visual' | 'audio' | 'controls' | 'save';
+interface Actions {
+  onSaveNow(): void;
+  onImportSave(code: string): boolean;
+  onResetSave(): void;
+}
 
 export class SettingsModal {
-  private backdrop: HTMLDivElement;
-  private bodyEl: HTMLDivElement;
-  private activeTab: SettingsTab = 'visual';
-  private confirmReset = false;
+  private readonly dialog: HTMLDialogElement;
+  private readonly content: HTMLElement;
+  private readonly fields: (() => void)[] = [];
+  private readonly status = document.createElement('p');
+  private readonly code = document.createElement('textarea');
+  private readonly reset = button('重置进度', () => this.confirmReset(), 'danger');
+  private timeout?: number;
 
-  constructor(
-    parent: HTMLElement,
-    private engine: GameEngine,
-    private callbacks: {
-      onSaveNow: () => void;
-      onResetSave: () => void;
-      onImportSave: (code: string) => boolean;
-    },
-  ) {
-    this.backdrop = document.createElement('div');
-    this.backdrop.className = 'modal-backdrop hidden';
-    this.backdrop.innerHTML = `
-      <div class="modal-card" role="dialog" aria-modal="true" aria-label="设置">
-        <div class="modal-header">
-          <h2 class="modal-title">工坊设置</h2>
-          <button type="button" class="modal-close" data-action="close" aria-label="关闭">✕</button>
-        </div>
-        <div class="modal-tabs">
-          <button type="button" class="modal-tab active" data-tab="visual">画面</button>
-          <button type="button" class="modal-tab" data-tab="audio">音频</button>
-          <button type="button" class="modal-tab" data-tab="controls">操控</button>
-          <button type="button" class="modal-tab" data-tab="save">存档与关于</button>
-        </div>
-        <div class="modal-body" data-el="body"></div>
-        <div class="modal-footer">
-          <button type="button" class="btn-primary" data-action="close">完成</button>
-        </div>
-      </div>
-    `;
-
-    this.bodyEl = this.backdrop.querySelector('[data-el="body"]')!;
-    this.backdrop.addEventListener('click', (e) => {
-      if (e.target === this.backdrop) this.close();
-    });
-    this.backdrop.querySelectorAll('[data-action="close"]').forEach((btn) => {
-      btn.addEventListener('click', () => this.close());
-    });
-    this.backdrop.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.activeTab = btn.dataset.tab as SettingsTab;
-        this.confirmReset = false;
-        this.backdrop.querySelectorAll('.modal-tab').forEach((t) => t.classList.remove('active'));
-        btn.classList.add('active');
-        this.renderBody();
-      });
-    });
-
-    parent.appendChild(this.backdrop);
+  constructor(parent: HTMLElement, private engine: GameEngine, private actions: Actions) {
+    const { dialog, header, content } = sheet(parent, '工坊设置', 'settings-sheet');
+    this.dialog = dialog;
+    this.content = content;
+    const title = document.createElement('h2');
+    title.textContent = '工坊设置';
+    header.prepend(title);
+    this.buildThemes();
+    this.buildControls();
+    this.buildSaves();
+    dialog.onclose = () => this.disarm();
+    dialog.addEventListener('click', event => {
+      if (event.target !== this.reset) this.disarm();
+    }, true);
+    engine.bus.on('settings:changed', () => { if (dialog.open) this.sync(); });
   }
 
   open(): void {
-    this.confirmReset = false;
-    this.renderBody();
-    this.backdrop.classList.remove('hidden');
+    this.status.textContent = '';
+    this.code.value = '';
+    this.sync();
+    this.dialog.showModal();
+    this.content.scrollTop = 0;
   }
 
-  close(): void {
-    this.backdrop.classList.add('hidden');
-    this.callbacks.onSaveNow();
+  close() { this.dialog.close(); }
+  isOpen() { return this.dialog.open; }
+  sync() { this.fields.forEach(update => update()); }
+
+  private section(title: string, className: string) {
+    const heading = document.createElement('h3');
+    heading.textContent = title;
+    const section = document.createElement('section');
+    section.className = className;
+    this.content.append(heading, section);
+    return section;
   }
 
-  isOpen(): boolean {
-    return !this.backdrop.classList.contains('hidden');
+  private buildThemes() {
+    const themes = this.section('摄影棚主题', 'themes');
+    for (const profile of VISUAL_PROFILE_LIST) {
+      const card = button('', () => this.engine.updateSettings({ visualProfile: profile.id }));
+      card.title = profile.subtitle;
+      card.innerHTML = `<span style="--dish:${profile.dish};--table:${profile.table};
+        --rim:${profile.rim};--back:${profile.backdrop}"></span>${profile.name}`;
+      this.fields.push(() => pressed(card, this.engine.settings.visualProfile === profile.id));
+      themes.append(card);
+    }
   }
 
-  private renderBody(): void {
-    const s = this.engine.settings;
-
-    if (this.activeTab === 'visual') {
-      this.bodyEl.innerHTML = `
-        <div class="setting-info">
-          <span class="setting-title">桌面灯光主题</span>
-          <span class="setting-desc">一键切换不同光影氛围与护眼夜间模式</span>
-        </div>
-        <div class="profile-grid">
-          ${VISUAL_PROFILE_LIST.map(
-            (p) => `
-              <button type="button" class="profile-card ${s.visualProfile === p.id ? 'active' : ''}" data-profile="${p.id}">
-                <span class="profile-name">${p.name}</span>
-                <span class="profile-sub">${p.subtitle}</span>
-              </button>
-            `,
-          ).join('')}
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">高清渲染画质</span>
-            <span class="setting-desc">关闭后降低像素分辨率，老旧手机更省电流畅</span>
-          </div>
-          <div class="setting-control">
-            <button type="button" class="mini-pill ${s.highQuality ? 'active' : ''}" data-action="toggle-hq">
-              ${s.highQuality ? '高清已开启' : '流畅节能'}
-            </button>
-          </div>
-        </div>
-      `;
-
-      this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-profile]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.engine.updateSettings({ visualProfile: btn.dataset.profile as VisualProfileId });
-          this.renderBody();
-        });
+  private buildControls() {
+    const controls = this.section('声音与操作', 'preferences');
+    for (const [key, name] of [['masterVolume', '主音量'], ['asmrVolume', 'ASMR 音量']] as const) {
+      const label = document.createElement('label');
+      label.textContent = name;
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.max = '1';
+      input.step = '0.01';
+      const value = document.createElement('output');
+      input.oninput = () => this.engine.updateSettings({ [key]: input.valueAsNumber });
+      this.fields.push(() => {
+        input.valueAsNumber = this.engine.settings[key];
+        value.value = Math.round(input.valueAsNumber * 100) + '%';
       });
-
-      this.bodyEl.querySelector('[data-action="toggle-hq"]')!.addEventListener('click', () => {
-        this.engine.updateSettings({ highQuality: !this.engine.settings.highQuality });
-        this.renderBody();
-      });
-      return;
+      label.append(input, value);
+      controls.append(label);
     }
-
-    if (this.activeTab === 'audio') {
-      this.bodyEl.innerHTML = `
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">主音量</span>
-            <span class="setting-desc">调节整体声音大小</span>
-          </div>
-          <div class="setting-control">
-            <input type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" data-el="master-vol" />
-            <span>${Math.round(s.masterVolume * 100)}%</span>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">ASMR 细节音量</span>
-            <span class="setting-desc">硅胶黏连声、脆壳裂响、隔袋沙沙声与爆珠啵啵声</span>
-          </div>
-          <div class="setting-control">
-            <input type="range" min="0" max="1" step="0.05" value="${s.asmrVolume}" data-el="asmr-vol" />
-            <span>${Math.round(s.asmrVolume * 100)}%</span>
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">触感震动反馈</span>
-            <span class="setting-desc">支持震动马达的手机端将在破壳与爆珠时轻震</span>
-          </div>
-          <div class="setting-control">
-            <button type="button" class="mini-pill ${s.hapticsEnabled ? 'active' : ''}" data-action="toggle-haptics">
-              ${s.hapticsEnabled ? '已开启' : '已关闭'}
-            </button>
-          </div>
-        </div>
-      `;
-
-      const masterInput = this.bodyEl.querySelector<HTMLInputElement>('[data-el="master-vol"]')!;
-      masterInput.addEventListener('input', () => {
-        this.engine.updateSettings({ masterVolume: parseFloat(masterInput.value) });
-        masterInput.nextElementSibling!.textContent = `${Math.round(this.engine.settings.masterVolume * 100)}%`;
-      });
-
-      const asmrInput = this.bodyEl.querySelector<HTMLInputElement>('[data-el="asmr-vol"]')!;
-      asmrInput.addEventListener('input', () => {
-        this.engine.updateSettings({ asmrVolume: parseFloat(asmrInput.value) });
-        asmrInput.nextElementSibling!.textContent = `${Math.round(this.engine.settings.asmrVolume * 100)}%`;
-      });
-
-      this.bodyEl.querySelector('[data-action="toggle-haptics"]')!.addEventListener('click', () => {
-        this.engine.updateSettings({ hapticsEnabled: !this.engine.settings.hapticsEnabled });
-        this.renderBody();
-      });
-      return;
+    for (const [key, name] of [['hapticsEnabled', '触感反馈'], ['highQuality', '高画质 WebGL']] as const) {
+      const label = document.createElement('label');
+      label.textContent = name;
+      const toggle = document.createElement('input');
+      toggle.type = 'checkbox';
+      toggle.setAttribute('role', 'switch');
+      toggle.onchange = () => this.engine.updateSettings({ [key]: toggle.checked });
+      this.fields.push(() => { toggle.checked = this.engine.settings[key]; });
+      label.append(toggle);
+      controls.append(label);
     }
+    const label = document.createElement('label');
+    label.textContent = '默认工具';
+    const select = document.createElement('select');
+    for (const [id, name] of tools) select.add(new Option(name, id));
+    select.onchange = () => this.engine.updateSettings({ defaultTool: select.value as InteractionTool });
+    this.fields.push(() => { select.value = this.engine.settings.defaultTool; });
+    label.append(select);
+    controls.append(label);
+  }
 
-    if (this.activeTab === 'controls') {
-      const tools: Array<{ id: InteractionTool; label: string }> = [
-        { id: 'knead', label: '多指揉捏' },
-        { id: 'pinch', label: '双指对捏' },
-        { id: 'stretch', label: '黏手拉扯' },
-        { id: 'orbit', label: '观赏视角' },
-      ];
-      this.bodyEl.innerHTML = `
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">默认上手手势</span>
-            <span class="setting-desc">进入工坊时默认激活的触控/鼠标模式</span>
-          </div>
-          <div class="setting-control">
-            ${tools
-              .map(
-                (t) =>
-                  `<button type="button" class="mini-pill ${s.defaultTool === t.id ? 'active' : ''}" data-def-tool="${t.id}">${t.label}</button>`,
-              )
-              .join('')}
-          </div>
-        </div>
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-title">操作指南（支持手机 5 指触控）</span>
-            <span class="setting-desc">
-              • 手机端：直接用 2~5 根手指同时对夹、揉捏、拉扯，已屏蔽系统缩放防误触。<br />
-              • 电脑端：切换到「双指对捏」可用单个鼠标模拟左右对称拇指+食指夹扁挤鼓。<br />
-              • 拖动瓷盘外空白区域可自由旋转观赏角度，点击「印照片」可上传任意图片。
-            </span>
-          </div>
-        </div>
-      `;
-
-      this.bodyEl.querySelectorAll<HTMLButtonElement>('[data-def-tool]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.engine.updateSettings({ defaultTool: btn.dataset.defTool as InteractionTool });
-          this.renderBody();
-        });
-      });
-      return;
-    }
-
-    // Save & About tab
-    const code = encodeSaveCode(this.engine.exportSave());
-    this.bodyEl.innerHTML = `
-      <div class="setting-info">
-        <span class="setting-title">离线存档码导入与导出</span>
-        <span class="setting-desc">复制下方存档码可备份进度，或在其它设备粘贴恢复</span>
-      </div>
-      <textarea class="save-code-box" data-el="save-code">${code}</textarea>
-      <div class="setting-control">
-        <button type="button" class="btn-secondary" data-action="copy-code">复制存档码</button>
-        <button type="button" class="btn-secondary" data-action="import-code">导入文本框存档</button>
-      </div>
-      <div class="setting-row">
-        <div class="setting-info">
-          <span class="setting-title">关于软软捏捏屋</span>
-          <span class="setting-desc">版本 v1.0.0 · 专注真实体积软体手感与沉浸式 ASMR 疗愈体验</span>
-        </div>
-      </div>
-      <div class="danger-zone">
-        <div class="setting-info">
-          <span class="setting-title">重置全部进度</span>
-          <span class="setting-desc">${this.confirmReset ? '再次点击将清空软糖币、心愿与记录，无法撤销' : '清空本地存档并恢复默认设置'}</span>
-        </div>
-        <button type="button" class="btn-danger" data-action="reset-save">
-          ${this.confirmReset ? '确认彻底清空' : '重置存档'}
-        </button>
-      </div>
-    `;
-
-    const textArea = this.bodyEl.querySelector<HTMLTextAreaElement>('[data-el="save-code"]')!;
-    this.bodyEl.querySelector('[data-action="copy-code"]')!.addEventListener('click', () => {
-      void navigator.clipboard?.writeText(textArea.value);
-      this.engine.bus.emit('toast:show', { message: '已复制存档码到剪贴板', tone: 'success' });
+  private buildSaves() {
+    const saves = this.section('离线存档 · SQ2', 'save-tools');
+    this.code.placeholder = '生成存档码，或粘贴 SQ2 存档码以替换当前进度';
+    this.code.setAttribute('aria-label', 'SQ2 存档码');
+    this.code.spellcheck = false;
+    this.code.rows = 2;
+    this.code.oninput = () => { this.status.textContent = ''; };
+    this.status.setAttribute('role', 'status');
+    const generate = button('生成存档码', () => {
+      this.code.value = encodeSaveCode(this.engine.exportSave());
+      this.code.select();
+      this.status.textContent = '已生成，存档码包含展示架缩略图';
     });
-
-    this.bodyEl.querySelector('[data-action="import-code"]')!.addEventListener('click', () => {
-      const ok = decodeSaveCode(textArea.value) !== null && this.callbacks.onImportSave(textArea.value);
-      this.engine.bus.emit('toast:show', {
-        message: ok ? '存档导入成功！' : '存档码格式无效，请检查完整复制',
-        tone: ok ? 'success' : 'warm',
-      });
-      if (ok) this.renderBody();
+    const copy = button('复制', async () => {
+      if (!this.code.value.trim()) generate.click();
+      try {
+        await navigator.clipboard.writeText(this.code.value);
+        this.status.textContent = '存档码已复制';
+      } catch {
+        this.code.select();
+        this.status.textContent = '请手动复制选中的存档码';
+      }
     });
-
-    this.bodyEl.querySelector('[data-action="reset-save"]')!.addEventListener('click', () => {
-      if (!this.confirmReset) {
-        this.confirmReset = true;
-        this.renderBody();
+    const restore = button('导入存档', () => {
+      if (!this.actions.onImportSave(this.code.value.trim())) {
+        this.status.textContent = '存档码无效，请检查 SQ2 前缀和内容';
         return;
       }
-      this.confirmReset = false;
-      this.callbacks.onResetSave();
-      this.renderBody();
-      this.engine.bus.emit('toast:show', { message: '已重置为初始状态', tone: 'info' });
+      this.code.value = '';
+      this.status.textContent = '已导入存档';
+      this.sync();
     });
+    const save = button('立即保存', () => {
+      this.actions.onSaveNow();
+      this.status.textContent = '已保存到本机';
+    }, 'primary');
+    const footer = document.createElement('footer');
+    footer.append(this.reset, save);
+    saves.append(this.code, generate, copy, restore, this.status, footer);
+  }
+
+  private disarm() {
+    if (this.timeout === undefined) return;
+    window.clearTimeout(this.timeout);
+    this.timeout = undefined;
+    this.reset.textContent = '重置进度';
+    this.status.textContent = '';
+  }
+
+  private confirmReset() {
+    if (this.timeout === undefined) {
+      this.status.textContent = '将清空全部作品和进度，5 秒内再次点击确认';
+      this.reset.textContent = '确认清空';
+      this.timeout = window.setTimeout(() => this.disarm(), 5000);
+      return;
+    }
+    this.disarm();
+    this.actions.onResetSave();
+    this.code.value = '';
+    this.status.textContent = '已重置进度';
+    this.sync();
   }
 }

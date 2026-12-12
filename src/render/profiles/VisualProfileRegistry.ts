@@ -1,91 +1,44 @@
 import type { VisualProfileId } from '../../core/types';
 
+type Light = readonly [color: string, intensity: number];
+
 export interface StudioVisualProfile {
   id: VisualProfileId;
   name: string;
   subtitle: string;
-  bgTop: string;
-  bgBottom: string;
-  fogColor: string;
-  tableColor: string;
-  dishColor: string;
-  dishRimColor: string;
-  keyLightColor: string;
-  keyLightIntensity: number;
-  fillLightColor: string;
-  fillLightIntensity: number;
-  rimLightColor: string;
-  rimLightIntensity: number;
-  ambientColor: string;
-  ambientIntensity: number;
+  backdrop: string;
+  table: string;
+  grain: 'linen' | 'terrazzo';
+  dish: string;
+  rim: string;
+  key: Light;
+  fill: Light;
+  back: Light;
+  sky: Light;
+  motes: string;
   exposure: number;
   darkUi: boolean;
 }
 
 export const VISUAL_PROFILES: Record<VisualProfileId, StudioVisualProfile> = {
-  cream_studio: {
-    id: 'cream_studio',
-    name: '奶油手作屋',
-    subtitle: '柔和自然日光与奶白瓷盘',
-    bgTop: '#fcefe4',
-    bgBottom: '#edd2be',
-    fogColor: '#f3ddcc',
-    tableColor: '#ebd4c2',
-    dishColor: '#fffbf6',
-    dishRimColor: '#e4b08e',
-    keyLightColor: '#fff6ec',
-    keyLightIntensity: 1.78,
-    fillLightColor: '#ffd6e8',
-    fillLightIntensity: 0.75,
-    rimLightColor: '#ffc999',
-    rimLightIntensity: 1.25,
-    ambientColor: '#fae6d6',
-    ambientIntensity: 0.56,
-    exposure: 0.98,
-    darkUi: false,
+  cream_atelier: {
+    id: 'cream_atelier', name: '奶油手作台', subtitle: '暖杏色亚麻与奶白瓷盘',
+    backdrop: '#fff2e1', table: '#f0cba7', grain: 'linen', dish: '#fff7e9', rim: '#eaa579',
+    key: ['#fff4df', 2.05], fill: ['#ffc7db', .74], back: ['#ffb783', 1.65],
+    sky: ['#fff6ed', .68], motes: '#fff3ce', exposure: .92, darkUi: false,
   },
-  sakura_candy: {
-    id: 'sakura_candy',
-    name: '樱花糖果台',
-    subtitle: '清透粉雾与梦幻马卡龙光泽',
-    bgTop: '#fff0f7',
-    bgBottom: '#f4d3ea',
-    fogColor: '#f7deee',
-    tableColor: '#fae4f2',
-    dishColor: '#fff9fc',
-    dishRimColor: '#f5b3d4',
-    keyLightColor: '#fff5fa',
-    keyLightIntensity: 2.1,
-    fillLightColor: '#cde8ff',
-    fillLightIntensity: 1.0,
-    rimLightColor: '#ff9fd0',
-    rimLightIntensity: 1.5,
-    ambientColor: '#ffe8f4',
-    ambientIntensity: 0.75,
-    exposure: 1.08,
-    darkUi: false,
+  sakura_patisserie: {
+    id: 'sakura_patisserie', name: '樱花甜品屋', subtitle: '樱花水磨石与玫瑰珠光',
+    backdrop: '#ffedf8', table: '#f4c7d9', grain: 'terrazzo', dish: '#ffe5ec', rim: '#e38ca7',
+    key: ['#fff1fa', 2.1], fill: ['#ffcadf', .79], back: ['#c2aaff', 1.85],
+    sky: ['#ffeafa', .75], motes: '#ffc4ed', exposure: .96, darkUi: false,
   },
-  midnight_cozy: {
-    id: 'midnight_cozy',
-    name: '深夜暖灯台',
-    subtitle: '助眠护眼暗调与柔光台灯',
-    bgTop: '#1f1c2e',
-    bgBottom: '#312744',
-    fogColor: '#262038',
-    tableColor: '#2a243b',
-    dishColor: '#3c3354',
-    dishRimColor: '#c9a6ff',
-    keyLightColor: '#ffe4c4',
-    keyLightIntensity: 2.15,
-    fillLightColor: '#8eb6ff',
-    fillLightIntensity: 0.85,
-    rimLightColor: '#ff9bd5',
-    rimLightIntensity: 1.75,
-    ambientColor: '#564a78',
-    ambientIntensity: 0.65,
-    exposure: 1.05,
-    darkUi: true,
+  midnight_lofi: {
+    id: 'midnight_lofi', name: '深夜治愈棚', subtitle: '琥珀暖灯与蓝紫萤火',
+    backdrop: '#201935', table: '#302544', grain: 'linen', dish: '#62597a', rim: '#b7a7e5',
+    key: ['#ffd097', 2.32], fill: ['#a391ff', 1.18], back: ['#66edff', 2.45],
+    sky: ['#8871ce', .5], motes: '#9ffff4', exposure: .84, darkUi: true,
   },
 };
 
-export const VISUAL_PROFILE_LIST: StudioVisualProfile[] = Object.values(VISUAL_PROFILES);
+export const VISUAL_PROFILE_LIST = Object.values(VISUAL_PROFILES);

@@ -1,149 +1,77 @@
-import type { EventBus } from '../events/EventBus';
+import type { EventBus } from '../EventBus';
 import type { SlimeFluidField } from '../physics/SlimeFluidField';
-import type { InternalBubbleState, Vec3 } from '../types';
+import type { FingerContact, InternalBubbleState, Vec3 } from '../types';
 
-const BUBBLE_COUNT = 18;
+const fullRadius = (id: number) => .074 + (id % 5) * .012;
 
-/**
- * Manages embedded air bubbles / popping boba inside crystal slime & berry toys.
- * Rides along swirling fluid currents in SlimeFluidField mode or sits inside sculpted toys,
- * swelling slightly under finger pressure before popping with crisp ASMR bursts!
- */
 export class BubbleSystem {
   enabled = false;
   readonly bubbles: InternalBubbleState[] = [];
-  private rng: () => number;
+  private bounds: Vec3 = { x: 1.19, y: 1.05, z: 1.16 };
 
-  constructor(rng: () => number = Math.random) {
-    this.rng = rng;
-    for (let i = 0; i < BUBBLE_COUNT; i++) {
-      this.bubbles.push({
-        id: i,
-        u: 0,
-        v: 0.45,
-        w: 0,
-        radius: 0.11,
-        popped: false,
-        regrowTimer: 0,
-        worldPos: { x: 0, y: 0.5, z: 0 },
-        stress: 0,
-      });
-    }
-    this.reseed();
-  }
-
-  setRng(rng: () => number): void {
-    this.rng = rng;
-  }
-
-  configure(enabled: boolean): void {
+  configure(enabled: boolean, bounds = this.bounds): void {
     this.enabled = enabled;
+    this.bounds = bounds;
     this.reseed();
   }
 
   reseed(): void {
-    for (let i = 0; i < this.bubbles.length; i++) {
-      const b = this.bubbles[i];
-      const frac = (i + 0.5) / this.bubbles.length;
-      const angle = i * 2.3999632;
-      const r = 0.25 + Math.sqrt(frac) * 1.18;
-      // Store home (x, y, z) directly in (u, v, w)
-      b.u = Math.cos(angle) * r;
-      b.w = Math.sin(angle) * r;
-      b.v = 0.36 + (i % 5) * 0.12;
-      b.worldPos.x = b.u;
-      b.worldPos.y = b.v;
-      b.worldPos.z = b.w;
-      b.radius = 0.11 + this.rng() * 0.06;
-      b.popped = false;
-      b.regrowTimer = 0;
-      b.stress = 0;
+    this.bubbles.length = 0;
+    if (!this.enabled) return;
+    const b = this.bounds;
+    for (let id = 0; id < 20; id++) {
+      // Golden-angle packing inside the upper half of the ellipsoid.
+      const r = .81 * Math.sqrt((id + .5) / 20);
+      const u = .5 + .5 * r * Math.cos(id * 2.39996);
+      const w = .5 + .5 * r * Math.sin(id * 2.39996);
+      const v = .5 + (.21 + .12 * Math.sin(id * 4)) * Math.sqrt(1 - r * r);
+      const worldPos = { x: (2 * u - 1) * b.x, y: .03 + 2 * v * b.y, z: (2 * w - 1) * b.z };
+      this.bubbles.push({ id, u, v, w, worldPos, radius: fullRadius(id),
+        popped: false, regrowTimer: 0, stress: 0 });
     }
   }
 
   getRemainingCount(): number {
-    if (!this.enabled) return 0;
-    let count = 0;
-    for (const b of this.bubbles) {
-      if (!b.popped) count++;
-    }
-    return count;
+    return this.bubbles.filter(b => !b.popped).length;
   }
 
-  step(
-    dt: number,
-    slimeField: SlimeFluidField | null,
-    fingers: readonly { pos: Vec3; pressure: number }[],
-    compression: number,
-    bus: EventBus,
-  ): void {
+  step(dt: number, fluid: SlimeFluidField | null, fingers: readonly FingerContact[],
+    compression: number, bus: EventBus): void {
     if (!this.enabled) return;
-
-    const isInteracting = fingers.length > 0;
-    for (const b of this.bubbles) {
-      if (b.popped) {
-        b.regrowTimer += dt;
-        if (b.regrowTimer >= 6.5) {
-          b.popped = false;
-          b.regrowTimer = 0;
-          b.stress = 0;
-          b.worldPos.x = b.u;
-          b.worldPos.z = b.w;
+    for (const bubble of this.bubbles) {
+      const pos = bubble.worldPos;
+      if (fluid) pos.y = Math.max(.04, fluid.sampleHeightWorld(pos.x, pos.z) - bubble.radius);
+      if (bubble.popped) {
+        bubble.regrowTimer = Math.max(0, bubble.regrowTimer - dt);
+        if (!bubble.regrowTimer) {
+          bubble.popped = false;
+          bubble.radius = .01;
+          bus.emit('bubble:regrow', { bubbleId: bubble.id, pos: { ...pos } });
         }
         continue;
       }
-
-      if (slimeField) {
-        // Drift smoothly along swirling slime currents!
-        const vel = slimeField.sampleVelocityWorld(b.worldPos.x, b.worldPos.z);
-        b.worldPos.x += vel.vx * dt * 0.65;
-        b.worldPos.z += vel.vz * dt * 0.65;
-        const r = Math.hypot(b.worldPos.x, b.worldPos.z);
-        if (r > slimeField.radius * 0.84) {
-          const s = (slimeField.radius * 0.84) / r;
-          b.worldPos.x *= s;
-          b.worldPos.z *= s;
-        }
-        const h = slimeField.sampleHeightWorld(b.worldPos.x, b.worldPos.z);
-        b.worldPos.y = Math.max(0.14, h * 0.82);
-      } else {
-        b.worldPos.x = b.u * 0.62;
-        b.worldPos.y = b.v + 0.12;
-        b.worldPos.z = b.w * 0.62;
+      // Give the new film half a second to inflate before it can pop again.
+      const radius = fullRadius(bubble.id);
+      if (bubble.radius < radius) {
+        bubble.radius = Math.min(radius, bubble.radius + radius * 2 * dt);
+        continue;
       }
-
-      let nearFactor = 0;
-      if (isInteracting) {
-        for (let f = 0; f < fingers.length; f++) {
-          const fp = fingers[f].pos;
-          const d = Math.hypot(
-            b.worldPos.x - fp.x,
-            b.worldPos.z - fp.z,
-          );
-          if (d < 0.92) {
-            const nf = (1 - d / 0.92) * Math.max(0.55, compression, fingers[f].pressure * 0.85);
-            if (nf > nearFactor) nearFactor = nf;
-          }
-        }
+      let load = 0;
+      for (const f of fingers) {
+        const dx = f.pos.x - pos.x, dz = f.pos.z - pos.z;
+        const dy = fluid ? 0 : (f.pos.y - pos.y) * .48;
+        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const weight = Math.max(0, 1 - distance / (f.radius + 2 * bubble.radius));
+        const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
+        load += weight * (f.pressure * (.5 + compression) + .22 * Math.min(5, speed));
       }
-
-      if (nearFactor > 0.01) {
-        b.stress = Math.min(1, b.stress + nearFactor * dt * 4.2);
-      } else {
-        b.stress = Math.max(0, b.stress - dt * 1.1);
-      }
-
-      if (b.stress >= 0.68) {
-        b.popped = true;
-        b.regrowTimer = 0;
-        b.stress = 0;
-        bus.emit('bubble:pop', {
-          bubbleId: b.id,
-          pos: { ...b.worldPos },
-          intensity: Math.min(1, 0.6 + compression * 0.4),
-          remaining: this.getRemainingCount(),
-        });
-      }
+      bubble.stress = Math.max(0, bubble.stress + dt * (load * 7 - .56));
+      if (bubble.stress < 1) continue;
+      bubble.popped = true;
+      bubble.stress = 0;
+      bubble.regrowTimer = 3.5 + .19 * (bubble.id % 9);
+      bus.emit('bubble:pop', { bubbleId: bubble.id, pos: { ...pos },
+        intensity: Math.min(1, .4 + load), remaining: this.getRemainingCount() });
     }
   }
 }

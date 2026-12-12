@@ -1,124 +1,155 @@
 import './ui/styles/base.css';
 import './ui/styles/hud.css';
+import './ui/styles/workshop.css';
 import './ui/styles/modals.css';
 
 import { sdk } from 'virtual:rgc-sdk';
 import { GameEngine } from './core/GameEngine';
+import type { SaveDataV2 } from './core/types';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
 import { Telemetry } from './platform/Telemetry';
 import { AsmrAudioEngine } from './render/audio/AsmrAudioEngine';
 import { SquishyRenderer } from './render/SquishyRenderer';
-import { CodexModal } from './ui/CodexModal';
+import { VISUAL_PROFILES } from './render/profiles/VisualProfileRegistry';
+import { CraftWorkshopDrawer } from './ui/CraftWorkshopDrawer';
 import { HudView } from './ui/HudView';
 import { SettingsModal } from './ui/SettingsModal';
+import { ShowcaseModal } from './ui/ShowcaseModal';
 import { SplashView } from './ui/SplashView';
 
-function bootstrap(): void {
-  const app = document.getElementById('app');
-  if (!app) return;
+const app = document.getElementById('app')!;
+const stage = document.createElement('div');
+stage.className = 'stage-root';
+app.append(stage);
 
-  const stage = document.createElement('div');
-  stage.className = 'stage-root';
-  app.appendChild(stage);
+const telemetry = new Telemetry();
+telemetry.installGlobalHandlers();
+telemetry.track('app_boot');
+const store = new ProgressStore();
+const engine = new GameEngine({ now: Date.now });
+engine.hydrateSave(store.load());
+const audio = new AsmrAudioEngine(engine.bus, new PlatformBridge());
+audio.applySettings(engine.settings);
+const unlock = () => void audio.unlock();
+const renderer = new SquishyRenderer(stage, engine, unlock);
 
-  const telemetry = new Telemetry();
-  telemetry.installGlobalHandlers();
-  telemetry.track('app_boot');
+function syncTheme() {
+  const profile = VISUAL_PROFILES[engine.settings.visualProfile];
+  document.documentElement.dataset.theme = profile.darkUi ? 'dark' : 'light';
+}
+syncTheme();
+engine.bus.on('profile:changed', syncTheme);
 
-  const store = new ProgressStore();
-  const platform = new PlatformBridge();
-  const engine = new GameEngine();
-  engine.hydrateSave(store.load());
+const showcase = new ShowcaseModal(app, engine);
+const settings = new SettingsModal(app, engine, {
+  onSaveNow: save,
+  onResetSave: () => restore(store.reset()),
+  onImportSave: code => {
+    const data = decodeSaveCode(code);
+    if (data) restore(data);
+    return !!data;
+  },
+});
+const hud = new HudView(app, engine, {
+  onUserGesture: unlock,
+  onToggleCraft: () => engine.mode === 'craft' ? engine.exitCraftMode() : engine.enterCraftMode(),
+  onOpenShowcase: () => showcase.open(),
+  onOpenSettings: () => settings.open(),
+  onQuickSnapshot: () => {
+    const item = engine.saveCurrentToShowcase(undefined, renderer.captureThumbnail());
+    hud.showToast(`📸 已收藏 · ${item.name}`);
+  },
+});
+const drawer = new CraftWorkshopDrawer(app, engine, {
+  showToast: message => hud.showToast(message),
+  onCompleteCraft: name => engine.completeCraftToShowcase(name, renderer.captureThumbnail()),
+});
 
-  const cloudSync = store.createCloudSync({
-    readLocal: () => engine.exportSave(),
-    writeLocal: (next) => {
-      store.save(next);
-      engine.hydrateSave(next);
-      hud.syncAll();
-    },
-  });
-  void sdk.init().then(() => {
-    sdk.platform.signalGameReady();
-    void cloudSync.pullAndMerge();
-  });
+let welcome = true;
+hud.root.inert = true;
+const splash = new SplashView(app, unlock, () => {
+  welcome = false;
+  hud.root.inert = false;
+  frameStudio();
+  telemetry.track('session_start');
+  engine.pokeCenter(.65);
+});
 
-  const audio = new AsmrAudioEngine(engine.bus, platform);
-  audio.applySettings(engine.settings);
+// Use the clear band between the controls. The bag extends farther below the
+// camera target than above it. Adjusting the FOV keeps thumbnail zoom independent.
+function frameStudio() {
+  renderer.resize();
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  const lower = welcome ? splash.root.querySelector<HTMLElement>('.splash-card')! :
+    engine.mode === 'craft' ? drawer.root : hud.root.querySelector<HTMLElement>('.hud-bottom')!;
+  const top = welcome ? 0 : hud.root.querySelector('.hud-actions')!.getBoundingClientRect().bottom;
+  const space = Math.max(h * .25, lower.offsetTop - top);
+  const camera = renderer.camera;
+  // Fit the largest packaged toy (about 4.1 units tall at camera distance 6.8).
+  const requiredFov = Math.atan(.30 * h / space) * 360 / Math.PI;
+  camera.fov = Math.max(camera.fov, requiredFov);
+  camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .44), w, h);
+}
+frameStudio();
+engine.bus.on('mode:changed', frameStudio);
+engine.bus.on('settings:changed', frameStudio);
+window.addEventListener('resize', frameStudio);
 
-  const unlockAudio = () => audio.unlock();
+function save() { store.save(engine.exportSave()); }
+let restoring = false;
+function restore(data: SaveDataV2) {
+  restoring = true;
+  try {
+    engine.hydrateSave(data);
+    hud.syncAll();
+    settings.sync();
+    save();
+  } finally { restoring = false; }
+}
+const cloudSync = store.createCloudSync({ readLocal: () => engine.exportSave(), writeLocal: restore });
+void sdk.init().then(() => {
+  sdk.platform.signalGameReady();
+  return cloudSync.pullAndMerge();
+}).catch(() => telemetry.track('sync_unavailable'));
 
-  const renderer = new SquishyRenderer(stage, engine, unlockAudio);
-
-  const codex = new CodexModal(app, engine);
-  const settingsModal = new SettingsModal(app, engine, {
-    onSaveNow: () => store.save(engine.exportSave()),
-    onResetSave: () => {
-      const fresh = store.reset();
-      engine.hydrateSave(fresh);
-      hud.syncAll();
-    },
-    onImportSave: (code) => {
-      const parsed = decodeSaveCode(code);
-      if (!parsed) return false;
-      store.save(parsed);
-      engine.hydrateSave(parsed);
-      hud.syncAll();
-      return true;
-    },
-  });
-
-  const hud = new HudView(app, engine, {
-    onOpenCodex: () => codex.open(),
-    onOpenSettings: () => settingsModal.open(),
-    onUserGesture: unlockAudio,
-    onRefreshAppearance: () => renderer.refreshAppearance(),
-  });
-
-  new SplashView(app, () => {
-    unlockAudio();
-    telemetry.track('session_start');
-    // Gentle welcoming bounce on entry
-    engine.pokeCenter(3.2);
-  });
-
-  // Periodic autosave & unload flush
-  const saveInterval = window.setInterval(() => {
-    store.save(engine.exportSave());
-    cloudSync.markDirty();
-    void cloudSync.push();
-  }, 6000);
-  window.addEventListener('beforeunload', () => {
-    window.clearInterval(saveInterval);
-    store.save(engine.exportSave());
-  });
-
-  window.addEventListener('resize', () => renderer.resize());
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (codex.isOpen()) codex.close();
-      if (settingsModal.isOpen()) settingsModal.close();
-    }
-  });
-
-  // DEV-only Physics & VFX Lab (100% tree-shaken out of production build!)
-  if (import.meta.env.DEV) {
-    void import('./dev/DevVfxLab').then(({ mountDevVfxLab }) => {
-      mountDevVfxLab({ engine, renderer });
-    });
+// Hydration publishes the gallery before the rest of the save has been restored.
+engine.bus.on('showcase:updated', () => { if (!restoring) save(); });
+engine.bus.on('craft:completed', save);
+window.setInterval(() => {
+  save();
+  cloudSync.markDirty();
+  void cloudSync.push();
+}, 6000);
+window.addEventListener('beforeunload', save);
+window.addEventListener('keydown', event => {
+  if (welcome || event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (settings.isOpen()) settings.close();
+    else if (showcase.isOpen()) showcase.close();
+    else engine.exitCraftMode();
+  } else if (event.key.toLowerCase() === 'r' && !event.ctrlKey && !event.metaKey && !event.altKey
+    && !(event.target instanceof HTMLElement && event.target.matches('input, textarea, select, [contenteditable]'))) {
+    engine.resetShape();
   }
+});
 
-  // Main render loop (physics strictly stepped via FixedStepAccumulator inside engine.update)
-  let lastTime = performance.now();
-  const frame = (now: number) => {
-    const dtSec = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-    lastTime = now;
-    engine.update(dtSec);
-    renderer.render(dtSec);
-    requestAnimationFrame(frame);
-  };
-  requestAnimationFrame(frame);
+const clock = { scale: 1, step: 0 };
+if (import.meta.env.DEV) {
+  void import('./dev/DevVfxLab').then(({ mountDevVfxLab }) => {
+    mountDevVfxLab({ engine, renderer, clock });
+  });
 }
 
-bootstrap();
+let lastTime = performance.now();
+function frame(now: number) {
+  const dtSec = Math.min(.05, Math.max(0, (now - lastTime) / 1000)) * clock.scale;
+  lastTime = now;
+  engine.update(dtSec);
+  renderer.render(engine.paused ? clock.step : dtSec);
+  clock.step = 0;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);

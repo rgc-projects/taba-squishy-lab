@@ -1,303 +1,142 @@
-import type { CraftOrderDef, GlazeColorPreset, ToyDefinition, ToyId } from '../types';
+import type {
+  AddinDef, DiyRecipe, GameSettings, GlazePalette, MaterialFinishDef, SavedRecipe,
+  SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset,
+} from '../types';
 
-export const GLAZE_COLORS: GlazeColorPreset[] = [
+function palette(id: string, name: string, baseColor: string, accentColor: string,
+  sssColor: string, shellColor: string): GlazePalette {
+  return { id, name, baseColor, accentColor, sssColor, shellColor };
+}
+
+export const GLAZE_PALETTES: readonly GlazePalette[] = [
+  palette('peach_sakura', '蜜桃樱花', '#ffbacd', '#ff749b', '#ffe2ce', '#ff8bad'),
+  palette('strawberry_candy', '草莓硬糖', '#ff4967', '#a91750', '#ff9e82', '#e3224c'),
+  palette('caramel_custard', '焦糖蛋奶', '#ffdf86', '#ae4e20', '#fff1be', '#cd6927'),
+  palette('nebula_soda', '星云汽水', '#6352e8', '#24e3ff', '#ff8bf4', '#955aff'),
+  palette('matcha_cream', '抹茶鲜奶', '#b7db86', '#588447', '#ffffcf', '#88b153'),
+  palette('taro_velvet', '香芋丝绒', '#cfaff5', '#9266cf', '#ffdaee', '#b384ed'),
+  palette('mango_jelly', '芒果果冻', '#ffbc35', '#ff702e', '#fff38c', '#ff962d'),
+  palette('milk_cloud', '牛乳云朵', '#fff5e7', '#e7b193', '#ffdfdc', '#facba0'),
+  palette('blueberry_milk', '蓝莓奶昔', '#aac7ff', '#6656b9', '#f2d9ff', '#888aea'),
+  palette('cocoa_waffle', '可可华夫', '#c67a3b', '#562516', '#ffe3b2', '#b15f2c'),
+];
+
+export const MATERIAL_FINISHES: readonly MaterialFinishDef[] = [
+  { id: 'translucent_jelly', name: '透亮果冻', transmissionDelta: .2, roughness: .16,
+    clearcoat: .94, sheen: .05, recoveryMult: .85, wobbleMult: 1.1 },
+  { id: 'milky_cream', name: '柔滑奶油', transmissionDelta: -.18, roughness: .36,
+    clearcoat: .54, sheen: .24, recoveryMult: 1, wobbleMult: .92 },
+  { id: 'velvet_flocking', name: '细绒植绒', transmissionDelta: -.85, roughness: .91,
+    clearcoat: .02, sheen: .95, recoveryMult: 1.35, wobbleMult: .35 },
+  { id: 'memory_foam', name: '慢回弹海绵', transmissionDelta: -1, roughness: .83,
+    clearcoat: .05, sheen: .32, recoveryMult: 2.6, wobbleMult: 0 },
+];
+
+export const ADDIN_CATALOG: readonly AddinDef[] = [
+  { id: 'none', name: '纯色', colors: [], count: 0 },
+  { id: 'holo_glitter', name: '幻彩碎闪', colors: ['#fffabb', '#93ffff', '#ffc8ff'], count: 180 },
+  { id: 'boba_pearls', name: '黑糖珍珠', colors: ['#4f2751', '#804569'], count: 20 },
+  { id: 'sugar_sprinkles', name: '彩糖针', colors: ['#ff4369', '#ffdc4d', '#58dac0', '#fff8e7'], count: 56 },
+  { id: 'star_charms', name: '星月挂件', colors: ['#ffeb87', '#ffb5eb', '#85fffa'], count: 16 },
+];
+
+function byId<T extends { id: string }>(items: readonly T[]) {
+  return Object.fromEntries(items.map(item => [item.id, item])) as Record<T['id'], T>;
+}
+
+export const GLAZE_BY_ID = byId(GLAZE_PALETTES);
+export const FINISH_BY_ID = byId(MATERIAL_FINISHES);
+export const ADDIN_BY_ID = byId(ADDIN_CATALOG);
+
+export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
-    id: 'sakura_pink',
-    name: '樱花奶冻',
-    baseColor: '#ffaac9',
-    accentColor: '#ff3f81',
-    sssColor: '#ffd4e6',
-    shellColor: '#ff5294',
+    id: 'taba_paw', shape: 'cat_paw', name: '樱花猫爪', subtitle: '隔着沙沙响的袋子按下肉垫',
+    bounds: { x: 1.48, y: .84, z: 1.36 }, defaultPaletteId: 'peach_sakura',
+    defaultBag: true, defaultShell: false, defaultAddin: 'holo_glitter', hasBubbles: false, audioProfile: 'silicone',
+    physics: { recoverySec: .93, wobbleFreq: 3.1, wobbleDamp: 5.4, wobbleAmp: .86,
+      bulgeFactor: 1.04, brushScale: 1.08, plasticity: .21 },
+    material: { baseColor: '#ffbacd', accentColor: '#ff749b', sssColor: '#ffe2ce',
+      transmission: .31, roughness: .32, clearcoat: .6, ior: 1.42, opacity: .98, sheen: .18, defaultFinish: 'milky_cream' },
   },
   {
-    id: 'berry_jam',
-    name: '草莓爆浆',
-    baseColor: '#ff597b',
-    accentColor: '#ff96ad',
-    sssColor: '#ffb5c5',
-    shellColor: '#ff2f5e',
+    id: 'custard_pudding', shape: 'pudding', name: '焦糖布丁', subtitle: '松手看焦糖顶晃个不停',
+    bounds: { x: 1.35, y: .96, z: 1.35 }, defaultPaletteId: 'caramel_custard',
+    defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'custard',
+    physics: { recoverySec: .73, wobbleFreq: 2.45, wobbleDamp: 3.7, wobbleAmp: .91,
+      bulgeFactor: 1.12, brushScale: 1.12, plasticity: .12 },
+    material: { baseColor: '#ffdf86', accentColor: '#ae4e20', sssColor: '#fff1be',
+      transmission: .25, roughness: .25, clearcoat: .76, ior: 1.36, opacity: 1, sheen: .1, defaultFinish: 'milky_cream' },
   },
   {
-    id: 'caramel_cheese',
-    name: '焦糖布丁',
-    baseColor: '#ffd479',
-    accentColor: '#c96f28',
-    sssColor: '#fff1c1',
-    shellColor: '#b55618',
+    id: 'crystal_berry', shape: 'berry', name: '水晶草莓', subtitle: '先捏碎糖壳，再挤爆果汁泡泡',
+    bounds: { x: 1.19, y: 1.05, z: 1.16 }, defaultPaletteId: 'strawberry_candy',
+    defaultBag: false, defaultShell: true, defaultAddin: 'sugar_sprinkles', hasBubbles: true, audioProfile: 'crispy',
+    physics: { recoverySec: 1.24, wobbleFreq: 3.8, wobbleDamp: 6, wobbleAmp: .52,
+      bulgeFactor: .96, brushScale: .97, plasticity: .27 },
+    material: { baseColor: '#ff4967', accentColor: '#a91750', sssColor: '#ff9e82',
+      transmission: .54, roughness: .13, clearcoat: 1, ior: 1.48, opacity: .94, sheen: .08, defaultFinish: 'translucent_jelly' },
   },
   {
-    id: 'starry_soda',
-    name: '星空汽水',
-    baseColor: '#69b8ff',
-    accentColor: '#a682ff',
-    sssColor: '#c7ecff',
-    shellColor: '#4c94ff',
+    id: 'galaxy_slime', shape: 'slime_pool', name: '星河史莱姆', subtitle: '指尖搅动星云和漂浮的小月亮',
+    bounds: { x: 1.65, y: .32, z: 1.65 }, defaultPaletteId: 'nebula_soda',
+    defaultBag: false, defaultShell: false, defaultAddin: 'star_charms', hasBubbles: true, audioProfile: 'slime',
+    physics: { recoverySec: 2, wobbleFreq: 1.7, wobbleDamp: 7, wobbleAmp: .16,
+      bulgeFactor: .87, brushScale: 1.18, plasticity: .66 },
+    material: { baseColor: '#6352e8', accentColor: '#24e3ff', sssColor: '#ff8bf4',
+      transmission: .42, roughness: .1, clearcoat: .98, ior: 1.33, opacity: .91, sheen: .2, defaultFinish: 'translucent_jelly' },
   },
   {
-    id: 'matcha_milk',
-    name: '薄荷奶绿',
-    baseColor: '#7be3b5',
-    accentColor: '#37b887',
-    sssColor: '#d7ffec',
-    shellColor: '#4ec998',
+    id: 'cloud_bear', shape: 'cloud_bear', name: '云朵熊', subtitle: '慢慢回弹的牛乳棉花糖',
+    bounds: { x: 1.41, y: 1.09, z: 1.13 }, defaultPaletteId: 'milk_cloud',
+    defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'foam',
+    physics: { recoverySec: 1.95, wobbleFreq: 1, wobbleDamp: 9, wobbleAmp: 0,
+      bulgeFactor: .69, brushScale: 1.15, plasticity: .73 },
+    material: { baseColor: '#fff5e7', accentColor: '#e7b193', sssColor: '#ffdfdc',
+      transmission: .04, roughness: .84, clearcoat: .04, ior: 1.38, opacity: 1, sheen: .33, defaultFinish: 'memory_foam' },
   },
   {
-    id: 'taro_mochi',
-    name: '芋泥波波',
-    baseColor: '#c69eff',
-    accentColor: '#8d5ef0',
-    sssColor: '#efe1ff',
-    shellColor: '#9e68ff',
-  },
-  {
-    id: 'peach_jelly',
-    name: '白桃乌龙',
-    baseColor: '#ffb899',
-    accentColor: '#ff7a5c',
-    sssColor: '#ffe5d6',
-    shellColor: '#ff8a6b',
-  },
-  {
-    id: 'crystal_clear',
-    name: '冰透水晶',
-    baseColor: '#e4f5ff',
-    accentColor: '#8fd3ff',
-    sssColor: '#ffffff',
-    shellColor: '#b7e4ff',
+    id: 'waffle_biscuit', shape: 'waffle', name: '可可华夫饼', subtitle: '揉一揉松软的格子饼',
+    bounds: { x: 1.52, y: .53, z: 1.29 }, defaultPaletteId: 'cocoa_waffle',
+    defaultBag: false, defaultShell: false, defaultAddin: 'sugar_sprinkles', hasBubbles: false, audioProfile: 'biscuit',
+    physics: { recoverySec: 1.55, wobbleFreq: 3.5, wobbleDamp: 8, wobbleAmp: .29,
+      bulgeFactor: .81, brushScale: .94, plasticity: .46 },
+    material: { baseColor: '#c67a3b', accentColor: '#562516', sssColor: '#ffe3b2',
+      transmission: .02, roughness: .9, clearcoat: .02, ior: 1.44, opacity: 1, sheen: .78, defaultFinish: 'velvet_flocking' },
   },
 ];
 
-export const TOY_CATALOG: ToyDefinition[] = [
-  {
-    id: 'taba_paw',
-    name: '樱花肉垫 · Taba猫爪',
-    subtitle: '高透硅胶 · 隔袋超糯 Q 弹',
-    tag: '人气爆款',
-    shape: 'cat_paw',
-    description: '软糯黏手的硅胶肉垫，默认套上沙沙作响的透明 Taba 袋，按下去瞬间周围鼓起肉感回弹。',
-    defaultBag: true,
-    defaultShell: false,
-    defaultAddin: 'glitter',
-    hasBubbles: false,
-    unlockCost: 0,
-    physics: {
-      edgeCompliance: 0.000014,
-      volumeCompliance: 0.00000004,
-      damping: 3.4,
-      gravity: -6.2,
-      slowRiseStrength: 0.14,
-      slowRiseRecoverySec: 0.7,
-      shapeStiffness: 0.14,
-      baseStickiness: 0.52,
-      bounds: { x: 1.48, y: 0.86, z: 1.38 },
-    },
-    material: {
-      baseColor: '#ff9ec2',
-      accentColor: '#ff5d9e',
-      sssColor: '#ffe0ec',
-      transmission: 0.56,
-      roughness: 0.16,
-      clearcoat: 0.92,
-      ior: 1.42,
-      opacity: 0.94,
-    },
-    shellColor: '#ff70a8',
-    audioProfile: 'silicone',
-  },
-  {
-    id: 'crispy_berry',
-    name: '脆皮爆浆 · 糖壳草莓',
-    subtitle: '先脆裂咔嚓 · 后爆浆软泥',
-    tag: '脆皮解压',
-    shape: 'berry',
-    description: '外层裹着亮晶晶的薄脆糖蜡壳，用力按压先听清脆裂纹与爆碎声，再尽情揉捏里面透亮果冻芯！',
-    defaultBag: false,
-    defaultShell: true,
-    defaultAddin: 'sprinkles',
-    hasBubbles: true,
-    unlockCost: 0,
-    physics: {
-      edgeCompliance: 0.000018,
-      volumeCompliance: 0.00000005,
-      damping: 3.0,
-      gravity: -6.4,
-      slowRiseStrength: 0.08,
-      slowRiseRecoverySec: 0.5,
-      shapeStiffness: 0.13,
-      baseStickiness: 0.45,
-      bounds: { x: 1.22, y: 1.04, z: 1.22 },
-    },
-    material: {
-      baseColor: '#ff597b',
-      accentColor: '#ff96ad',
-      sssColor: '#ffc2d0',
-      transmission: 0.62,
-      roughness: 0.12,
-      clearcoat: 1.0,
-      ior: 1.45,
-      opacity: 0.93,
-    },
-    shellColor: '#ff2f5e',
-    audioProfile: 'crispy',
-  },
-  {
-    id: 'slow_pudding',
-    name: '焦糖芝士 · 慢回弹布丁',
-    subtitle: '绵密指印 · 缓慢呼吸回弹',
-    tag: '慢回弹',
-    shape: 'pudding',
-    description: '丝滑绵密的慢回弹手感，用力按下会留下清晰深指印，伴随轻柔排气声在两三秒内慢慢舒展复原。',
-    defaultBag: false,
-    defaultShell: false,
-    defaultAddin: 'none',
-    hasBubbles: false,
-    unlockCost: 0,
-    physics: {
-      edgeCompliance: 0.000026,
-      volumeCompliance: 0.00000012,
-      damping: 6.2,
-      gravity: -5.8,
-      slowRiseStrength: 0.82,
-      slowRiseRecoverySec: 2.4,
-      shapeStiffness: 0.1,
-      baseStickiness: 0.65,
-      bounds: { x: 1.36, y: 1.12, z: 1.36 },
-    },
-    material: {
-      baseColor: '#ffd479',
-      accentColor: '#c96f28',
-      sssColor: '#fff5cf',
-      transmission: 0.25,
-      roughness: 0.28,
-      clearcoat: 0.68,
-      ior: 1.38,
-      opacity: 0.98,
-    },
-    shellColor: '#b55618',
-    audioProfile: 'foam',
-  },
-  {
-    id: 'boba_slime',
-    name: '星空爆珠 · 水晶史莱姆',
-    subtitle: '满屏爆珠 · 冰透流体果冻',
-    tag: '爆珠 ASMR',
-    shape: 'slime_blob',
-    description: '晶莹剔透的水晶泥内嵌 18 颗 Q 弹空气爆珠与星空细闪，用力挤压可连续捏爆珠珠听清脆啵啵声！',
-    defaultBag: false,
-    defaultShell: false,
-    defaultAddin: 'pearls',
-    hasBubbles: true,
-    unlockCost: 0,
-    physics: {
-      edgeCompliance: 0.000024,
-      volumeCompliance: 0.00000004,
-      damping: 2.6,
-      gravity: -6.5,
-      slowRiseStrength: 0.06,
-      slowRiseRecoverySec: 0.4,
-      shapeStiffness: 0.11,
-      baseStickiness: 0.38,
-      bounds: { x: 1.44, y: 1.02, z: 1.44 },
-    },
-    material: {
-      baseColor: '#69b8ff',
-      accentColor: '#a682ff',
-      sssColor: '#d9f2ff',
-      transmission: 0.74,
-      roughness: 0.08,
-      clearcoat: 1.0,
-      ior: 1.48,
-      opacity: 0.88,
-    },
-    shellColor: '#4c94ff',
-    audioProfile: 'slime',
-  },
-  {
-    id: 'custom_bun',
-    name: '万物皆可捏 · 定制软团子',
-    subtitle: '上传照片 · 表情包秒变捏捏',
-    tag: '自由定制',
-    shape: 'mochi_bun',
-    description: '软乎乎的大福团子，支持一键上传宠物、表情包或任意照片印在表面，还能给它裹上脆壳或套袋揉捏！',
-    defaultBag: true,
-    defaultShell: false,
-    defaultAddin: 'glitter',
-    hasBubbles: false,
-    unlockCost: 0,
-    physics: {
-      edgeCompliance: 0.000016,
-      volumeCompliance: 0.00000005,
-      damping: 3.6,
-      gravity: -6.2,
-      slowRiseStrength: 0.24,
-      slowRiseRecoverySec: 1.05,
-      shapeStiffness: 0.13,
-      baseStickiness: 0.5,
-      bounds: { x: 1.4, y: 1.1, z: 1.4 },
-    },
-    material: {
-      baseColor: '#fff5ea',
-      accentColor: '#ff96b0',
-      sssColor: '#ffe7d4',
-      transmission: 0.2,
-      roughness: 0.26,
-      clearcoat: 0.75,
-      ior: 1.38,
-      opacity: 0.99,
-    },
-    shellColor: '#ffb36b',
-    audioProfile: 'mochi',
-  },
-];
+export const TOY_BY_ID = byId(TOY_CATALOG);
 
-export const TOY_BY_ID: Record<ToyId, ToyDefinition> = Object.fromEntries(
-  TOY_CATALOG.map((t) => [t.id, t]),
-) as Record<ToyId, ToyDefinition>;
+export const DEFAULT_SETTINGS: GameSettings = {
+  masterVolume: .82, asmrVolume: .9, hapticsEnabled: true,
+  visualProfile: 'cream_atelier', highQuality: true, defaultTool: 'knead',
+};
 
-export const GLAZE_BY_ID: Record<string, GlazeColorPreset> = Object.fromEntries(
-  GLAZE_COLORS.map((c) => [c.id, c]),
-);
+export function defaultRecipe(toyId: ToyId): DiyRecipe {
+  const toy = TOY_BY_ID[toyId];
+  return {
+    toyId, paletteId: toy.defaultPaletteId, finish: toy.material.defaultFinish,
+    addin: toy.defaultAddin, bagEnabled: toy.defaultBag, shellEnabled: toy.defaultShell,
+    holdShape: false, softnessBias: 0, customImageDataUrl: null,
+  };
+}
 
-export const CRAFT_ORDERS: CraftOrderDef[] = [
-  {
-    id: 'order_paw_bag',
-    title: '隔袋揉捏体验',
-    hint: '套上透明 Taba 袋，尽情揉捏猫爪累计 4 秒',
-    targetType: 'bag_knead',
-    requiredToyId: 'taba_paw',
-    targetCount: 4,
-    rewardCoins: 35,
-  },
-  {
-    id: 'order_crispy_crack',
-    title: '完美破壳时刻',
-    hint: '切到脆皮草莓（或给任意捏捏裹脆壳），捏碎 6 块糖蜡壳',
-    targetType: 'shell_shatter',
-    targetCount: 6,
-    rewardCoins: 50,
-  },
-  {
-    id: 'order_boba_pop',
-    title: '啵啵爆珠连击',
-    hint: '揉挤星空爆珠史莱姆，捏爆 8 颗空气爆珠',
-    targetType: 'bubble_pop',
-    targetCount: 8,
-    rewardCoins: 55,
-  },
-  {
-    id: 'order_stretch_jelly',
-    title: '丝滑拉扯测试',
-    hint: '切换「拉扯」模式，向上或向两侧拉弹软体 5 次',
-    targetType: 'stretch_pull',
-    targetCount: 5,
-    rewardCoins: 45,
-  },
-  {
-    id: 'order_zen_squish',
-    title: '深度慢回弹疗愈',
-    hint: '享受慢回弹布丁或任意捏捏，持续揉捏累计 10 秒',
-    targetType: 'squish_time',
-    targetCount: 10,
-    rewardCoins: 70,
-  },
-];
+export function savedRecipe({ customImageDataUrl: _image, ...recipe }: DiyRecipe): SavedRecipe {
+  return recipe;
+}
+
+export function resolveMaterial(recipe: SavedRecipe): ToyMaterialPreset {
+  const base = TOY_BY_ID[recipe.toyId].material;
+  const { baseColor, accentColor, sssColor } = GLAZE_BY_ID[recipe.paletteId];
+  const { transmissionDelta, roughness, clearcoat, sheen } = FINISH_BY_ID[recipe.finish];
+  return { ...base, baseColor, accentColor, sssColor, roughness, clearcoat, sheen,
+    transmission: Math.min(1, Math.max(0, base.transmission + transmissionDelta)) };
+}
+
+export function resolvePhysics(recipe: SavedRecipe): SoftBodyMaterialParams {
+  const base = TOY_BY_ID[recipe.toyId].physics;
+  const finish = FINISH_BY_ID[recipe.finish];
+  return { ...base, recoverySec: base.recoverySec * finish.recoveryMult,
+    wobbleAmp: Math.min(1, base.wobbleAmp * finish.wobbleMult),
+    brushScale: base.brushScale * (1 + recipe.softnessBias * .5) };
+}

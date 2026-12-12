@@ -1,31 +1,17 @@
-import type { EventBus } from '../events/EventBus';
+import { SeededRng } from '@rgc/game-kit/core';
+import type { EventBus } from '../EventBus';
 import type { ShellPlateState, ShellShardState, Vec3 } from '../types';
 
-const MAX_SHARDS = 72;
+// Spherical Voronoi sites on the exposed cap. The closest plate maximizes
+// the dot product with the normalized center-to-contact vector.
+export const PLATE_DIRS: readonly Vec3[] = Array.from({ length: 16 }, (_, i) => {
+  const y = 1 - .86 * i / 15;
+  const radius = Math.sqrt(1 - y * y), angle = i * 2.39996323;
+  return { x: radius * Math.cos(angle), y, z: radius * Math.sin(angle) };
+});
 
-// 14 well-distributed plate directions covering top, crown, and upper sides
-const PLATE_DIRECTIONS: Vec3[] = [
-  { x: 0, y: 1, z: 0 },
-  { x: 0.72, y: 0.69, z: 0 },
-  { x: -0.72, y: 0.69, z: 0 },
-  { x: 0, y: 0.69, z: 0.72 },
-  { x: 0, y: 0.69, z: -0.72 },
-  { x: 0.52, y: 0.68, z: 0.52 },
-  { x: -0.52, y: 0.68, z: 0.52 },
-  { x: 0.52, y: 0.68, z: -0.52 },
-  { x: -0.52, y: 0.68, z: -0.52 },
-  { x: 0.96, y: 0.28, z: 0 },
-  { x: -0.96, y: 0.28, z: 0 },
-  { x: 0, y: 0.28, z: 0.96 },
-  { x: 0, y: 0.28, z: -0.96 },
-  { x: 0.68, y: 0.25, z: 0.68 },
-];
+const MAX_SHARDS = PLATE_DIRS.length * 6;
 
-/**
- * Crispy Wax / Sugar Shell Fracture System (pure logic, zero DOM).
- * Manages 14 Voronoi-like shell plates that accumulate local pressing stress,
- * crack with hairline fissures, then shatter into pooled 3D tumbling shards.
- */
 export class ShellSystem {
   enabled = false;
   color = '#ff2f5e';
@@ -35,14 +21,14 @@ export class ShellSystem {
   private perfectAwarded = false;
   private rng: () => number;
 
-  constructor(rng: () => number = Math.random) {
-    this.rng = rng;
-    for (let i = 0; i < PLATE_DIRECTIONS.length; i++) {
-      const d = PLATE_DIRECTIONS[i];
-      const len = Math.hypot(d.x, d.y, d.z) || 1;
+  constructor(rng?: () => number) {
+    const seeded = new SeededRng(17);
+    this.rng = rng ?? (() => seeded.next());
+    for (let i = 0; i < PLATE_DIRS.length; i++) {
+      const d = PLATE_DIRS[i];
       this.plates.push({
         id: i,
-        dir: { x: d.x / len, y: d.y / len, z: d.z / len },
+        dir: { ...d },
         stress: 0,
         cracked: false,
         shattered: false,
@@ -84,6 +70,7 @@ export class ShellSystem {
   recoat(color: string, emitEvent?: EventBus | false): void {
     this.color = color;
     this.perfectAwarded = false;
+    for (const shard of this.shards) shard.active = false;
     for (const plate of this.plates) {
       plate.stress = 0;
       plate.cracked = false;
@@ -91,7 +78,7 @@ export class ShellSystem {
     }
     if (emitEvent) {
       this.enabled = true;
-      emitEvent.emit('shell:recoated', { color });
+      emitEvent.emit('shell:reset', { color });
     }
   }
 
@@ -147,9 +134,9 @@ export class ShellSystem {
     for (const plate of this.plates) {
       if (plate.shattered) continue;
       const align = plate.dir.x * nx + plate.dir.y * ny + plate.dir.z * nz;
-      if (align < 0.25) continue;
+      if (align < .12) continue;
 
-      const gain = compression * (align - 0.15) * 4.4 * dt;
+      const gain = compression * align ** 2 * 5.2 * dt;
       plate.stress = Math.min(1, plate.stress + gain);
 
       if (!plate.cracked && plate.stress >= 0.34) {
@@ -162,7 +149,11 @@ export class ShellSystem {
       }
 
       if (plate.stress >= 0.72) {
-        this.shatterPlate(plate, contactPos, bus);
+        this.shatterPlate(plate, {
+          x: toyCenter.x + plate.dir.x * len,
+          y: toyCenter.y + plate.dir.y * len,
+          z: toyCenter.z + plate.dir.z * len,
+        }, bus);
       }
     }
   }
@@ -201,7 +192,7 @@ export class ShellSystem {
       totalPlates: this.plates.length,
     });
 
-    if (!this.perfectAwarded && shatteredCount >= Math.ceil(this.plates.length * 0.72)) {
+    if (!this.perfectAwarded && shatteredCount >= this.plates.length) {
       this.perfectAwarded = true;
       bus.emit('shell:perfect_shatter', { bonusCoins: 20 });
     }
@@ -255,7 +246,7 @@ export class ShellSystem {
 
       if (s.y < 0.04) {
         s.y = 0.04;
-        s.vy = Math.abs(s.vy) * 0.38;
+        s.vy = s.vy < -.42 ? -s.vy * .38 : 0;
         s.vx *= 0.72;
         s.vz *= 0.72;
         s.vrx *= 0.65;

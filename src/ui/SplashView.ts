@@ -1,41 +1,31 @@
 export class SplashView {
-  readonly root: HTMLDivElement;
+  readonly root = document.createElement('div');
 
-  constructor(parent: HTMLElement, onStart: () => void) {
-    this.root = document.createElement('div');
+  constructor(parent: HTMLElement, onUserGesture: () => void, onEnter: () => void) {
     this.root.className = 'splash-overlay';
     this.root.innerHTML = `
-      <div class="splash-top">
-        <span class="splash-version">v1.0.0</span>
-      </div>
-      <div class="splash-center">
-        <div class="splash-badge" aria-hidden="true">🐾</div>
-        <h1 class="splash-title">软软捏捏屋</h1>
-        <p class="splash-subtitle">
-          把指尖的治愈捏进掌心<br />
-          隔袋硅胶猫爪 · 脆皮咔嚓破壳 · 慢回弹布丁 · 星空啵啵爆珠
-        </p>
-        <div class="splash-progress-wrap">
-          <div class="splash-progress-fill"></div>
+      <div class="splash-stars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <section class="splash-card glass" aria-labelledby="welcome">
+        <p class="wordmark" lang="en">Taba Squishy Atelier</p>
+        <h1 id="welcome">软软捏捏屋 <span>2.0</span></h1>
+        <div class="highlights">
+          <span><svg viewBox="0 0 24 24"><path d="M8 13V5a2 2 0 014 0v6l6 1q3 1 2 5l-2 4h-9l-6-7q-1-4 5-1"/></svg>多指揉捏</span>
+          <span><svg viewBox="0 0 24 24"><path d="M9 3v6L3 19q-1 2 2 2h14q3 0 2-2L15 9V3M7 3h10M7 13q4-2 10 1"/></svg>自由调色</span>
+          <span><svg viewBox="0 0 24 24"><path d="M3 17v-5a9 9 0 0118 0v5M3 14h4v6H5q-2 0-2-3M21 14h-4v6h2q2 0 2-3"/></svg>ASMR 拟音</span>
         </div>
-        <button type="button" class="splash-cta" data-action="start">点击进入手作屋</button>
-        <div class="splash-audio-tip">建议开启声音以获得更沉浸的 ASMR 解压体验</div>
-      </div>
-      <div class="splash-notice">
-        《健康游戏忠告》：抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。
-      </div>
-    `;
-
-    const btn = this.root.querySelector<HTMLButtonElement>('[data-action="start"]')!;
-    btn.addEventListener('click', () => {
-      this.hide();
-      onStart();
-    });
-
-    parent.appendChild(this.root);
-  }
-
-  hide(): void {
-    this.root.classList.add('hidden');
+        <button type="button" class="primary splash-cta">进入手作台 · 开始揉捏</button>
+      </section>`;
+    const start = this.root.querySelector('button')!;
+    parent.append(this.root);
+    start.focus({ preventScroll: true });
+    start.addEventListener('click', async () => {
+      onUserGesture();
+      this.root.classList.add('leaving');
+      this.root.inert = true;
+      // Only the overlay fades. Reduced motion and cancelled fades can finish immediately.
+      await Promise.allSettled(this.root.getAnimations().map(animation => animation.finished));
+      this.root.remove();
+      onEnter();
+    }, { once: true });
   }
 }

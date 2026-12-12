@@ -1,605 +1,339 @@
-import { GLAZE_BY_ID, TOY_BY_ID } from './data/toys';
-import { EventBus } from './events/EventBus';
+import { SeededRng } from '@rgc/game-kit/core';
+import {
+  DEFAULT_SETTINGS, defaultRecipe, GLAZE_BY_ID, resolveMaterial, resolvePhysics, savedRecipe, TOY_BY_ID,
+} from './data/toys';
+import { EventBus } from './EventBus';
 import { FixedStepAccumulator } from './FixedStepAccumulator';
-import { SculptClayEngine, type SculptMaterialParams } from './physics/SculptClayEngine';
+import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
+import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
 import { BubbleSystem } from './systems/BubbleSystem';
-import { CraftProgressSystem } from './systems/CraftProgressSystem';
+import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
+import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
-  DiyConfig,
-  EngineTelemetry,
-  FingerContact,
-  GameSettings,
-  InteractionTool,
-  SaveDataV1,
-  ToyDefinition,
-  ToyId,
-  Vec3,
+  CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
+  SaveDataV2, ShowcaseCreation, ToyId, Vec3,
 } from './types';
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+export { DEFAULT_SETTINGS };
+
+const DOWN = { x: 0, y: -1, z: 0 };
+const limit = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
+
+function idleTelemetry(): EngineTelemetry {
+  return { strainEnergy: 0, strainRate: 0, peakCompression: 0, isInteracting: false,
+    activeFingerCount: 0, contactPos: { x: 0, y: 0, z: 0 }, shatteredRatio: 0,
+    remainingBubbles: 0, activeShards: 0, wobbleEnergy: 0 };
 }
 
-function hexToRgb01(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '');
-  const n = parseInt(clean.length === 3 ? clean.replace(/(.)/g, '$1$1') : clean, 16);
-  // Convert sRGB to Linear color space for Three.js vertexColors so slime hues stay rich & vibrant!
-  const toLinear = (c: number) => Math.pow(c / 255, 2.2);
-  return [toLinear((n >> 16) & 255), toLinear((n >> 8) & 255), toLinear(n & 255)];
-}
-
-/** Headless fallback UV-sphere mesh so Vitest can test SculptClayEngine without Three.js */
-function buildHeadlessEllipsoid(bx: number, by: number, bz: number): {
-  pos: Float32Array;
-  indices: Uint16Array;
-} {
-  const segU = 18;
-  const segV = 12;
-  const verts: number[] = [];
-  const idx: number[] = [];
-  for (let j = 0; j <= segV; j++) {
-    const phi = (j / segV) * Math.PI;
-    const sinP = Math.sin(phi);
-    const cosP = Math.cos(phi);
-    for (let i = 0; i <= segU; i++) {
-      const theta = (i / segU) * Math.PI * 2;
-      verts.push(
-        Math.cos(theta) * sinP * bx,
-        (cosP * 0.5 + 0.5) * (2 * by) + 0.03,
-        Math.sin(theta) * sinP * bz,
-      );
-    }
-  }
-  const stride = segU + 1;
-  for (let j = 0; j < segV; j++) {
-    for (let i = 0; i < segU; i++) {
-      const a = j * stride + i;
-      const b = a + 1;
-      const c = a + stride;
-      const d = c + 1;
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  return { pos: new Float32Array(verts), indices: new Uint16Array(idx) };
-}
-
-export const DEFAULT_SETTINGS: GameSettings = {
-  masterVolume: 0.82,
-  asmrVolume: 0.9,
-  hapticsEnabled: true,
-  visualProfile: 'cream_studio',
-  highQuality: true,
-  defaultTool: 'knead',
-};
-
-const MAX_FINGERS = 5;
-
-const SCULPT_PRESETS: Record<ToyId, SculptMaterialParams> = {
-  taba_paw: { recoverySec: 2.2, wobble: 0.16, bulgeFactor: 1.05, brushScale: 1.05 },
-  crispy_berry: { recoverySec: 1.9, wobble: 0.14, bulgeFactor: 1.0, brushScale: 1.0 },
-  slow_pudding: { recoverySec: 4.8, wobble: 0.0, bulgeFactor: 0.72, brushScale: 1.05 },
-  boba_slime: { recoverySec: 3.5, wobble: 0.05, bulgeFactor: 1.0, brushScale: 1.15 },
-  custom_bun: { recoverySec: 3.2, wobble: 0.08, bulgeFactor: 0.92, brushScale: 1.08 },
-};
-
-/**
- * Pure Headless Game Engine Orchestrator (zero DOM / Three.js dependencies).
- * Routes toys to two specialized, high-deformation engines:
- * - SculptClayEngine: 1:1 direct viscoplastic sculpting + multi-finger pinch bulge + slow-rise / hold-shape
- * - SlimeFluidField: 80x80 2.5D semi-Lagrangian fluid advection + heightfield grooves + galaxy dye swirl
- */
 export class GameEngine {
   readonly bus = new EventBus();
-  readonly sculpt = new SculptClayEngine();
+  readonly sculpt = new SoftBodySculptEngine();
   readonly slimeField = new SlimeFluidField();
   readonly shell: ShellSystem;
-  readonly bubbles: BubbleSystem;
-  readonly progress = new CraftProgressSystem();
-  readonly accumulator = new FixedStepAccumulator(1 / 60, 4);
+  readonly bubbles = new BubbleSystem();
+  readonly workshop: CraftWorkshopSystem;
+  readonly progress = new ProgressSystem(this.bus);
+  readonly accumulator = new FixedStepAccumulator();
 
-  selectedToyId: ToyId = 'taba_paw';
-  tool: InteractionTool = 'knead';
-  timeScale = 1.0;
+  recipe = defaultRecipe('taba_paw');
+  settings = { ...DEFAULT_SETTINGS };
+  tool: InteractionTool = this.settings.defaultTool;
+  telemetry = idleTelemetry();
   paused = false;
-  sandboxMode = false;
+  sandboxMode: boolean;
+  private timeSec = 0;
+  private contacts = new Map<number, FingerContact>();
+  private fingers: FingerContact[] = [];
+  private pulls = new Map<number, { origin: Vec3; peak: number }>();
+  private crinkleCooldown = 0;
 
-  diy: DiyConfig = {
-    colorId: 'sakura_pink',
-    bagEnabled: true,
-    shellEnabled: false,
-    holdShape: false,
-    addin: 'glitter',
-    softnessBias: 0,
-    customImageDataUrl: null,
-  };
-
-  settings: GameSettings = { ...DEFAULT_SETTINGS };
-
-  telemetry: EngineTelemetry = {
-    strainEnergy: 0,
-    strainRate: 0,
-    peakCompression: 0,
-    isInteracting: false,
-    activeFingerCount: 0,
-    contactPos: { x: 0, y: 0.8, z: 0 },
-    shatteredRatio: 0,
-    remainingBubbles: 0,
-    activeShards: 0,
-  };
-
-  private fingers = new Map<number, FingerContact>();
-  private fingerListCache: FingerContact[] = [];
-  private peakStretchThisDrag = 0;
-  private strainEmitTimer = 0;
-
-  constructor(options?: { sandboxMode?: boolean; seed?: number }) {
-    this.sandboxMode = Boolean(options?.sandboxMode);
-    const rng = options?.seed !== undefined ? mulberry32(options.seed) : Math.random;
-    this.shell = new ShellSystem(rng);
-    this.bubbles = new BubbleSystem(rng);
-
-    this.bindInternalEvents();
-    this.selectToy('taba_paw', false);
-  }
-
-  private bindInternalEvents(): void {
+  constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number } = {}) {
+    this.sandboxMode = options.sandboxMode ?? false;
+    const rng = new SeededRng(options.seed ?? 17);
+    this.shell = new ShellSystem(() => rng.next());
+    this.workshop = new CraftWorkshopSystem(this.bus, options.now ?? (() => Math.round(this.timeSec * 1000)));
     this.bus.on('shell:shatter', () => {
-      if (!this.sandboxMode) this.progress.recordShellShatter(this.bus);
+      if (!this.sandboxMode) this.progress.recordShellShatter(this.selectedToyId);
     });
     this.bus.on('shell:perfect_shatter', ({ bonusCoins }) => {
-      if (!this.sandboxMode) this.progress.recordPerfectShatter(bonusCoins, this.bus);
+      if (!this.sandboxMode) this.progress.recordPerfectShatter(bonusCoins);
     });
     this.bus.on('bubble:pop', () => {
-      if (!this.sandboxMode) this.progress.recordBubblePop(this.bus);
+      if (!this.sandboxMode) this.progress.recordBubblePop(this.selectedToyId);
     });
+    this.bus.on('craft:completed', ({ creation }) => {
+      if (!this.sandboxMode) this.progress.recordCraft(creation.recipe.toyId);
+    });
+    this.replaceRecipe(this.recipe);
   }
 
-  setRng(seed: number): void {
-    const rng = mulberry32(seed);
-    this.shell.setRng(rng);
-    this.bubbles.setRng(rng);
-  }
+  get selectedToyId() { return this.recipe.toyId; }
+  get mode() { return this.workshop.mode; }
+  get craftStep() { return this.workshop.step; }
+  get showcase() { return this.workshop.showcase; }
+  getCurrentToy() { return TOY_BY_ID[this.selectedToyId]; }
+  getMaterialPreset() { return resolveMaterial(this.recipe); }
+  getSculptPreset() { return resolvePhysics(this.recipe); }
+  isSlimeFluidMode() { return this.selectedToyId === 'galaxy_slime'; }
+  getActiveFingers(): readonly FingerContact[] { return this.fingers; }
 
-  getCurrentToy(): ToyDefinition {
-    return TOY_BY_ID[this.selectedToyId];
-  }
-
-  isSlimeFluidMode(): boolean {
-    return this.selectedToyId === 'boba_slime';
-  }
-
-  getSculptPreset(): SculptMaterialParams {
-    return SCULPT_PRESETS[this.selectedToyId];
-  }
-
-  getActiveFingers(): readonly FingerContact[] {
-    return this.fingerListCache;
-  }
-
-  private rebuildFingerCache(): void {
-    this.fingerListCache = Array.from(this.fingers.values());
-  }
-
-  /** Called by SquishyRenderer whenever a sculpted 3D mesh is built so physics drives its exact vertices */
-  bindSculptMesh(restPositions: Float32Array, indices: Uint16Array | Uint32Array | null): void {
-    this.sculpt.loadMesh(restPositions, indices, this.getSculptPreset());
-    this.sculpt.holdShape = this.diy.holdShape;
-    this.sculpt.setSoftnessBias(this.diy.softnessBias);
-  }
-
-  selectToy(toyId: ToyId, emit = true): void {
-    const def = TOY_BY_ID[toyId];
-    if (!def) return;
-    this.selectedToyId = toyId;
-    this.accumulator.reset();
-
-    const defaultColorMap: Record<ToyId, string> = {
-      taba_paw: 'sakura_pink',
-      crispy_berry: 'berry_jam',
-      slow_pudding: 'caramel_cheese',
-      boba_slime: 'starry_soda',
-      custom_bun: 'peach_jelly',
-    };
-
-    this.diy = {
-      ...this.diy,
-      colorId: defaultColorMap[toyId],
-      bagEnabled: def.defaultBag,
-      shellEnabled: def.defaultShell,
-      addin: def.defaultAddin,
-      softnessBias: 0,
-    };
-
-    // Load headless fallback mesh immediately (replaced by exact sculpted mesh when renderer attaches)
-    const { x, y, z } = def.physics.bounds;
-    const fallback = buildHeadlessEllipsoid(x, y, z);
-    this.sculpt.loadMesh(fallback.pos, fallback.indices, this.getSculptPreset());
-    this.sculpt.holdShape = this.diy.holdShape;
-    this.sculpt.setSoftnessBias(this.diy.softnessBias);
-
-    const glaze = GLAZE_BY_ID[this.diy.colorId];
-    this.slimeField.holdShape = this.diy.holdShape;
-    this.slimeField.reset(
-      hexToRgb01(glaze ? glaze.baseColor : def.material.baseColor),
-      hexToRgb01(glaze ? glaze.accentColor : def.material.accentColor),
-    );
-
-    this.shell.configure(def.defaultShell, glaze ? glaze.shellColor : def.shellColor);
-    this.bubbles.configure(def.hasBubbles);
+  bindSculptMesh(restPositions: Float32Array, indices: Indices): void {
     this.clearAllFingers();
-
-    if (emit) {
-      this.bus.emit('toy:changed', { toyId });
-      this.bus.emit('diy:changed', { diy: { ...this.diy } });
-    }
+    this.sculpt.loadMesh(restPositions, indices, this.getSculptPreset());
+    this.sculpt.holdShape = this.recipe.holdShape;
   }
 
-  updateDiy(patch: Partial<DiyConfig>): void {
-    const prevShell = this.diy.shellEnabled;
-    const prevColor = this.diy.colorId;
-    this.diy = { ...this.diy, ...patch };
-    this.sculpt.setSoftnessBias(this.diy.softnessBias);
-    this.sculpt.holdShape = this.diy.holdShape;
-    this.slimeField.holdShape = this.diy.holdShape;
+  private replaceRecipe(recipe: DiyRecipe): void {
+    this.recipe = recipe;
+    const mesh = ellipsoid(this.getCurrentToy().bounds);
+    this.bindSculptMesh(mesh.positions, mesh.indices);
+    this.configureMaterial();
+    this.resetShape();
+    this.bus.emit('toy:changed', { toyId: recipe.toyId });
+    this.publishRecipe();
+  }
 
-    const glaze = GLAZE_BY_ID[this.diy.colorId];
-    const toy = this.getCurrentToy();
-    const shellColor = glaze ? glaze.shellColor : toy.shellColor;
+  private configureMaterial(): void {
+    this.sculpt.setParams(this.getSculptPreset());
+    this.sculpt.holdShape = this.slimeField.holdShape = this.recipe.holdShape;
+    this.slimeField.softnessBias = this.recipe.softnessBias;
+    this.shell.color = GLAZE_BY_ID[this.recipe.paletteId].shellColor;
+  }
 
-    if (patch.colorId !== undefined && patch.colorId !== prevColor && this.isSlimeFluidMode()) {
-      this.slimeField.reset(
-        hexToRgb01(glaze ? glaze.baseColor : toy.material.baseColor),
-        hexToRgb01(glaze ? glaze.accentColor : toy.material.accentColor),
-      );
-    }
+  private publishRecipe(): void {
+    this.bus.emit('diy:updated', { recipe: { ...this.recipe } });
+  }
 
-    if (patch.shellEnabled !== undefined) {
-      if (patch.shellEnabled && !prevShell) {
-        this.shell.recoat(shellColor, this.bus);
-      } else {
-        this.shell.enabled = patch.shellEnabled;
+  selectToy(toyId: ToyId): void {
+    this.workshop.detach();
+    this.replaceRecipe(defaultRecipe(toyId));
+  }
+
+  updateRecipe(patch: Partial<DiyRecipe>): void {
+    const before = this.recipe;
+    const changingToy = patch.toyId !== undefined && patch.toyId !== before.toyId;
+    const base = changingToy ? defaultRecipe(patch.toyId!) : before;
+    const after = { ...base, ...patch };
+    if (!Object.hasOwn(GLAZE_BY_ID, after.paletteId)) after.paletteId = base.paletteId;
+    after.softnessBias = Number.isFinite(after.softnessBias) ? limit(after.softnessBias, -.5, .5) : 0;
+    if (changingToy) {
+      this.replaceRecipe(after);
+    } else {
+      this.recipe = after;
+      this.configureMaterial();
+      if (before.paletteId !== after.paletteId && this.isSlimeFluidMode()) this.resetSlime();
+      if (before.shellEnabled !== after.shellEnabled) {
+        this.shell.configure(after.shellEnabled, this.shell.color);
+        this.bus.emit('shell:reset', { color: this.shell.color });
       }
-    } else if (patch.colorId !== undefined && this.shell.enabled) {
-      this.shell.color = shellColor;
+      this.publishRecipe();
     }
+    this.workshop.recipeChanged(before, after);
+  }
 
-    this.bus.emit('diy:changed', { diy: { ...this.diy } });
+  private resetSlime(): void {
+    const palette = GLAZE_BY_ID[this.recipe.paletteId];
+    this.slimeField.setPalette(palette.baseColor, palette.accentColor, palette.sssColor);
+  }
+
+  resetShape(): void {
+    this.clearAllFingers();
+    this.accumulator.reset();
+    this.sculpt.reset();
+    if (this.isSlimeFluidMode()) this.resetSlime();
+    this.shell.configure(this.recipe.shellEnabled, this.shell.color);
+    const toy = this.getCurrentToy();
+    this.bubbles.configure(toy.hasBubbles, toy.bounds);
+    this.telemetry = { ...idleTelemetry(), remainingBubbles: this.bubbles.getRemainingCount() };
+    this.crinkleCooldown = 0;
+    if (this.shell.enabled) this.bus.emit('shell:reset', { color: this.shell.color });
   }
 
   recoatShell(): void {
-    const glaze = GLAZE_BY_ID[this.diy.colorId];
-    const shellColor = glaze ? glaze.shellColor : this.getCurrentToy().shellColor;
-    this.diy = { ...this.diy, shellEnabled: true };
-    this.shell.recoat(shellColor, this.bus);
-    this.bus.emit('diy:changed', { diy: { ...this.diy } });
-    this.bus.emit('toast:show', { message: '已重新裹上亮晶晶的脆皮糖壳！', tone: 'info' });
+    this.recipe = { ...this.recipe, shellEnabled: true };
+    this.shell.recoat(this.shell.color, this.bus);
+    this.publishRecipe();
   }
 
-  resetToyPose(): void {
-    this.accumulator.reset();
-    this.sculpt.reset();
-    const glaze = GLAZE_BY_ID[this.diy.colorId];
-    const toy = this.getCurrentToy();
-    this.slimeField.reset(
-      hexToRgb01(glaze ? glaze.baseColor : toy.material.baseColor),
-      hexToRgb01(glaze ? glaze.accentColor : toy.material.accentColor),
-    );
+  enterCraftMode(): void {
     this.clearAllFingers();
-    if (this.diy.shellEnabled) {
-      this.shell.recoat(glaze ? glaze.shellColor : toy.shellColor, false);
-    }
-    if (toy.hasBubbles) {
-      this.bubbles.reseed();
-    }
-    this.bus.emit('diy:changed', { diy: { ...this.diy } });
+    this.workshop.enterCraftMode();
+  }
+
+  exitCraftMode(): void {
+    this.clearAllFingers();
+    this.workshop.exitCraftMode();
+  }
+
+  setCraftStep(step: CraftStep): void {
+    this.workshop.setCraftStep(step);
+  }
+
+  completeCraftToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation | null {
+    return this.workshop.complete(this.recipe, name, thumbnail);
+  }
+
+  saveCurrentToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation {
+    return this.workshop.add(this.recipe, name, thumbnail);
+  }
+
+  loadShowcaseCreation(id: string): boolean {
+    const recipe = this.workshop.load(id);
+    if (!recipe) return false;
+    this.exitCraftMode();
+    this.replaceRecipe(recipe);
+    return true;
+  }
+
+  renameShowcaseCreation(id: string, name: string): boolean {
+    return this.workshop.rename(id, name);
+  }
+
+  deleteShowcaseCreation(id: string): boolean {
+    return this.workshop.delete(id);
   }
 
   setTool(tool: InteractionTool): void {
-    this.tool = tool;
     this.clearAllFingers();
+    this.tool = tool;
     this.bus.emit('tool:changed', { tool });
   }
 
   updateSettings(patch: Partial<GameSettings>): void {
+    const previous = this.settings.visualProfile;
     this.settings = { ...this.settings, ...patch };
-    if (patch.defaultTool) {
-      this.setTool(patch.defaultTool);
+    if (patch.defaultTool) this.setTool(patch.defaultTool);
+    if (previous !== this.settings.visualProfile) {
+      this.bus.emit('profile:changed', { profile: this.settings.visualProfile });
     }
     this.bus.emit('settings:changed', { settings: { ...this.settings } });
+  }
+
+  private sound(pos: Vec3) {
+    return { pos: { ...pos }, bagEnabled: this.recipe.bagEnabled,
+      audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.getIntactRatio() };
+  }
+
+  private startPull(f: FingerContact): void {
+    this.pulls.set(f.id, { origin: { ...f.pos }, peak: 0 });
+    if (!this.isSlimeFluidMode()) this.sculpt.beginStretchGrab(f.id, f.pos, f.radius);
+  }
+
+  beginFingerContact(id: number, pos: Vec3, pushDir: Vec3,
+    mode: FingerContact['mode'] = this.tool === 'stretch' ? 'stretch' : 'knead',
+    pressure = .9, radius = .62): void {
+    if (this.tool === 'orbit' || this.contacts.size >= 5 || this.contacts.has(id)) return;
+    const f = { id, mode, pos: { ...pos }, pushDir: { ...pushDir }, vel: { x: 0, y: 0, z: 0 },
+      radius: limit(radius, .04, 2), pressure: limit(pressure) };
+    this.contacts.set(id, f);
+    this.fingers = Array.from(this.contacts.values());
+    if (mode === 'stretch') this.startPull(f);
+    if (this.contacts.size === 1 && !this.sandboxMode) this.workshop.recordSquish();
+    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity: f.pressure });
+  }
+
+  moveFingerContact(id: number, pos: Vec3, pushDir: Vec3, vel: Vec3, pressure = .9,
+    mode?: FingerContact['mode']): void {
+    const f = this.contacts.get(id);
+    if (!f) return;
+    if (mode && f.mode !== mode) {
+      f.mode = mode;
+      if (mode === 'stretch') this.startPull(f);
+      else {
+        this.sculpt.endStretchGrab(id);
+        this.pulls.delete(id);
+      }
+    }
+    f.pos = { ...pos };
+    f.pushDir = { ...pushDir };
+    f.vel = { ...vel };
+    f.pressure = limit(pressure);
+    const pull = this.pulls.get(id);
+    if (pull) {
+      const a = pull.origin;
+      pull.peak = Math.max(pull.peak, Math.hypot(pos.x - a.x, pos.y - a.y, pos.z - a.z));
+    }
+  }
+
+  endFingerContact(id: number): void {
+    const f = this.contacts.get(id);
+    if (!f) return;
+    this.contacts.delete(id);
+    this.fingers = Array.from(this.contacts.values());
+    this.sculpt.endStretchGrab(id);
+    const stretchAmount = this.pulls.get(id)?.peak ?? 0;
+    this.pulls.delete(id);
+    if (!this.sandboxMode && stretchAmount > .35) this.progress.recordStretchPull(this.selectedToyId);
+    if (!this.fingers.length) {
+      const wobbleEnergy = this.recipe.holdShape ? 0 : this.telemetry.strainEnergy * this.getSculptPreset().wobbleAmp;
+      this.bus.emit('squish:release_wobble', { ...this.sound(f.pos), stretchAmount, wobbleEnergy });
+    }
   }
 
   clearAllFingers(): void {
-    this.fingers.clear();
-    this.fingerListCache = [];
-    this.sculpt.clearAllGrabs();
-    this.peakStretchThisDrag = 0;
+    for (const f of this.fingers) this.sculpt.endStretchGrab(f.id);
+    this.contacts.clear();
+    this.pulls.clear();
+    this.fingers = [];
   }
 
-  beginFingerContact(
-    fingerId: number,
-    pos: Vec3,
-    pushDir: Vec3,
-    mode: 'knead' | 'stretch',
-    pressure = 0.9,
-    radius = 0.62,
-  ): void {
-    if (this.tool === 'orbit') return;
-    if (!this.fingers.has(fingerId) && this.fingers.size >= MAX_FINGERS) return;
-
-    const contact: FingerContact = {
-      id: fingerId,
-      mode,
-      pos: { ...pos },
-      pushDir: { ...pushDir },
-      vel: { x: 0, y: 0, z: 0 },
-      radius,
-      pressure,
-    };
-    this.fingers.set(fingerId, contact);
-    this.rebuildFingerCache();
-
-    if (this.isSlimeFluidMode()) {
-      this.slimeField.applyPoke(pos, 0.36 * pressure);
-      this.bus.emit('squish:poke', {
-        intensity: pressure,
-        pos: { ...pos },
-        audioProfile: 'slime',
-        bagEnabled: false,
-        shellIntact: 0,
-      });
-    } else if (mode === 'stretch') {
-      this.sculpt.beginStretchGrab(fingerId, pos, radius * 1.75);
-      this.bus.emit('squish:poke', {
-        intensity: pressure * 0.75,
-        pos: { ...pos },
-        audioProfile: this.getCurrentToy().audioProfile,
-        bagEnabled: this.diy.bagEnabled,
-        shellIntact: this.shell.getIntactRatio(),
-      });
-    } else {
-      const shellIntact = this.shell.getIntactRatio();
-      // Immediate crisp finger dent on touch-down so first frame already feels deeply squishy!
-      if (shellIntact < 0.4) {
-        this.sculpt.applyPoke(pos, pushDir, 0.28 * pressure, radius * 1.15);
-      }
-      this.bus.emit('squish:poke', {
-        intensity: pressure,
-        pos: { ...pos },
-        audioProfile: this.getCurrentToy().audioProfile,
-        bagEnabled: this.diy.bagEnabled,
-        shellIntact,
-      });
-    }
+  pokeCenter(strength = .55): void {
+    const pos = { x: 0, y: this.getCurrentToy().bounds.y * 2, z: 0 };
+    const intensity = limit(strength);
+    if (this.isSlimeFluidMode()) this.slimeField.applyPoke(pos, intensity);
+    else this.sculpt.poke(pos, DOWN, intensity);
+    if (!this.sandboxMode) this.workshop.recordSquish();
+    this.bus.emit('squish:impulse', { ...this.sound(pos), intensity });
   }
 
-  moveFingerContact(
-    fingerId: number,
-    pos: Vec3,
-    pushDir: Vec3,
-    vel: Vec3,
-    pressure = 0.9,
-    modeOverride?: 'knead' | 'stretch',
-  ): void {
-    const existing = this.fingers.get(fingerId);
-    if (!existing) return;
-    existing.pos.x = pos.x;
-    existing.pos.y = pos.y;
-    existing.pos.z = pos.z;
-    existing.pushDir.x = pushDir.x;
-    existing.pushDir.y = pushDir.y;
-    existing.pushDir.z = pushDir.z;
-    existing.vel.x = vel.x;
-    existing.vel.y = vel.y;
-    existing.vel.z = vel.z;
-    existing.pressure = pressure;
-    if (modeOverride && modeOverride !== existing.mode) {
-      existing.mode = modeOverride;
-      if (modeOverride === 'stretch') {
-        this.sculpt.beginStretchGrab(fingerId, pos, existing.radius * 1.75);
-      } else {
-        this.sculpt.endStretchGrab(fingerId);
-      }
-    }
+  update(frameDt: number): number {
+    return this.paused ? 0 : this.accumulator.advance(frameDt, dt => this.stepFixed(dt));
   }
 
-  endFingerContact(fingerId: number): void {
-    const existing = this.fingers.get(fingerId);
-    if (!existing) return;
-    const wasStretch = existing.mode === 'stretch';
-    const releasePos = { ...existing.pos };
-    this.fingers.delete(fingerId);
-    this.sculpt.endStretchGrab(fingerId);
-    this.rebuildFingerCache();
-
-    if (this.fingers.size === 0) {
-      const toy = this.getCurrentToy();
-      if (wasStretch && this.peakStretchThisDrag > 0.35 && !this.sandboxMode) {
-        this.progress.recordStretchPull(this.bus);
-      }
-      // Always emit tactile release sound (sticky peel on silicone/slime, airy sigh on foam!)
-      this.bus.emit('squish:release', {
-        stretchAmount: Math.min(1.5, Math.max(0.28, this.peakStretchThisDrag)),
-        pos: releasePos,
-        audioProfile: toy.audioProfile,
-        bagEnabled: this.diy.bagEnabled && !this.isSlimeFluidMode(),
-      });
-      this.peakStretchThisDrag = 0;
-    }
-  }
-
-  beginPointerInteraction(pos: Vec3, pushDir: Vec3, pressure = 0.9): void {
-    const mode = this.tool === 'stretch' ? 'stretch' : 'knead';
-    this.beginFingerContact(0, pos, pushDir, mode, pressure);
-  }
-
-  movePointerInteraction(pos: Vec3, pushDir: Vec3, vel: Vec3, pressure = 0.9): void {
-    this.moveFingerContact(0, pos, pushDir, vel, pressure);
-  }
-
-  endPointerInteraction(): void {
-    this.endFingerContact(0);
-  }
-
-  pokeCenter(strength = 0.45): void {
-    const toy = this.getCurrentToy();
-    const p: Vec3 = { x: 0, y: toy.physics.bounds.y * 1.45, z: 0 };
-    const dir: Vec3 = { x: 0, y: -1, z: 0 };
-    if (this.isSlimeFluidMode()) {
-      this.slimeField.applyPoke(p, Math.min(0.75, strength));
-    } else {
-      this.sculpt.applyPoke(p, dir, Math.min(0.65, strength), 0.78);
-    }
-    this.bus.emit('squish:poke', {
-      intensity: Math.min(1, strength),
-      pos: p,
-      audioProfile: toy.audioProfile,
-      bagEnabled: this.diy.bagEnabled && !this.isSlimeFluidMode(),
-      shellIntact: this.shell.getIntactRatio(),
-    });
-  }
-
-  update(frameDtSec: number): number {
-    if (this.paused) return 0;
-    const scaledDt = frameDtSec * this.timeScale;
-    return this.accumulator.advance(scaledDt, (dt) => this.stepFixed(dt));
-  }
-
-  stepFixed(dt: number): void {
-    const toy = this.getCurrentToy();
-    const shellRigidity = this.shell.getIntactRatio();
-
-    let strainEnergy = 0;
-    let strainRate = 0;
-    let peakCompression = 0;
-    let contactPos: Vec3 = { x: 0, y: toy.physics.bounds.y * 0.9, z: 0 };
-
-    if (this.isSlimeFluidMode()) {
-      const m = this.slimeField.step(dt, this.fingerListCache);
-      strainEnergy = m.strainEnergy;
-      strainRate = m.strainRate;
-      peakCompression = m.peakCompression;
-      contactPos = m.contactPos;
-    } else {
-      const m = this.sculpt.step(dt, this.fingerListCache, shellRigidity);
-      strainEnergy = m.strainEnergy;
-      strainRate = m.strainRate;
-      peakCompression = m.peakCompression;
-      contactPos = m.contactPos;
-      if (m.stretchAmount > this.peakStretchThisDrag) {
-        this.peakStretchThisDrag = m.stretchAmount;
-      }
-    }
-
-    const toyCenter: Vec3 = { x: 0, y: toy.physics.bounds.y * 0.9, z: 0 };
-
-    if (this.fingerListCache.length > 0 && peakCompression > 0.05) {
-      for (let i = 0; i < this.fingerListCache.length; i++) {
-        const f = this.fingerListCache[i];
-        this.shell.applyPressure(
-          f.pos,
-          toyCenter,
-          Math.max(peakCompression, f.pressure * 0.78),
-          dt,
-          this.bus,
-        );
-      }
+  stepFixed(dt = this.accumulator.fixedDt): void {
+    this.timeSec += dt;
+    const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
+    const fingers = this.fingers;
+    const metrics = fluid ? fluid.step(dt, fingers) : this.sculpt.step(dt, fingers, this.timeSec);
+    const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
+    const center = { x: 0, y: this.getCurrentToy().bounds.y + .03, z: 0 };
+    for (const f of fingers) {
+      this.shell.applyPressure(f.pos, center, f.pressure, dt, this.bus);
     }
     this.shell.stepShards(dt);
-
-    this.bubbles.step(
-      dt,
-      this.isSlimeFluidMode() ? this.slimeField : null,
-      this.fingerListCache,
-      peakCompression,
-      this.bus,
-    );
-
-    this.progress.tick(dt);
-    if (!this.sandboxMode && this.fingerListCache.length > 0 && strainEnergy > 0.05) {
-      const multiBoost = 1 + (this.fingerListCache.length - 1) * 0.35;
-      this.progress.recordSquish(
-        dt,
-        this.selectedToyId,
-        this.diy.bagEnabled,
-        strainEnergy * multiBoost,
-        this.bus,
-      );
-    }
-
-    this.strainEmitTimer -= dt;
-    if (this.strainEmitTimer <= 0) {
-      this.strainEmitTimer = 1 / 30;
-      this.bus.emit('squish:strain', {
-        strainEnergy,
-        strainRate,
-        pos: contactPos,
-        bagEnabled: this.diy.bagEnabled && !this.isSlimeFluidMode(),
-        audioProfile: toy.audioProfile,
-        addin: this.diy.addin,
-        shellIntact: shellRigidity,
-        isInteracting: this.fingerListCache.length > 0,
-      });
-    }
-
+    this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
     this.telemetry = {
-      strainEnergy,
-      strainRate,
-      peakCompression,
-      isInteracting: this.fingerListCache.length > 0,
-      activeFingerCount: this.fingerListCache.length,
-      contactPos,
-      shatteredRatio: this.shell.getShatteredRatio(),
-      remainingBubbles: this.bubbles.getRemainingCount(),
+      strainEnergy, strainRate, peakCompression, contactPos, wobbleEnergy,
+      isInteracting: fingers.length > 0, activeFingerCount: fingers.length,
+      shatteredRatio: this.shell.getShatteredRatio(), remainingBubbles: this.bubbles.getRemainingCount(),
       activeShards: this.shell.getActiveShardCount(),
     };
+    this.crinkleCooldown -= dt;
+    if (fingers.length && strainEnergy > .01) {
+      const kneading = fingers.some(f => f.mode === 'knead' && f.pressure > .05);
+      if (!this.sandboxMode) this.progress.recordSquish(dt, this.recipe, strainEnergy, kneading);
+      if (this.recipe.bagEnabled && this.crinkleCooldown <= 0) {
+        this.bus.emit('bag:crinkle', { pos: { ...contactPos }, intensity: limit(strainEnergy * 2) });
+        this.crinkleCooldown = .12;
+      }
+    }
+    this.bus.emit('squish:strain', { ...this.telemetry, ...this.sound(contactPos), addin: this.recipe.addin });
   }
 
-  exportSave(): SaveDataV1 {
-    return {
-      schemaVersion: 1,
-      coins: this.progress.coins,
-      zenPoints: Math.floor(this.progress.zenPoints),
-      zenLevel: this.progress.zenLevel,
-      unlockedToyIds: ['taba_paw', 'crispy_berry', 'slow_pudding', 'boba_slime', 'custom_bun'],
-      stats: { ...this.progress.stats },
-      completedOrderIds: [...this.progress.completedOrderIds],
-      activeOrderIndex: this.progress.activeOrderIndex,
-      selectedToyId: this.selectedToyId,
-      diy: {
-        colorId: this.diy.colorId,
-        bagEnabled: this.diy.bagEnabled,
-        shellEnabled: this.diy.shellEnabled,
-        holdShape: this.diy.holdShape,
-        addin: this.diy.addin,
-        softnessBias: this.diy.softnessBias,
-      },
-      settings: { ...this.settings },
-    };
-  }
-
-  hydrateSave(save: SaveDataV1): void {
+  hydrateSave(save: SaveDataV2): void {
+    this.exitCraftMode();
+    this.workshop.hydrate(save.showcase);
     this.progress.hydrate(save);
-    this.settings = { ...DEFAULT_SETTINGS, ...save.settings };
-    this.tool = this.settings.defaultTool;
-    this.selectToy(save.selectedToyId, false);
-    this.updateDiy(save.diy);
-    this.bus.emit('settings:changed', { settings: { ...this.settings } });
-    this.bus.emit('order:updated', {
-      order: { ...this.progress.activeOrder },
-      def: this.progress.getCurrentOrderDef(),
-    });
-    this.bus.emit('zen:updated', {
-      zenPoints: Math.floor(this.progress.zenPoints),
-      zenLevel: this.progress.zenLevel,
-      coins: this.progress.coins,
-    });
+    this.updateSettings(save.settings);
+    this.replaceRecipe({ ...save.activeRecipe, customImageDataUrl: null });
+  }
+
+  exportSave(): SaveDataV2 {
+    const p = this.progress;
+    return { schemaVersion: 2, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
+      stats: { ...p.stats }, completedOrderIds: [...p.completedOrderIds], activeOrderIndex: p.activeOrderIndex,
+      activeRecipe: savedRecipe(this.recipe), showcase: this.showcase, settings: { ...this.settings } };
   }
 }

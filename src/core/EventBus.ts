@@ -1,0 +1,71 @@
+import type {
+  ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DiyRecipe, EngineTelemetry,
+  GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
+} from './types';
+
+interface TouchSound {
+  pos: Vec3;
+  audioProfile: ToyDefinition['audioProfile'];
+  bagEnabled: boolean;
+  shellIntact: number;
+}
+
+export interface GameEventMap {
+  'toy:changed': { toyId: ToyId };
+  'mode:changed': { mode: StudioMode };
+  'craft:step_changed': { step: CraftStep };
+  'craft:pour_fx': { paletteId: string };
+  'craft:sprinkle_fx': { addin: AddinKind };
+  'craft:completed': { creation: ShowcaseCreation };
+  'diy:updated': { recipe: DiyRecipe };
+  'showcase:updated': { showcase: ShowcaseCreation[] };
+  'squish:impulse': TouchSound & { intensity: number };
+  'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind };
+  'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number };
+  'bag:crinkle': { pos: Vec3; intensity: number };
+  'shell:crack': { plateId: number; pos: Vec3; intensity: number };
+  'shell:shatter': {
+    plateId: number;
+    pos: Vec3;
+    normal: Vec3;
+    color: string;
+    shatteredCount: number;
+    totalPlates: number;
+  };
+  'shell:perfect_shatter': { bonusCoins: number };
+  'shell:reset': { color: string };
+  'bubble:pop': { bubbleId: number; pos: Vec3; intensity: number; remaining: number };
+  'bubble:regrow': { bubbleId: number; pos: Vec3 };
+  'progress:coins': { coins: number; delta: number };
+  'progress:zen': { zenPoints: number; zenLevel: number };
+  'progress:level_up': { zenLevel: number; bonusCoins: number };
+  'order:progress': { order: ActiveOrderState; def: CraftOrderDef };
+  'order:completed': { def: CraftOrderDef; coins: number };
+  'settings:changed': { settings: GameSettings };
+  'profile:changed': { profile: VisualProfileId };
+  'tool:changed': { tool: InteractionTool };
+}
+
+type Listener<T> = (payload: T) => void;
+
+export class EventBus {
+  private readonly listeners = new Map<keyof GameEventMap, Set<Listener<never>>>();
+
+  on<K extends keyof GameEventMap>(event: K, listener: Listener<GameEventMap[K]>): () => void {
+    const set = this.listeners.get(event) ?? new Set<Listener<never>>();
+    this.listeners.set(event, set);
+    set.add(listener);
+    return () => { set.delete(listener); };
+  }
+
+  emit<K extends keyof GameEventMap>(event: K, payload: GameEventMap[K]): void {
+    const set = this.listeners.get(event);
+    if (!set) return;
+    // Snapshot so subscriptions made during dispatch start with the next event.
+    for (const listener of Array.from(set)) (listener as Listener<GameEventMap[K]>)(payload);
+  }
+
+  clear(): void {
+    this.listeners.clear();
+  }
+}

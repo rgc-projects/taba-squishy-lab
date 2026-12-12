@@ -1,169 +1,141 @@
 import type { GameEngine } from '../core/GameEngine';
-import type { VisualProfileId } from '../core/types';
+import { MATERIAL_FINISHES, TOY_CATALOG } from '../core/data/toys';
+import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
 import type { SquishyRenderer } from '../render/SquishyRenderer';
+import { button, pressed } from '../ui/controls';
 
-export function mountDevVfxLab(ctx: { engine: GameEngine; renderer: SquishyRenderer }): void {
-  const { engine, renderer } = ctx;
+interface Context {
+  engine: GameEngine;
+  renderer: SquishyRenderer;
+  clock: { scale: number; step: number };
+}
 
-  const fab = document.createElement('button');
-  fab.type = 'button';
-  fab.textContent = '🧪 物理特效实验室 (F9)';
-  Object.assign(fab.style, {
-    position: 'fixed',
-    right: '14px',
-    top: '62px',
-    zIndex: '95',
-    padding: '6px 12px',
-    borderRadius: '999px',
-    fontSize: '11px',
-    fontWeight: '700',
-    background: 'rgba(26, 22, 38, 0.85)',
-    color: '#7bf0ff',
-    border: '1px solid rgba(123, 240, 255, 0.45)',
-    backdropFilter: 'blur(8px)',
-  });
-
-  const panel = document.createElement('div');
-  Object.assign(panel.style, {
-    position: 'fixed',
-    right: '14px',
-    top: '96px',
-    width: '286px',
-    maxHeight: '72dvh',
-    overflowY: 'auto',
-    zIndex: '96',
-    padding: '12px',
-    borderRadius: '16px',
-    background: 'rgba(20, 18, 32, 0.92)',
-    color: '#eef4ff',
-    border: '1px solid rgba(123, 240, 255, 0.35)',
-    boxShadow: '0 18px 42px rgba(0,0,0,0.42)',
-    fontSize: '12px',
-    display: 'none',
-    flexDirection: 'column',
-    gap: '10px',
-  });
-
-  panel.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;">
-      <strong style="color:#7bf0ff;">🧪 DevVfxLab · XPBD 实机调试</strong>
-      <button type="button" data-dev="close" style="color:#aaa;font-size:14px;">✕</button>
-    </div>
-    <div data-dev="telemetry" style="font-family:monospace;font-size:11px;line-height:1.5;background:rgba(255,255,255,0.06);padding:8px;border-radius:10px;"></div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;">
-      <button type="button" data-speed="1" class="dev-b">1.0×</button>
-      <button type="button" data-speed="0.35" class="dev-b">0.35×</button>
-      <button type="button" data-speed="0.15" class="dev-b">0.15×</button>
-      <button type="button" data-dev="pause" class="dev-b">⏸ 暂停</button>
-      <button type="button" data-dev="step" class="dev-b">⏭ +1帧</button>
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;">
-      <button type="button" data-dev="cage" class="dev-b">粒子笼显示</button>
-      <button type="button" data-dev="heat" class="dev-b">应力热力图</button>
-      <button type="button" data-dev="poke" class="dev-b">中庭猛戳</button>
-      <button type="button" data-dev="shatter" class="dev-b">一键全破壳</button>
-      <button type="button" data-dev="recoat" class="dev-b">重裹脆壳</button>
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px;">
-      <button type="button" data-prof="cream_studio" class="dev-b">奶油棚</button>
-      <button type="button" data-prof="sakura_candy" class="dev-b">樱花棚</button>
-      <button type="button" data-prof="midnight_cozy" class="dev-b">深夜棚</button>
-    </div>
-  `;
-
-  panel.querySelectorAll<HTMLButtonElement>('.dev-b').forEach((b) => {
-    Object.assign(b.style, {
-      padding: '5px 9px',
-      borderRadius: '8px',
-      fontSize: '11px',
-      fontWeight: '600',
-      background: 'rgba(123, 240, 255, 0.14)',
-      color: '#e6faff',
-      border: '1px solid rgba(123, 240, 255, 0.25)',
-    });
-  });
-
-  document.body.appendChild(fab);
-  document.body.appendChild(panel);
-
-  const positionFab = () => {
-    const isNarrow = window.innerWidth <= 560 || window.innerHeight > window.innerWidth;
-    fab.style.top = isNarrow ? '152px' : '62px';
-    panel.style.top = isNarrow ? '186px' : '96px';
-  };
-  positionFab();
-  window.addEventListener('resize', positionFab);
-
-  const toggle = () => {
-    panel.style.display = panel.style.display === 'none' ? 'flex' : 'none';
-  };
-  fab.addEventListener('click', toggle);
-  panel.querySelector('[data-dev="close"]')!.addEventListener('click', toggle);
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'F9') {
-      e.preventDefault();
-      toggle();
+export function mountDevVfxLab({ engine, renderer, clock }: Context) {
+  const panel = document.createElement('aside');
+  const chip = button('🧪 F9 Lab', toggle, 'lab-chip');
+  const style = document.createElement('style');
+  style.textContent = `
+    .lab-chip, .lab-panel {
+      position: fixed; left: 6px; z-index: 42; color: #edf5ff; background: #1e1b33e8;
+      border: 1px solid #99eeff70; font: 12px/1.4 monospace; backdrop-filter: blur(12px);
     }
-  });
-
-  panel.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
-    b.addEventListener('click', () => {
-      engine.paused = false;
-      engine.timeScale = parseFloat(b.dataset.speed || '1');
+    .lab-chip {
+      bottom: max(2px, env(safe-area-inset-bottom)); font-size: 10px;
+      min-height: 18px; padding: 1px 6px; color: #aefaff;
+    }
+    .lab-panel {
+      bottom: calc(28px + env(safe-area-inset-bottom)); width: min(285px, 96vw);
+      border-radius: 16px; padding: 12px; max-height: 72dvh; overflow: auto;
+    }
+    .lab-panel div { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
+    .lab-panel label { display: flex; justify-content: space-between; margin-top: 5px; align-items: center; }
+    .lab-panel :is(button,select) {
+      padding: 5px 8px; min-height: 28px; background: #38364e;
+      color: #ddfcff; border-radius: 8px; font: inherit;
+    }
+    .lab-panel button[aria-pressed=true] { background: #a3f5ff; color: #17213b; }
+    .lab-panel pre { color: #aefaff; margin: 6px 0; }
+  `;
+  panel.className = 'lab-panel';
+  panel.hidden = true;
+  const metrics = document.createElement('pre');
+  panel.append('VFX LAB  /  F9', metrics);
+  const flags = { wireframe: false, stressHeatmap: false };
+  function flag(key: keyof typeof flags, label: string) {
+    const control = button(label, () => {
+      flags[key] = !flags[key];
+      renderer.setDebugFlags(flags);
+      pressed(control, flags[key]);
     });
-  });
-
-  panel.querySelector('[data-dev="pause"]')!.addEventListener('click', (e) => {
+    pressed(control, false);
+    return control;
+  }
+  function row(...items: HTMLElement[]) {
+    const group = document.createElement('div');
+    group.append(...items);
+    panel.append(group);
+  }
+  row(flag('wireframe', 'Wireframe'), flag('stressHeatmap', 'Stress Heatmap'));
+  const pause = button('Pause', () => {
     engine.paused = !engine.paused;
-    (e.currentTarget as HTMLButtonElement).textContent = engine.paused ? '▶ 继续' : '⏸ 暂停';
+    pressed(pause, engine.paused);
   });
-
-  panel.querySelector('[data-dev="step"]')!.addEventListener('click', () => {
+  pressed(pause, engine.paused);
+  row(pause, button('+1 Frame', () => {
     engine.paused = true;
-    engine.stepFixed(1 / 60);
-  });
-
-  panel.querySelector('[data-dev="cage"]')!.addEventListener('click', () => {
-    renderer.debugWireframeEnabled = !renderer.debugWireframeEnabled;
-  });
-
-  panel.querySelector('[data-dev="heat"]')!.addEventListener('click', () => {
-    renderer.debugStressHeatmap = !renderer.debugStressHeatmap;
-    if (!renderer.debugStressHeatmap) renderer.rebuildToyMeshes();
-  });
-
-  panel.querySelector('[data-dev="poke"]')!.addEventListener('click', () => {
-    engine.pokeCenter(0.55);
-  });
-
-  panel.querySelector('[data-dev="shatter"]')!.addEventListener('click', () => {
-    if (!engine.diy.shellEnabled) engine.recoatShell();
-    engine.shell.shatterAll({ x: 0, y: 0.9, z: 0 }, engine.bus);
-  });
-
-  panel.querySelector('[data-dev="recoat"]')!.addEventListener('click', () => {
-    engine.recoatShell();
-  });
-
-  panel.querySelectorAll<HTMLButtonElement>('[data-prof]').forEach((b) => {
-    b.addEventListener('click', () => {
-      engine.updateSettings({ visualProfile: b.dataset.prof as VisualProfileId });
+    pressed(pause, true);
+    engine.stepFixed();
+    clock.step += engine.accumulator.fixedDt;
+  }));
+  const speeds: HTMLButtonElement[] = [];
+  for (const speed of [1, .35, .15]) {
+    const option = button(speed === 1 ? '1.0×' : speed + '×', () => {
+      clock.scale = speed;
+      speeds.forEach(item => pressed(item, item === option));
     });
-  });
+    pressed(option, speed === clock.scale);
+    speeds.push(option);
+  }
+  row(...speeds);
+  row(
+    button('Poke', () => engine.pokeCenter()),
+    button('Pour FX', () => engine.bus.emit('craft:pour_fx', { paletteId: engine.recipe.paletteId })),
+    button('Sprinkle FX', () => engine.bus.emit('craft:sprinkle_fx', {
+      addin: engine.recipe.addin === 'none' ? 'sugar_sprinkles' : engine.recipe.addin,
+    })),
+    button('Recoat Shell', () => engine.recoatShell()),
+    button('Reset', () => engine.resetShape()),
+  );
+  function switcher<T extends string>(name: string, choices: readonly { name: string; id: T }[],
+    read: () => T, change: (value: T) => void) {
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    for (const item of choices) select.add(new Option(item.name, item.id));
+    select.onchange = () => change(select.value as T);
+    label.append(name, select);
+    panel.append(label);
+    return () => { select.value = read(); };
+  }
+  const syncToy = switcher('Toy', TOY_CATALOG, () => engine.selectedToyId, id => engine.selectToy(id));
+  const syncFinish = switcher('Finish', MATERIAL_FINISHES, () => engine.recipe.finish,
+    finish => engine.updateRecipe({ finish }));
+  const syncProfile = switcher('Profile', VISUAL_PROFILE_LIST, () => engine.settings.visualProfile,
+    visualProfile => engine.updateSettings({ visualProfile }));
+  engine.bus.on('diy:updated', () => { syncToy(); syncFinish(); });
+  engine.bus.on('profile:changed', syncProfile);
 
-  const telemetryEl = panel.querySelector<HTMLElement>('[data-dev="telemetry"]')!;
-  window.setInterval(() => {
-    if (panel.style.display === 'none') return;
-    const t = engine.telemetry;
-    const modeLabel = engine.isSlimeFluidMode()
-      ? `SlimeGrid: ${engine.slimeField.size}x${engine.slimeField.size}`
-      : `SculptVerts: ${engine.sculpt.vertexCount}`;
-    telemetryEl.innerHTML = [
-      `FPS: ${renderer.currentFps} | Speed: ${engine.paused ? 'PAUSED' : `${engine.timeScale}x`}`,
-      `Toy: ${engine.selectedToyId} | ${modeLabel}`,
-      `Fingers: ${t.activeFingerCount} | Strain: ${t.strainEnergy.toFixed(3)}`,
-      `Shell Shattered: ${Math.round(t.shatteredRatio * 100)}% | Shards: ${t.activeShards}`,
-      `Bubbles Left: ${t.remainingBubbles}`,
-    ].join('<br/>');
-  }, 160);
+  // Sample wall time independently of the simulation's time scale and pause state.
+  let start = 0, frames = 0, frame = 0;
+  function sample(now: number) {
+    frames++;
+    if (now - start >= 300) {
+      const t = engine.telemetry;
+      metrics.textContent = [
+        `FPS ${Math.round(1000 * frames / (now - start))}   fingers ${t.activeFingerCount}`,
+        `strain ${t.strainEnergy.toFixed(3)}   wobble ${t.wobbleEnergy.toFixed(3)}`,
+        `compression ${t.peakCompression.toFixed(3)}`,
+        `shell ${Math.round(t.shatteredRatio * 100)}%   bubbles ${t.remainingBubbles}`,
+      ].join('\n');
+      frames = 0;
+      start = now;
+    }
+    frame = requestAnimationFrame(sample);
+  }
+  function toggle() {
+    panel.hidden = !panel.hidden;
+    chip.setAttribute('aria-expanded', String(!panel.hidden));
+    if (panel.hidden) return cancelAnimationFrame(frame);
+    syncToy();
+    syncFinish();
+    syncProfile();
+    start = performance.now();
+    frames = 0;
+    frame = requestAnimationFrame(sample);
+  }
+  window.addEventListener('keydown', event => {
+    if (event.key !== 'F9' || event.repeat) return;
+    event.preventDefault();
+    toggle();
+  });
+  document.body.append(style, chip, panel);
 }

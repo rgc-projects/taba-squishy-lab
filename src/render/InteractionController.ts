@@ -1,0 +1,225 @@
+import * as T from 'three';
+import type { GameEngine } from '../core/GameEngine';
+import type { FingerContact } from '../core/types';
+
+export const MAX_TOUCH_RINGS = 6;
+const up = new T.Vector3(0,1,0);
+const front = new T.Vector3(0,0,1);
+const mirror = new T.Vector3(-1,1,-1);
+
+interface Drag {
+  id: number;
+  mode: FingerContact['mode'] | 'orbit';
+  pinch: boolean;
+  point: T.Vector3;
+  target: T.Vector3;
+  plane: T.Plane;
+  normal: T.Vector3;
+  x: number;
+  y: number;
+  pressure: number;
+}
+
+function halo() {
+  const material = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, depthTest: false, side: T.DoubleSide,
+    blending: T.AdditiveBlending,
+    uniforms: { pressure: { value: .6 } },
+    vertexShader: `
+      varying vec2 vCenter;
+      void main() {
+        vCenter = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 vCenter;
+      uniform float pressure;
+      void main() {
+        float d = abs(length(vCenter) - .72);
+        float a = .65 * exp(-55. * d) + .28 * exp(-11. * d);
+        gl_FragColor = vec4(1.,.88,.79,a * (.41 + .59 * pressure));
+      }`,
+  });
+  const mesh = new T.Mesh(new T.PlaneGeometry(2,2), material);
+  mesh.renderOrder = 12;
+  mesh.visible = false;
+  return mesh;
+}
+
+export class InteractionController {
+  private readonly drags = new Map<number, Drag>();
+  private readonly ray = new T.Raycaster();
+  private readonly ndc = new T.Vector2();
+  private readonly rings = Array.from({ length: MAX_TOUCH_RINGS }, halo);
+  private readonly abort = new AbortController();
+  private yaw = 0;
+  private pitch = .95;
+  private distance = 6.6;
+  private targetYaw = 0;
+  private targetPitch = .95;
+  private targetDistance = 6.6;
+  private focus = .73;
+  private time = 0;
+
+  constructor(private canvas: HTMLCanvasElement, private camera: T.PerspectiveCamera, scene: T.Scene,
+    private engine: GameEngine, private surface: () => T.Mesh, private unlock: () => void) {
+    canvas.style.touchAction = 'none';
+    scene.add(...this.rings);
+    const options = { signal: this.abort.signal };
+    canvas.addEventListener('pointerdown', this.down, options);
+    canvas.addEventListener('pointermove', this.move, options);
+    canvas.addEventListener('pointerup', this.end, options);
+    canvas.addEventListener('pointercancel', this.end, options);
+    canvas.addEventListener('lostpointercapture', this.end, options);
+    canvas.addEventListener('contextmenu', e => e.preventDefault(), options);
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const delta = e.deltaY * (e.deltaMode === 0 ? .005 : .09);
+      this.targetDistance = T.MathUtils.clamp(this.targetDistance + delta, 4.4, 9.8);
+    }, { ...options, passive: false });
+    window.addEventListener('blur', this.cancel, options);
+  }
+
+  frame(focus: number, pitch: number, distance: number) {
+    this.focus = focus;
+    this.yaw = this.targetYaw = 0;
+    this.pitch = this.targetPitch = T.MathUtils.clamp(pitch,.28,1.32);
+    this.distance = this.targetDistance = T.MathUtils.clamp(distance,4.4,9.8);
+    this.updateCamera(1);
+  }
+
+  private updateCamera(k: number) {
+    this.yaw += (this.targetYaw - this.yaw) * k;
+    this.pitch += (this.targetPitch - this.pitch) * k;
+    this.distance += (this.targetDistance - this.distance) * k;
+    const r = this.distance * Math.cos(this.pitch);
+    this.camera.position.set(r * Math.sin(this.yaw), this.focus + this.distance * Math.sin(this.pitch),
+      r * Math.cos(this.yaw));
+    this.camera.lookAt(0,this.focus,0);
+    this.camera.updateMatrixWorld();
+  }
+
+  private aim(e: PointerEvent) {
+    const rect = this.canvas.getBoundingClientRect();
+    this.ndc.set(2 * (e.clientX - rect.left) / rect.width - 1, 1 - 2 * (e.clientY - rect.top) / rect.height);
+    this.ray.setFromCamera(this.ndc, this.camera);
+  }
+
+  private pressure(e: PointerEvent) {
+    return e.pointerType === 'mouse' ? .86 : Math.min(1, .38 + .78 * (e.pressure || .5));
+  }
+
+  private down = (e: PointerEvent) => {
+    if (this.drags.size >= 5 || this.drags.has(e.pointerId)) return;
+    this.unlock();
+    this.aim(e);
+    const tool = this.engine.tool;
+    const hit = tool === 'orbit' || e.button === 2 ? undefined : this.ray.intersectObject(this.surface(),false)[0];
+    const point = hit?.point ?? new T.Vector3();
+    const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
+    const pinch = tool === 'pinch' || (tool === 'knead' && e.shiftKey);
+    const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
+      ? this.camera.getWorldDirection(new T.Vector3()) : up;
+    const normal = (hit?.normal ?? hit?.face?.normal ?? up).clone().normalize();
+    const drag: Drag = {
+      id: e.pointerId, mode, pinch, point, target: point.clone(), normal,
+      plane: new T.Plane().setFromNormalAndCoplanarPoint(planeAxis,point),
+      x: e.clientX, y: e.clientY, pressure: this.pressure(e),
+    };
+    this.canvas.setPointerCapture(e.pointerId);
+    this.drags.set(e.pointerId, drag);
+    if (hit) this.contact(drag, new T.Vector3(), true);
+  };
+
+  private move = (e: PointerEvent) => {
+    const drag = this.drags.get(e.pointerId);
+    if (!drag) return;
+    if (drag.mode === 'orbit') {
+      this.targetYaw -= (e.clientX - drag.x) * .008;
+      this.targetPitch = T.MathUtils.clamp(this.targetPitch + (e.clientY - drag.y) * .007,.28,1.32);
+    } else {
+      this.aim(e);
+      const point = this.ray.ray.intersectPlane(drag.plane, new T.Vector3());
+      if (point) {
+        if (drag.mode === 'knead' || this.engine.isSlimeFluidMode()) {
+          const max = this.engine.isSlimeFluidMode() ? this.engine.slimeField.radius : 2.12;
+          const k = Math.max(1, Math.hypot(point.x,point.z) / max);
+          point.x /= k;
+          point.z /= k;
+        }
+        drag.target.copy(point);
+        drag.pressure = this.pressure(e);
+      }
+    }
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  };
+
+  private contact(d: Drag, velocity: T.Vector3, start: boolean) {
+    if (d.mode === 'orbit') return;
+    const p = d.point.clone(), dir = d.normal.clone().lerp(up,.54).normalize().negate();
+    if (d.pinch) {
+      if (Math.hypot(p.x,p.z) < .08) p.x = .08;
+      dir.set(-p.x,0,-p.z).normalize();
+    }
+    for (let i = 0; i < (d.pinch ? 2 : 1); i++) {
+      const id = d.id + i * 100;
+      if (i) { p.multiply(mirror); dir.multiply(mirror); velocity.multiply(mirror); }
+      if (start) this.engine.beginFingerContact(id,p,dir,d.mode,d.pressure);
+      else this.engine.moveFingerContact(id,p,dir,velocity,d.pressure);
+    }
+  }
+
+  private end = (e: PointerEvent) => {
+    const drag = this.drags.get(e.pointerId);
+    if (!drag) return;
+    this.drags.delete(e.pointerId);
+    if (drag.mode === 'orbit') return;
+    this.engine.endFingerContact(drag.id);
+    if (drag.pinch) this.engine.endFingerContact(drag.id + 100);
+  };
+
+  cancel = () => {
+    for (const id of this.drags.keys()) {
+      if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
+    }
+    this.drags.clear();
+    this.engine.clearAllFingers();
+    for (const ring of this.rings) ring.visible = false;
+  };
+
+  update(dt: number) {
+    this.time += dt;
+    this.updateCamera(1 - Math.exp(-13 * dt));
+    for (const d of this.drags.values()) {
+      if (d.mode === 'orbit') continue;
+      const old = d.point.clone();
+      d.point.lerp(d.target, d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
+      const velocity = d.point.clone().sub(old).divideScalar(Math.max(.001,dt)).clampLength(0,8);
+      this.contact(d, velocity, false);
+    }
+    const fingers = this.engine.getActiveFingers();
+    this.rings.forEach((ring, i) => {
+      const f = fingers[i];
+      ring.visible = !!f;
+      if (!f) return;
+      const primary = this.drags.get(f.id);
+      const normal = (primary ?? this.drags.get(f.id - 100))?.normal.clone() ?? up.clone();
+      if (!primary) normal.multiply(mirror);
+      ring.position.copy(f.pos).addScaledVector(normal,.026);
+      ring.quaternion.setFromUnitVectors(front, normal);
+      ring.material.uniforms.pressure.value = f.pressure;
+      ring.scale.setScalar(.24 + f.pressure * .115 + .021 * Math.sin(this.time * 7 + i));
+    });
+  }
+
+  dispose() {
+    this.cancel();
+    this.abort.abort();
+    for (const ring of this.rings) {
+      ring.removeFromParent();
+      ring.geometry.dispose();
+      ring.material.dispose();
+    }
+  }
+}

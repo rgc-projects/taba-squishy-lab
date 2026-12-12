@@ -1,15 +1,13 @@
-export type ToyId =
-  | 'taba_paw'
-  | 'crispy_berry'
-  | 'slow_pudding'
-  | 'boba_slime'
-  | 'custom_bun';
-
-export type ToyShapeKind = 'cat_paw' | 'berry' | 'pudding' | 'slime_blob' | 'mochi_bun';
-
-export type AddinKind = 'none' | 'glitter' | 'pearls' | 'sprinkles';
-
+export type ToyId = 'taba_paw' | 'custard_pudding' | 'crystal_berry' | 'galaxy_slime' | 'cloud_bear' | 'waffle_biscuit';
+export type ToyShapeKind = 'cat_paw' | 'pudding' | 'berry' | 'slime_pool' | 'cloud_bear' | 'waffle';
+export type MaterialFinishId = 'translucent_jelly' | 'milky_cream' | 'velvet_flocking' | 'memory_foam';
+export type AddinKind = 'none' | 'holo_glitter' | 'boba_pearls' | 'sugar_sprinkles' | 'star_charms';
 export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'orbit';
+export type VisualProfileId = 'cream_atelier' | 'sakura_patisserie' | 'midnight_lofi';
+export type StudioMode = 'play' | 'craft';
+export type CraftStep = 'mold' | 'color' | 'addins' | 'package';
+
+export interface Vec3 { x: number; y: number; z: number }
 
 export interface FingerContact {
   id: number;
@@ -21,33 +19,14 @@ export interface FingerContact {
   pressure: number;
 }
 
-export type VisualProfileId = 'cream_studio' | 'sakura_candy' | 'midnight_cozy';
-
-export interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface SoftBodyPreset {
-  /** Lower = stiffer, higher = softer/squishier (XPBD compliance) */
-  edgeCompliance: number;
-  /** Volume conservation compliance (smaller = stronger opposite-side bulge) */
-  volumeCompliance: number;
-  /** Velocity damping per second (higher = less jiggle, more viscous) */
-  damping: number;
-  /** Gravity acceleration (negative Y) */
-  gravity: number;
-  /** 0 = instant rubbery bounce, 0.85 = slow-rise memory foam */
-  slowRiseStrength: number;
-  /** Time constant in seconds for slow-rise recovery */
-  slowRiseRecoverySec: number;
-  /** Gentle restoring stiffness toward resting pose */
-  shapeStiffness: number;
-  /** Bottom tray stickiness (0..1) */
-  baseStickiness: number;
-  /** Default half-extents of the physics lattice (width, height, depth) */
-  bounds: Vec3;
+export interface SoftBodyMaterialParams {
+  recoverySec: number;
+  wobbleFreq: number; // Hz
+  wobbleDamp: number; // exponential decay rate per second
+  wobbleAmp: number;
+  bulgeFactor: number;
+  brushScale: number;
+  plasticity: number;
 }
 
 export interface ToyMaterialPreset {
@@ -59,27 +38,27 @@ export interface ToyMaterialPreset {
   clearcoat: number;
   ior: number;
   opacity: number;
+  sheen: number;
+  defaultFinish: MaterialFinishId;
 }
 
 export interface ToyDefinition {
   id: ToyId;
   name: string;
   subtitle: string;
-  tag: string;
   shape: ToyShapeKind;
-  description: string;
+  bounds: Vec3; // half extents
+  physics: SoftBodyMaterialParams;
+  material: ToyMaterialPreset;
+  defaultPaletteId: string;
   defaultBag: boolean;
   defaultShell: boolean;
   defaultAddin: AddinKind;
   hasBubbles: boolean;
-  unlockCost: number;
-  physics: SoftBodyPreset;
-  material: ToyMaterialPreset;
-  shellColor: string;
-  audioProfile: 'silicone' | 'crispy' | 'foam' | 'slime' | 'mochi';
+  audioProfile: 'silicone' | 'custard' | 'crispy' | 'slime' | 'foam' | 'biscuit';
 }
 
-export interface GlazeColorPreset {
+export interface GlazePalette {
   id: string;
   name: string;
   baseColor: string;
@@ -88,24 +67,33 @@ export interface GlazeColorPreset {
   shellColor: string;
 }
 
-export interface DiyConfig {
-  colorId: string;
-  bagEnabled: boolean;
-  shellEnabled: boolean;
-  holdShape: boolean;
-  addin: AddinKind;
-  softnessBias: number; // -0.5 (firmer) .. +0.5 (softer)
-  customImageDataUrl: string | null;
+export interface MaterialFinishDef {
+  id: MaterialFinishId;
+  name: string;
+  transmissionDelta: number;
+  roughness: number;
+  clearcoat: number;
+  sheen: number;
+  recoveryMult: number;
+  wobbleMult: number;
+}
+
+export interface AddinDef {
+  id: AddinKind;
+  name: string;
+  colors: readonly string[];
+  count: number;
 }
 
 export interface CraftOrderDef {
   id: string;
   title: string;
   hint: string;
-  targetType: 'squish_time' | 'shell_shatter' | 'bubble_pop' | 'bag_knead' | 'stretch_pull';
+  targetType: 'bag_knead' | 'shell_shatter' | 'bubble_pop' | 'stretch_pull' | 'squish_time' | 'craft_save' | 'hold_shape';
   requiredToyId?: ToyId;
   targetCount: number;
   rewardCoins: number;
+  rewardZen: number;
 }
 
 export interface ActiveOrderState {
@@ -114,28 +102,43 @@ export interface ActiveOrderState {
   completed: boolean;
 }
 
+export interface DiyRecipe {
+  toyId: ToyId;
+  paletteId: string;
+  finish: MaterialFinishId;
+  addin: AddinKind;
+  bagEnabled: boolean;
+  shellEnabled: boolean;
+  holdShape: boolean;
+  softnessBias: number; // -0.5..0.5
+  customImageDataUrl: string | null;
+}
+
+export type SavedRecipe = Omit<DiyRecipe, 'customImageDataUrl'>;
+
+export interface ShowcaseCreation {
+  id: string;
+  name: string;
+  createdAt: number;
+  squishCount: number;
+  thumbnailDataUrl: string | null;
+  recipe: SavedRecipe;
+}
+
 export interface ShellPlateState {
   id: number;
   dir: Vec3;
-  stress: number; // 0..1
+  stress: number;
   cracked: boolean;
   shattered: boolean;
 }
 
 export interface ShellShardState {
   active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  rx: number;
-  ry: number;
-  rz: number;
-  vrx: number;
-  vry: number;
-  vrz: number;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  rx: number; ry: number; rz: number;
+  vrx: number; vry: number; vrz: number;
   scale: number;
   life: number;
   maxLife: number;
@@ -144,15 +147,21 @@ export interface ShellShardState {
 
 export interface InternalBubbleState {
   id: number;
-  /** Parametric cage coordinates in [0.15, 0.85] */
-  u: number;
-  v: number;
-  w: number;
+  u: number; v: number; w: number;
   radius: number;
   popped: boolean;
   regrowTimer: number;
   worldPos: Vec3;
   stress: number;
+}
+
+export interface FloatingCharmState {
+  x: number; z: number; y: number;
+  angle: number;
+  angularVel: number;
+  kind: 'star' | 'moon' | 'heart';
+  colorIndex: number;
+  scale: number;
 }
 
 export interface GameSettings {
@@ -164,23 +173,23 @@ export interface GameSettings {
   defaultTool: InteractionTool;
 }
 
-export interface SaveDataV1 {
-  schemaVersion: 1;
+export interface SaveDataV2 {
+  schemaVersion: 2;
   coins: number;
   zenPoints: number;
   zenLevel: number;
-  unlockedToyIds: ToyId[];
   stats: {
     totalSquishSec: number;
     totalShellShatters: number;
     totalBubblePops: number;
     totalStretches: number;
     bagKneadSec: number;
+    totalCrafted: number;
   };
   completedOrderIds: string[];
   activeOrderIndex: number;
-  selectedToyId: ToyId;
-  diy: Omit<DiyConfig, 'customImageDataUrl'>;
+  activeRecipe: SavedRecipe;
+  showcase: ShowcaseCreation[];
   settings: GameSettings;
 }
 
@@ -194,4 +203,8 @@ export interface EngineTelemetry {
   shatteredRatio: number;
   remainingBubbles: number;
   activeShards: number;
+  wobbleEnergy: number;
 }
+
+export type StepMetrics = Pick<EngineTelemetry,
+  'strainEnergy' | 'strainRate' | 'peakCompression' | 'contactPos' | 'wobbleEnergy'>;
