@@ -1,13 +1,14 @@
 import * as T from 'three';
-import type { SoftBodySculptEngine } from '../../core/physics/SoftBodySculptEngine';
 import { PLATE_DIRS, type ShellSystem } from '../../core/systems/ShellSystem';
 import type { ShellStyleDef } from '../../core/types';
 import { instances, release } from './ResinCharms';
 import type { SculptedToyMeshData } from './SculptedToyFactory';
 
+type Coatable = Pick<SculptedToyMeshData, 'restPositions' | 'indices' | 'vertexCount' | 'geometry'>;
+
 // Split vertices only along plate boundaries. The seam distance and speckles
 // stay in rest space, so neither crawls across the coating while kneading.
-function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshData, centerY: number) {
+function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY: number) {
   const sites = PLATE_DIRS.map(d => new T.Vector3(d.x, d.y, d.z));
   type Wall = { cut: number[]; seam: number[] };
   const plates = sites.map(() => ({
@@ -107,15 +108,13 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
       attribute vec3 aLayer;
       uniform float uStress[${PLATE_DIRS.length}];
       uniform float uSink[${PLATE_DIRS.length}];
-      uniform float uThickness;
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vRest = aRest;
       vPlate = vec3(uStress[int(aLayer.x)], aLayer.z, uSink[int(aLayer.x)]);
-      transformed += normal * (uThickness * aLayer.y);
     `);
     shader.fragmentShader = varyings + `
-      uniform vec3 uRimColor, uCrackColor, uFleckColor;
+      uniform vec3 uRimColor, uCrackColor, uCreviceColor, uFleckColor;
       uniform float uHasFlecks, uTranslucent;
       float shellFlecks(vec3 p) {
         vec3 cell = fract(floor(p) * vec3(.1031, .11369, .13787));
@@ -147,17 +146,18 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         }
         float stress = vPlate.x;
         float pixel = max(.0002, fwidth(vRest.w));
-        float width = .0012 + .005 * stress + pixel * .24;
+        float width = .006 + pixel * .62;
         float line = 1. - smoothstep(width * .4, width + pixel * .64, abs(vRest.w));
         float seam = line * stress;
         // Keep matte icing creases darker than the surrounding lit surface.
-        vec3 fracture = uCrackColor * (1.45 + .85 * uTranslucent);
-        if (roughness > .5) fracture = min(fracture, outgoingLight * uCrackColor);
-        float crevice = 1. - smoothstep(0., width * 3. + pixel, abs(vRest.w));
-        outgoingLight *= 1. - .86 * crevice * vPlate.z;
-        outgoingLight = mix(outgoingLight, fracture, seam * (1. - .87 * vPlate.z));
-        outgoingLight = mix(outgoingLight, diffuse * .54 + uRimColor * .24, vPlate.y * .76);
-        diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, rim), vPlate.y * .75));
+        vec3 fracture = uCrackColor * (roughness > .5 ? .72 : 1.65 + 1.1 * uTranslucent);
+        float edge = stress * (1. - smoothstep(width, width * 2.3 + pixel, abs(vRest.w)));
+        float shadow = edge * mix(.32 + .36 * uTranslucent, 1., vPlate.z);
+        outgoingLight = mix(outgoingLight, uCreviceColor, shadow);
+        outgoingLight = mix(outgoingLight, mix(fracture, uCreviceColor, vPlate.z * vPlate.z), seam);
+        vec3 cut = mix(diffuse * .48 + uRimColor * .33, uCreviceColor, vPlate.z);
+        outgoingLight = mix(outgoingLight, cut, vPlate.y * .9);
+        diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, shadow), max(rim, vPlate.y * .85)));
         #include <opaque_fragment>
       `);
   };
@@ -168,8 +168,9 @@ export class CrispyGlazeLayer {
   readonly group = new T.Group();
   private readonly uniforms = {
     uRimColor: { value: new T.Color() }, uCrackColor: { value: new T.Color() },
+    uCreviceColor: { value: new T.Color() },
     uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
-    uThickness: { value: 0 }, uTranslucent: { value: 0 },
+    uTranslucent: { value: 0 },
     uSink: { value: new Float32Array(PLATE_DIRS.length) },
     uStress: { value: new Float32Array(PLATE_DIRS.length) },
   };
@@ -181,7 +182,7 @@ export class CrispyGlazeLayer {
   private buckledMask = -1;
   private style?: ShellStyleDef;
 
-  constructor(private data: SculptedToyMeshData, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
+  constructor(private data: Coatable, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
     this.surface = buildPlates(data, centerY);
     this.shell = new T.Mesh(this.surface.geometry, coatingMaterial(this.uniforms));
     this.shell.renderOrder = 3;
@@ -199,10 +200,10 @@ export class CrispyGlazeLayer {
     if (this.style === style) return;
     this.style = style;
     const u = this.uniforms;
-    u.uThickness.value = style.thickness;
     u.uTranslucent.value = Number(style.translucent);
     u.uRimColor.value.set(style.rimColor);
     u.uCrackColor.value.set(style.crackColor);
+    u.uCreviceColor.value.set(style.creviceColor);
     u.uHasFlecks.value = Number(!!style.fleckColor);
     u.uFleckColor.value.set(style.fleckColor ?? style.color);
     for (const mat of [this.shell.material, this.shards.material]) {
@@ -251,7 +252,13 @@ export class CrispyGlazeLayer {
     index.needsUpdate = true;
   }
 
-  update(sculpt: SoftBodySculptEngine) {
+  // The film and the GPU must see exactly the same extruded, tilted vertices.
+  get coatingPositions() {
+    const g = this.surface.geometry;
+    return this.group.visible && g.drawRange.count ? g.attributes.position.array : undefined;
+  }
+
+  update(sculpt: { pos: ArrayLike<number> }) {
     this.group.visible = this.system.enabled;
     if (!this.group.visible) return;
     this.updatePlates();
@@ -262,13 +269,14 @@ export class CrispyGlazeLayer {
       for (let i = 0; i < sources.length; i++) {
         const k = 3 * sources[i];
         const id = aLayer.getX(i), plate = this.system.plates[id];
-        let offset = 0;
+        let offset = this.style!.thickness * aLayer.getY(i);
         if (plate.stage === 'buckled' && aLayer.getY(i)) {
           const pivot = this.surface.plates[id];
           const dx = aRest.getX(i) - pivot.x, dz = aRest.getZ(i) - pivot.z;
-          offset = (-.022 + (dx * plate.tiltX + dz * plate.tiltZ) * .032) * plate.sink;
+          const tilt = T.MathUtils.clamp((dx * plate.tiltX + dz * plate.tiltZ) * .032, -.018, .018);
+          offset += (tilt - .03) * plate.sink;
         }
-        position.setXYZ(i, p[k] + normals[k] * offset, p[k+1] + normals[k+1] * offset,
+        position.setXYZ(i, p[k] + normals[k] * offset, Math.max(.025, p[k+1] + normals[k+1] * offset),
           p[k+2] + normals[k+2] * offset);
         normal.setXYZ(i, normals[k], normals[k+1], normals[k+2]);
       }

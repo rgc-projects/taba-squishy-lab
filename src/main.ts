@@ -149,6 +149,7 @@ let lastTime = performance.now();
 function frame(now: number) {
   const dtSec = Math.min(.05, Math.max(0, (now - lastTime) / 1000)) * clock.scale;
   lastTime = now;
+  renderer.sampleInput(dtSec);
   engine.update(dtSec);
   renderer.render(engine.paused ? clock.step : dtSec);
   clock.step = 0;

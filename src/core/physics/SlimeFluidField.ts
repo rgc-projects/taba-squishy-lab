@@ -32,6 +32,7 @@ export class SlimeFluidField {
   softnessBias = 0;
 
   private readonly vertical = grid();
+  private readonly floor = grid();
   private readonly channels = [this.vx, this.vz, this.dyeR, this.dyeG, this.dyeB];
   private readonly next = this.channels.map(grid);
   private readonly cells: number[] = [];
@@ -49,6 +50,10 @@ export class SlimeFluidField {
       this.mask[i] = 1;
       this.cells.push(i);
       this.restHeight[i] = .64 - .1 * r2 / (R * R);
+      // Stay above the solid glass bottom and its curved shoulder.
+      const r = Math.sqrt(r2);
+      this.floor[i] = .17 + .06 * clamp((r - 1.26) / .19, 0, 1)
+        + .13 * clamp((r - 1.45) / .13, 0, 1) + .18 * clamp((r - 1.58) / .07, 0, 1);
     }
     this.reset();
   }
@@ -125,7 +130,7 @@ export class SlimeFluidField {
       const brush = Math.exp(-1.3 * q) * p;
       const core = Math.exp(-2.6 * q);
       const rim = Math.exp(-5 * (q - 1) ** 2);
-      const target = this.restHeight[i] + p * (.115 * rim - .53 * core);
+      const target = Math.max(this.floor[i], this.restHeight[i] + p * (.115 * rim - .53 * core));
       const gain = blend * brush;
       // The trailing edge slips over the groove instead of filling it back in.
       const trailing = x * vx + z * vz < 0 && target > this.height[i];
@@ -165,7 +170,7 @@ export class SlimeFluidField {
       this.vertical[i] = (this.vertical[i] + dt * (185 * lap - 10 * d)) * damping;
     }
     for (const i of this.cells) {
-      this.height[i] = clamp(this.height[i] + this.vertical[i] * dt, .045, .94);
+      this.height[i] = clamp(this.height[i] + this.vertical[i] * dt, this.floor[i], .94);
     }
   }
 
@@ -224,7 +229,7 @@ export class SlimeFluidField {
     const strainEnergy = Math.sqrt(sum / this.cells.length);
     const strainRate = (strainEnergy - this.energy) / Math.max(dt, 1e-6);
     this.energy = strainEnergy;
-    return { strainEnergy, strainRate, peakCompression, wobbleEnergy: Math.sqrt(wave / this.cells.length),
+    return { strainEnergy, strainRate, peakCompression, wobbleEnergy: this.holdShape ? 0 : Math.sqrt(wave / this.cells.length),
       contactPos: { ...(fingers[0]?.pos ?? { x: 0, y: .64, z: 0 }) } };
   }
 }

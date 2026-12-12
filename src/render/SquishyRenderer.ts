@@ -11,7 +11,7 @@ import { createDefaultBearFaceTexture, createSculptedToy, type SculptedToyMeshDa
 import { VISUAL_PROFILES } from './profiles/VisualProfileRegistry';
 import { VfxBurstSystem } from './vfx/VfxBurstSystem';
 
-const bowlBounds = { minX: -1.65, maxX: 1.65, minY: 0, maxY: .79, minZ: -1.65, maxZ: 1.65 };
+const bowlBounds = { minX: -1.76, maxX: 1.76, minY: 0, maxY: .94, minZ: -1.76, maxZ: 1.76 };
 
 function edgeLength(p: Float32Array, a: number, b: number) {
   return Math.sqrt((p[a] - p[b]) ** 2 + (p[a + 1] - p[b + 1]) ** 2 + (p[a + 2] - p[b + 2]) ** 2);
@@ -133,21 +133,22 @@ export class SquishyRenderer {
     const { recipe } = this.engine;
     this.loadPhoto(recipe.customImageDataUrl);
     this.pool.group.visible = !this.toy;
-    this.bag.mesh.visible = !!this.toy && recipe.bagEnabled;
+    this.bag.mesh.visible = recipe.bagEnabled;
     if (!this.bag.mesh.visible) this.bag.reset();
     if (!this.data) {
       this.pool.refreshAppearance();
-      return;
+    } else {
+      if (this.palette !== recipe.paletteId) {
+        this.data.recolor(this.engine.getMaterialPreset());
+        this.palette = recipe.paletteId;
+      }
+      this.applySurface();
+      this.vfx.addins.configure(recipe.addin,this.data);
     }
-    if (this.palette !== recipe.paletteId) {
-      this.data.recolor(this.engine.getMaterialPreset());
-      this.palette = recipe.paletteId;
-    }
-    this.applySurface();
-    this.vfx.addins.configure(recipe.addin,this.data);
     const style = SHELL_BY_ID[recipe.shellStyle];
     if (recipe.shellEnabled && !this.glaze) {
-      this.glaze = new CrispyGlazeLayer(this.data, this.engine.shell, this.engine.getCurrentToy().bounds.y + .03, style);
+      this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
+        this.engine.getCurrentToy().bounds.y + .03, style);
       this.scene.add(this.glaze.group);
     } else {
       this.glaze?.setStyle(style);
@@ -185,13 +186,6 @@ export class SquishyRenderer {
     }, undefined, () => { /* Keep the palette or default face if the image is invalid. */ });
   }
 
-  setDebugFlags(flags: { wireframe?: boolean; stressHeatmap?: boolean }): void {
-    for (const lib of [this.library, this.pool.library]) {
-      if (flags.wireframe !== undefined) lib.material.wireframe = flags.wireframe;
-      if (flags.stressHeatmap !== undefined) lib.uniforms.uStressHeatmap.value = Number(flags.stressHeatmap);
-    }
-  }
-
   resize(): void {
     if (this.disposed) return;
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
@@ -200,15 +194,15 @@ export class SquishyRenderer {
     this.renderer.transmissionResolutionScale = high ? .85 : .5;
     this.renderer.setSize(w,h,false);
     // Reserve lower space for the dock while keeping a minimum horizontal span in portrait.
-    this.camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(.37, .334 * h / w)));
+    this.camera.fov = T.MathUtils.radToDeg(2 * Math.atan(Math.max(.37, .356 * h / w)));
     this.camera.setViewOffset(w,h,0,Math.round(h * (w < h ? .089 : .052)),w,h);
   }
 
   private sync(dt: number) {
     const { sculpt } = this.engine;
     this.pool.update(this.time,dt);
+    const bounds = this.data ? sculpt.computeBounds() : bowlBounds;
     if (this.data) {
-      const bounds = sculpt.computeBounds();
       const geometry = this.data.geometry;
       const attr = geometry.attributes.position;
       attr.array.set(sculpt.pos);
@@ -217,14 +211,20 @@ export class SquishyRenderer {
       geometry.computeBoundingSphere();
       this.stress?.(sculpt.pos);
       this.library.update(this.time,dt,bounds.maxY);
-      this.glaze?.update(sculpt);
-      if (this.bag.mesh.visible) {
-        this.bag.update(sculpt,bounds,this.engine.getActiveFingers(),this.crinkle,this.time);
-      }
-      this.crinkle *= Math.exp(-8 * dt);
-      this.stage.updateContactShadow(bounds);
-    } else this.stage.updateContactShadow(bowlBounds);
+    }
+    const surface = this.data ? sculpt : this.pool.sheet;
+    this.glaze?.update(surface);
+    if (this.bag.mesh.visible) {
+      this.bag.update(surface,bounds,this.engine.getActiveFingers(),this.crinkle,this.time,
+        this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip);
+    }
+    this.crinkle *= Math.exp(-8 * dt);
+    this.stage.updateContactShadow(bounds);
     this.vfx.update(this.time,dt);
+  }
+
+  sampleInput(dtSec: number) {
+    if (!this.disposed) this.input.update(dtSec);
   }
 
   render(dtSec: number): void {
@@ -237,7 +237,6 @@ export class SquishyRenderer {
       this.frames = 0;
       this.elapsed = 0;
     }
-    this.input.update(dtSec);
     this.stage.update(dtSec);
     this.sync(dtSec);
     this.renderer.render(this.scene,this.camera);
@@ -251,17 +250,27 @@ export class SquishyRenderer {
     const ctx = canvas.getContext('2d');
     if (!ctx || !side) return null;
     const camera = this.camera.clone();
+    this.sync(0);
     camera.clearViewOffset();
     camera.aspect = 1;
     const b = this.data ? this.engine.sculpt.computeBounds() : bowlBounds;
     const center = new T.Vector3(b.maxX + b.minX, b.maxY + b.minY, b.maxZ + b.minZ).multiplyScalar(.5);
-    const span = Math.max(3.65,b.maxX-b.minX,b.maxY-b.minY,b.maxZ-b.minZ);
-    camera.position.set(0,0,span * 1.87).applyQuaternion(camera.quaternion).add(center);
+    let distance = Math.max(3.65,b.maxX-b.minX,b.maxY-b.minY,b.maxZ-b.minZ) * 1.87;
+    if (this.bag.mesh.visible) {
+      // Fit the projected corners at the current orbit, including near seals.
+      const points = this.bag.mesh.geometry.attributes.position;
+      const inverse = camera.quaternion.clone().invert(), v = new T.Vector3();
+      const scale = 1.045 / Math.tan(T.MathUtils.degToRad(39 / 2));
+      for (let i = 0; i < points.count; i++) {
+        v.fromBufferAttribute(points, i).sub(center).applyQuaternion(inverse);
+        distance = Math.max(distance, v.z + scale * Math.max(Math.abs(v.x), Math.abs(v.y)));
+      }
+    }
+    camera.position.set(0,0,distance).applyQuaternion(camera.quaternion).add(center);
     camera.fov = 39;
     camera.updateProjectionMatrix();
     const hidden = this.scene.children.filter(obj => obj.visible && obj.renderOrder === 12);
     try {
-      this.sync(0);
       this.vfx.bursts.group.visible = false;
       for (const ring of hidden) ring.visible = false;
       renderer.setViewport(0,0,side,side);

@@ -111,7 +111,8 @@ export class BurstPool {
   emit(type: Burst, origin: Vec3, colors: readonly string[]) {
     const count = { sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54 }[type];
     for (let i = 0; i < count; i++) {
-      const s = this.slots[this.cursor++ % capacity];
+      const s = this.slots[this.cursor];
+      this.cursor = (this.cursor + 1) % capacity;
       const angle = i * 2 * Math.PI / count;
       const dx = Math.cos(angle), dz = Math.sin(angle);
       const speed = 1.2 + random() * 1.94;
@@ -145,6 +146,12 @@ export class BurstPool {
         s.life += .69;
       }
     }
+  }
+
+  reset() {
+    this.cursor = 0;
+    for (const s of this.slots) s.life = 0;
+    for (const mesh of Object.values(this.batches)) mesh.count = 0;
   }
 
   update(dt: number) {
@@ -186,6 +193,7 @@ export class VfxBurstSystem {
     const top = () => ({ x: 0, y: engine.getCurrentToy().bounds.y * 2, z: 0 });
     const celebrate = () => this.bursts.emit('celebrate', top(), pastel);
     this.off = [
+      bus.on('toy:changed', () => this.bursts.reset()),
       bus.on('shell:shatter', e => {
         const style = SHELL_BY_ID[e.styleId];
         this.bursts.emit('sugar', e.pos, [style.crackColor, style.color]);

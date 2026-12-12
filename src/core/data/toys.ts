@@ -23,27 +23,27 @@ export const GLAZE_PALETTES: readonly GlazePalette[] = [
 
 export const SHELL_STYLES: readonly ShellStyleDef[] = [
   { id: 'dark_chocolate', name: '醇黑脆皮巧', shortName: '黑巧',
-    color: '#381b12', rimColor: '#8c5138', crackColor: '#e2b08d', fleckColor: null,
+    color: '#381b12', rimColor: '#8c5138', crackColor: '#e2b08d', creviceColor: '#210b06', fleckColor: null,
     opacity: .98, roughness: .20, clearcoat: .88, iridescence: 0, thickness: .056,
     translucent: false, audioKind: 'choco' },
   { id: 'strawberry_choco', name: '草莓白巧脆', shortName: '莓巧',
-    color: '#f59ab6', rimColor: '#ffe3ec', crackColor: '#fff9fb', fleckColor: '#c92a55',
+    color: '#f59ab6', rimColor: '#ffe3ec', crackColor: '#fff9ed', creviceColor: '#871238', fleckColor: '#c92a55',
     opacity: .97, roughness: .28, clearcoat: .72, iridescence: 0, thickness: .054,
     translucent: false, audioKind: 'choco' },
   { id: 'matcha_choco', name: '宇治抹茶脆', shortName: '抹茶',
-    color: '#5a8a48', rimColor: '#b3db98', crackColor: '#eafad9', fleckColor: '#2f5222',
+    color: '#5a8a48', rimColor: '#b3db98', crackColor: '#eafad9', creviceColor: '#19351c', fleckColor: '#2f5222',
     opacity: .97, roughness: .30, clearcoat: .64, iridescence: 0, thickness: .054,
     translucent: false, audioKind: 'choco' },
   { id: 'amber_tanghulu', name: '琥珀冰糖壳', shortName: '冰糖',
-    color: '#ff8a24', rimColor: '#fff4c2', crackColor: '#ffffff', fleckColor: null,
+    color: '#ff8a24', rimColor: '#fff4c2', crackColor: '#f4fdff', creviceColor: '#772700', fleckColor: null,
     opacity: .64, roughness: .05, clearcoat: 1, iridescence: .22, thickness: .060,
     translucent: true, audioKind: 'sugar' },
   { id: 'frosted_icing', name: '奶白糖霜壳', shortName: '糖霜',
-    color: '#fff4e8', rimColor: '#ffffff', crackColor: '#d9bca8', fleckColor: null,
+    color: '#fff4e8', rimColor: '#ffffff', crackColor: '#97542b', creviceColor: '#562307', fleckColor: null,
     opacity: .97, roughness: .62, clearcoat: .14, iridescence: 0, thickness: .058,
     translucent: false, audioKind: 'icing' },
   { id: 'galaxy_crystal', name: '星空冰晶壳', shortName: '冰晶',
-    color: '#6e4eff', rimColor: '#6df4ff', crackColor: '#f0ffff', fleckColor: '#ffe999',
+    color: '#6e4eff', rimColor: '#6df4ff', crackColor: '#b6fbff', creviceColor: '#251456', fleckColor: '#ffe999',
     opacity: .68, roughness: .06, clearcoat: 1, iridescence: .95, thickness: .060,
     translucent: true, audioKind: 'sugar' },
 ];
@@ -175,7 +175,10 @@ export function resolveMaterial(recipe: SavedRecipe): ToyMaterialPreset {
 export function resolvePhysics(recipe: SavedRecipe): SoftBodyMaterialParams {
   const base = TOY_BY_ID[recipe.toyId].physics;
   const finish = FINISH_BY_ID[recipe.finish];
-  return { ...base, recoverySec: base.recoverySec * finish.recoveryMult,
+  // The bear already has a slow-rise core. Target 95% recovery at 2.6 s.
+  const recoverySec = recipe.toyId === 'cloud_bear' && recipe.finish === 'memory_foam'
+    ? 2.6 : base.recoverySec * finish.recoveryMult;
+  return { ...base, recoverySec,
     wobbleAmp: Math.min(1, base.wobbleAmp * finish.wobbleMult),
     brushScale: base.brushScale * (1 + recipe.softnessBias * .5) };
 }

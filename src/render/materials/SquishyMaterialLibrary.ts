@@ -11,7 +11,7 @@ function uniforms() {
     uGlitterStrength: { value: 0 },
     uPourProgress: { value: 1 },
     uPourHeight: { value: 2 },
-    uStressHeatmap: { value: 0 },
+    ...(import.meta.env.DEV ? { uStressHeatmap: { value: 0 } } : {}),
   };
 }
 
@@ -24,7 +24,8 @@ varying vec3 vSculpt;
 const fragment = varyings + `
 uniform vec3 uSssColor;
 uniform float uTime, uSssStrength, uRimStrength, uFlockStrength;
-uniform float uGlitterStrength, uPourProgress, uPourHeight, uStressHeatmap;
+uniform float uGlitterStrength, uPourProgress, uPourHeight;
+${import.meta.env.DEV ? 'uniform float uStressHeatmap;' : ''}
 
 float speck(vec3 cell) {
   vec3 p = fract(cell * vec3(.1031, .1030, .0973));
@@ -81,11 +82,11 @@ if (uGlitterStrength > 0.) {
   outgoingLight += rainbow * fleck * glint * 5. * uGlitterStrength;
 }
 outgoingLight += meniscus * (uSssColor + vec3(.63)) * (1. + .32 * sin(uTime * 14. + vSculpt.x * 18.));
-if (uStressHeatmap > .5) {
+${import.meta.env.DEV ? `if (uStressHeatmap > .5) {
   vec3 gold = vec3(1., .51, .016);
   vec3 low = mix(vec3(.004, .5, .44), gold, smoothstep(.0, .52, vStress));
   outgoingLight = mix(low, vec3(1., .003, .32), smoothstep(.52, 1., vStress)) * (1. - .28 * grazing);
-}
+}` : ''}
 #include <opaque_fragment>
 `;
 

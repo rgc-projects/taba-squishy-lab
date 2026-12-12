@@ -73,7 +73,8 @@ export class ShellFoley {
     if (!out) return;
     const { now, player, body } = out;
     const shell = shells[audioKind];
-    this.nextImpact = now + .081;
+    // One crunch per staggered pair leaves two voices for falling crumbs.
+    this.nextImpact = now + .13;
     this.quietUntil = now + .16;
     const sound = tuning[audioKind];
     const played = player.play(shell.buckle, now, pos.x, .46, sound.buckle);

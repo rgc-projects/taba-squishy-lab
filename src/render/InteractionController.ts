@@ -163,7 +163,8 @@ export class InteractionController {
       dir.set(-p.x,0,-p.z).normalize();
     }
     for (let i = 0; i < (d.pinch ? 2 : 1); i++) {
-      const id = d.id + i * 100;
+      // Pointer IDs can be hundreds apart. Keep the mirror in its own range.
+      const id = i ? -d.id - 1 : d.id;
       if (i) { p.multiply(mirror); dir.multiply(mirror); velocity.multiply(mirror); }
       if (start) this.engine.beginFingerContact(id,p,dir,d.mode,d.pressure);
       else this.engine.moveFingerContact(id,p,dir,velocity,d.pressure);
@@ -176,7 +177,7 @@ export class InteractionController {
     this.drags.delete(e.pointerId);
     if (drag.mode === 'orbit') return;
     this.engine.endFingerContact(drag.id);
-    if (drag.pinch) this.engine.endFingerContact(drag.id + 100);
+    if (drag.pinch) this.engine.endFingerContact(-drag.id - 1);
   };
 
   cancel = () => {
@@ -204,7 +205,7 @@ export class InteractionController {
       ring.visible = !!f;
       if (!f) return;
       const primary = this.drags.get(f.id);
-      const normal = (primary ?? this.drags.get(f.id - 100))?.normal.clone() ?? up.clone();
+      const normal = (primary ?? this.drags.get(-f.id - 1))?.normal.clone() ?? up.clone();
       if (!primary) normal.multiply(mirror);
       ring.position.copy(f.pos).addScaledVector(normal,.026);
       ring.quaternion.setFromUnitVectors(front, normal);

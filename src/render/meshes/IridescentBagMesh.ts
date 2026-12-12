@@ -1,5 +1,4 @@
 import * as T from 'three';
-import type { SoftBodySculptEngine } from '../../core/physics/SoftBodySculptEngine';
 import type { FingerContact } from '../../core/types';
 import type { SculptBounds } from '../StudioStage';
 
@@ -27,8 +26,11 @@ function film() {
         + 3. * sin(7. * vFilm.x + 4. * vFilm.y));
       float edgeFilm = fresnelFilm + .33 * seal + .44 * ribs + line + .73 * border;
       vec3 gleam = max(vec3(0.), outgoingLight - totalDiffuse);
-      outgoingLight = gleam * 1.75 + spectrum * (.68 + edgeFilm);
-      diffuseColor.a *= clamp(.11 + .94 * edgeFilm + dot(gleam, vec3(.65)), .11, 2.65);
+      // Paired highlight and refracted shadow keep the embossed ribs legible on ivory.
+      float shadow = max(seal * (1. - ribs), border) * (1. - line);
+      vec3 pearl = mix(spectrum * (.68 + edgeFilm), vec3(.17,.26,.48), shadow * .83);
+      outgoingLight = min(gleam * 2.1, vec3(3.)) + pearl + vec3(.74,.9,1.) * line;
+      diffuseColor.a *= clamp(.09 + 1.08 * edgeFilm + .69 * shadow + dot(gleam, vec3(.65)), .09, 2.65);
       #include <opaque_fragment>
     `);
   };
@@ -77,24 +79,33 @@ export class IridescentBagMesh {
     this.envelope.fill(0);
   }
 
-  update(sculpt: SoftBodySculptEngine, b: SculptBounds, fingers: readonly FingerContact[],
-    crinkleEnergy: number, timeSec: number) {
+  update(sculpt: { pos: ArrayLike<number> }, b: SculptBounds, fingers: readonly FingerContact[],
+    crinkleEnergy: number, timeSec: number, coating?: ArrayLike<number>, lip?: ArrayLike<number>) {
     const dt = Math.min(.1, Math.max(0, timeSec - this.lastTime));
     this.lastTime = timeSec;
     const cx = (b.maxX + b.minX) / 2, cz = (b.maxZ + b.minZ) / 2;
-    const rx = (b.maxX - b.minX) / 2 + .31, rz = ((b.maxZ - b.minZ) / 2 + .28) * 1.2;
-    const top = this.roof, p = sculpt.pos;
+    // Keep all four support nodes inside the fully open panel (columns 2..46,
+    // rows 4..32), even at maximum stretch with the thickest coating.
+    const halfX = (b.maxX - b.minX) / 2, halfZ = (b.maxZ - b.minZ) / 2;
+    const rx = Math.max(halfX + .31, (halfX + .11) * W / (W - 4));
+    const rz = Math.max((halfZ + .28) * 1.2, (halfZ + .11) * H / (H - 8));
+    const top = this.roof;
     top.fill(0);
     // Conservatively splat each vertex onto its four surrounding film nodes.
-    for (let i = 0; i < p.length; i += 3) {
-      const x = Math.floor((1 + (p[i] - cx) / rx) * W / 2);
-      const z = Math.floor((1 + (p[i + 2] - cz) / rz) * H / 2);
-      const k = z * stride + x, h = p[i + 1] + .057;
-      top[k] = Math.max(top[k], h);
-      top[k + 1] = Math.max(top[k + 1], h);
-      top[k + stride] = Math.max(top[k + stride], h);
-      top[k + stride + 1] = Math.max(top[k + stride + 1], h);
+    function cover(p: ArrayLike<number>) {
+      for (let i = 0; i < p.length; i += 3) {
+        const x = Math.floor((1 + (p[i] - cx) / rx) * W / 2);
+        const z = Math.floor((1 + (p[i + 2] - cz) / rz) * H / 2);
+        const k = z * stride + x, h = p[i + 1] + (lip ? .13 : .055);
+        top[k] = Math.max(top[k], h);
+        top[k + 1] = Math.max(top[k + 1], h);
+        top[k + stride] = Math.max(top[k + stride], h);
+        top[k + stride + 1] = Math.max(top[k + stride + 1], h);
+      }
     }
+    cover(sculpt.pos);
+    if (coating) cover(coating);
+    if (lip) cover(lip);
     // Limit local slope in both directions to bridge hollows under taut film.
     for (const step of [1, -1, stride, -stride]) {
       const drop = Math.abs(step) === 1 ? .245 : .32;
@@ -105,7 +116,9 @@ export class IridescentBagMesh {
     }
     for (const [id, f] of this.folds) {
       f.energy *= Math.exp(-5.6 * dt);
-      if (f.energy < .005) this.folds.delete(id);
+      // Keep quiet contacts alive so a stationary finger cannot retrigger
+      // the initial fold every time its energy decays through the threshold.
+      if (f.energy < .005 && !fingers.some(active => active.id === id)) this.folds.delete(id);
     }
     for (const f of fingers) {
       const fold = this.folds.get(f.id) ?? { x: f.pos.x, z: f.pos.z, energy: .7 };
@@ -124,7 +137,7 @@ export class IridescentBagMesh {
       const notch = j === 2 ? .075 * smooth(edge, .93, 1) : 0;
       const x = cx + u * (rx - .062 * corner - notch), z = cz + v * (rz - .058 * corner);
       const seam = .175 + .009 * Math.sin(1.79 * i) + .012 * Math.cos(2.3 * j);
-      const open = (1 - smooth(edge, .905, 1)) * (1 - smooth(end, .761, .836));
+      const open = (1 - smooth(edge, .92, 1)) * (1 - smooth(end, .78, .848));
       let ripple = .008 * Math.sin(20 * x + 7 * z) * Math.sin(16 * z - 8 * x);
       for (const f of this.folds.values()) {
         const dx = x - f.x, dz = z - f.z, d = Math.hypot(dx, dz);
@@ -133,8 +146,8 @@ export class IridescentBagMesh {
       }
       const target = Math.max(top[k], .28 + .46 * (b.maxY - .2) * (1 - u * u) * (1 - v * v));
       const roof = this.envelope[k] = Math.max(target, this.envelope[k] * Math.exp(-5 * dt));
-      position.setXYZ(k, x, seam + open * (roof + ripple - seam), z);
-      position.setXYZ(k + count, x, seam + open * (.014 - seam), z);
+      position.setXYZ(k, x, seam + open * (roof + .033 * Math.tanh(ripple / .033) - seam), z);
+      position.setXYZ(k + count, x, seam + open * ((lip ? .002 : .014) - seam), z);
     }
     position.needsUpdate = true;
     this.mesh.geometry.computeVertexNormals();

@@ -114,6 +114,16 @@ export class TransientPlayer {
     this.voices.delete(source);
   }
 
+  fadeAll() {
+    for (const [source, voice] of this.voices) this.retire(source, voice);
+  }
+
+  fadeShell() {
+    for (const [source, voice] of this.voices) {
+      if (/^(tap_|choco_|sugar_|icing_|ceramic_clink)/.test(voice.bank)) this.retire(source, voice);
+    }
+  }
+
   dispose() {
     for (const source of this.voices.keys()) source.stop();
     this.voices.clear();

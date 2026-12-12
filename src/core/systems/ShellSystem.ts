@@ -168,7 +168,7 @@ export class ShellSystem {
   }
 
   applyPressure(contactPos: Vec3, toyCenter: Vec3, compression: number, fingerSpeed: number,
-    dt: number, bus: EventBus): void {
+    dt: number, bus: EventBus, pinch = 0, frameLoad?: Float64Array): void {
     if (!this.enabled || compression < .08) return;
     const dir = direction(contactPos, toyCenter);
     // The pad loads the nearest two sites directly. Its shoulders only pre-stress
@@ -179,15 +179,24 @@ export class ShellSystem {
       if (align > first) { second = first; first = align; }
       else if (align > second) second = align;
     }
+    // Touchscreens without force sensing report .77 after input mapping.
+    const pressure = Math.min(1, compression / .77) * (.63 + .3 * compression);
     for (const plate of this.plates) {
       if (plate.shattered) continue;
       const align = dot(plate.dir, dir);
       if (align < .44) continue;
-      const focus = ((align - .44) / .56) ** 2.15;
-      const load = align >= second ? 1 : .22;
-      // At .9 pressure, each successive stage takes roughly half a second.
-      const rate = plate.buckled ? (fingerSpeed > .4 ? 1.18 : .52) : plate.cracked ? .71 : .90;
-      const gain = compression * 1.05 * dt * focus * load * rate;
+      // Normalize to the closest site so the valleys between Voronoi sites
+      // respond like the crown. The second plate follows just behind it.
+      const focus = (align - .44) / Math.max(.001, first - .44);
+      const load = align === first ? 1 : align >= second ? .99 * Math.sqrt(focus) : .14 * focus ** 2;
+      const rate = plate.buckled ? (fingerSpeed > .4 ? .91 : .71) : plate.cracked ? .98 : 1.19;
+      const force = pressure * load * (1 + .7 * pinch);
+      // Coincident fingers share a pad. Only the strongest force at this
+      // site counts per tick, so five touches can't pulverize it on a tap.
+      const previous = frameLoad?.[plate.id] ?? 0;
+      if (force <= previous) continue;
+      const gain = (force - previous) * 1.05 * dt * rate;
+      if (frameLoad) frameLoad[plate.id] = force;
       this.loadPlate(plate, gain, contactPos, compression, bus);
     }
   }
@@ -208,7 +217,7 @@ export class ShellSystem {
     if (plate.buckled) {
       plate.sink = .65 + .35 * (plate.stress - .76) / .24;
       if (plate.stress >= 1 && this.shatterCooldown <= 0) {
-        this.shatterCooldown = .13;
+        this.shatterCooldown = .11;
         this.shatterPlate(plate, pos, bus);
         this.propagate(plate, pos, bus);
       }

@@ -17,6 +17,7 @@ export interface ShellStyleDef {
   color: string;
   rimColor: string;
   crackColor: string;
+  creviceColor: string;
   opacity: number;
   roughness: number;
   clearcoat: number;

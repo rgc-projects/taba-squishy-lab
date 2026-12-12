@@ -41,16 +41,12 @@ export class AsmrAudioEngine {
   private lastCrinkle = 0;
 
   constructor(bus: EventBus, private readonly platform: PlatformBridge) {
-    const output = () => this.graph;
+    const output = () => this.volume ? this.graph : undefined;
     const shell = this.shell = new ShellFoley(platform, output);
     const workshop = new WorkshopFoley(platform, output);
     this.off = [
       bus.on('settings:changed', e => this.applySettings(e.settings)),
-      bus.on('toy:changed', () => {
-        this.stop();
-        shell.reset();
-        this.nextContact = this.nextRelease = this.nextAccent = this.nextSnap = this.nextPop = 0;
-      }),
+      bus.on('toy:changed', () => this.silence()),
       bus.on('squish:impulse', e => this.impulse(e)),
       bus.on('squish:strain', e => this.strain(e)),
       bus.on('squish:release_wobble', e => this.release(e)),
@@ -60,7 +56,7 @@ export class AsmrAudioEngine {
         if (e.intensity > .33 && (spike > .16 || this.motion > .48)) this.snap(e.pos.x, e.intensity);
       }),
       bus.on('bubble:pop', e => {
-        const graph = this.graph;
+        const graph = output();
         if (graph && graph.now < this.nextPop) return;
         platform.vibrate('pop');
         if (!graph) return;
@@ -68,7 +64,10 @@ export class AsmrAudioEngine {
         this.nextAccent = Math.max(this.nextAccent, graph.now + .10);
         graph.player.play('slime_pop', graph.now, e.pos.x, .28 + .22 * unit(e.intensity));
       }),
-      bus.on('shell:reset', () => shell.reset()),
+      bus.on('shell:reset', () => {
+        shell.reset();
+        this.graph?.player.fadeShell();
+      }),
       bus.on('shell:tap', e => shell.tap(e)),
       bus.on('shell:crack', e => shell.crack(e)),
       bus.on('shell:buckle', e => shell.buckle(e)),
@@ -86,7 +85,7 @@ export class AsmrAudioEngine {
     this.platform.hapticsEnabled = settings.hapticsEnabled;
     this.graph?.master.configure(this.volume);
     this.graph?.mixer.configure(this.highQuality);
-    if (!this.volume) this.stop();
+    if (!this.volume) this.silence();
   }
 
   async unlock(): Promise<void> {
@@ -107,7 +106,7 @@ export class AsmrAudioEngine {
   }
 
   private snap(x: number, intensity: number) {
-    if (!this.graph || this.graph.now < this.nextSnap || this.shell.busy(this.graph.now)) return;
+    if (!this.volume || !this.graph || this.graph.now < this.nextSnap || this.shell.busy(this.graph.now)) return;
     const { now, player } = this.graph;
     this.nextSnap = now + .28 + Math.random() * .2;
     player.play('bag_snap', now, x, .06 + .13 * unit(intensity), { accent: true });
@@ -115,7 +114,7 @@ export class AsmrAudioEngine {
 
   private impulse(e: GameEventMap['squish:impulse']) {
     if (!e.shellContact) this.platform.vibrate('poke');
-    if (!this.graph) return;
+    if (!this.volume || !this.graph) return;
     const { now, player, body } = this.graph;
     const x = e.pos.x;
     this.pressUntil = now + .12;
@@ -141,10 +140,10 @@ export class AsmrAudioEngine {
     const attack = unit((this.pressUntil - now) / .12);
     const activity = this.motion = unit(e.fingerSpeed * .48 + Math.abs(e.strainRate) * .26 + attack * .42);
     const busy = this.shell.busy(now);
-    const shellIntact = e.audioProfile === 'slime' ? 0 : e.shellIntact;
+    const shellIntact = e.shellIntact;
     beds.update({ active: this.volume > 0, activity, compression: e.peakCompression, x,
       profile: e.audioProfile, bagEnabled: e.bagEnabled, shellIntact });
-    if (busy || activity < .32) return;
+    if (!this.volume || busy || activity < .32) return;
     this.platform.vibrate('squish');
     if (now < this.nextAccent || activity < .52 || shellIntact > .25) return;
     this.nextAccent = now + .42 + Math.random() * .45;
@@ -158,6 +157,14 @@ export class AsmrAudioEngine {
     }
   }
 
+  private silence() {
+    this.stop();
+    this.graph?.player.fadeAll();
+    this.graph?.body.dispose();
+    this.shell.reset();
+    this.nextContact = this.nextRelease = this.nextAccent = this.nextSnap = this.nextPop = 0;
+  }
+
   private stop() {
     this.graph?.beds.stop();
     this.pressUntil = this.motion = this.lastCrinkle = 0;
@@ -165,7 +172,7 @@ export class AsmrAudioEngine {
 
   private release(e: GameEventMap['squish:release_wobble']) {
     this.stop();
-    if (!this.graph) return;
+    if (!this.volume || !this.graph) return;
     const { player, body, now } = this.graph;
     const { release } = materials[e.audioProfile];
     const power = unit(e.wobbleEnergy * 2.8 + e.stretchAmount);

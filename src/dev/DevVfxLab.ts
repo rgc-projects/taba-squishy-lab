@@ -1,4 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
+import { Mesh, MeshPhysicalMaterial } from 'three';
 import { MATERIAL_FINISHES, SHELL_STYLES, TOY_CATALOG } from '../core/data/toys';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
 import type { SquishyRenderer } from '../render/SquishyRenderer';
@@ -41,10 +42,20 @@ export function mountDevVfxLab({ engine, renderer, clock }: Context) {
   const metrics = document.createElement('pre');
   panel.append('VFX LAB  /  F9', metrics);
   const flags = { wireframe: false, stressHeatmap: false };
+  function applyFlags() {
+    renderer.scene.traverse(obj => {
+      if (!(obj instanceof Mesh) || !(obj.material instanceof MeshPhysicalMaterial)) return;
+      const uniforms = obj.material.userData.studio;
+      if (!uniforms) return;
+      obj.material.wireframe = flags.wireframe;
+      uniforms.uStressHeatmap.value = Number(flags.stressHeatmap);
+    });
+  }
+  engine.bus.on('toy:changed', applyFlags);
   function flag(key: keyof typeof flags, label: string) {
     const control = button(label, () => {
       flags[key] = !flags[key];
-      renderer.setDebugFlags(flags);
+      applyFlags();
       pressed(control, flags[key]);
     });
     pressed(control, false);

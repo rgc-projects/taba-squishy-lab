@@ -296,12 +296,12 @@ describe('Shell and bubble systems', () => {
     game.beginFingerContact(1, point(), down);
     for (frame = 1; frame <= 95; frame++) game.stepFixed();
     expect(stages).toEqual(['shell:tap/intact', 'shell:crack/cracked', 'shell:buckle/buckled', 'shell:shatter/shattered']);
-    expect(times[1]).toBeGreaterThanOrEqual(.42);
-    expect(times[1]).toBeLessThanOrEqual(.50);
-    expect(times[2]).toBeGreaterThanOrEqual(.90);
-    expect(times[2]).toBeLessThanOrEqual(1.05);
-    expect(times[3]).toBeGreaterThanOrEqual(1.35);
-    expect(times[3]).toBeLessThanOrEqual(1.55);
+    expect(times[1]).toBeGreaterThanOrEqual(.28);
+    expect(times[1]).toBeLessThanOrEqual(.36);
+    expect(times[2]).toBeGreaterThanOrEqual(.62);
+    expect(times[2]).toBeLessThanOrEqual(.74);
+    expect(times[3]).toBeGreaterThanOrEqual(.95);
+    expect(times[3]).toBeLessThanOrEqual(1.15);
   });
 
   it('keeps a fingertip localized and staggers simultaneous breaks across fingers', () => {
@@ -319,7 +319,7 @@ describe('Shell and bubble systems', () => {
     }
     for (; frame < 252; frame++) game.stepFixed();
     expect(frames.length).toBeGreaterThanOrEqual(5);
-    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i-1]) * dt).toBeGreaterThanOrEqual(.13);
+    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i-1]) * dt).toBeGreaterThanOrEqual(.11);
   });
 
   it('passes a gentle stress bump along the closest intact seams only', () => {
@@ -341,7 +341,7 @@ describe('Shell and bubble systems', () => {
   it('accelerates buckled plates under rubbing and allows rhythmic taps to work them loose', () => {
     const game = play('crystal_berry'), { shell, bus } = game;
     game.beginFingerContact(1, point(), down);
-    tick(game, 60);
+    tick(game, 46);
     expect(shell.plates[0].stage).toBe('buckled');
     game.moveFingerContact(1, point(), down, point(.5, 0));
     tick(game, 14);
@@ -387,7 +387,7 @@ describe('Shell and bubble systems', () => {
   it('bounces gently, settles on the dish and stays there for four seconds', () => {
     const game = play('crystal_berry'), { shell } = game;
     game.beginFingerContact(1, point(0, 2.13), down);
-    tick(game, 87);
+    tick(game, 67);
     game.clearAllFingers();
     const flakes = shell.shards.filter(s => s.active && s.scale > .05);
     expect(flakes).toHaveLength(6);

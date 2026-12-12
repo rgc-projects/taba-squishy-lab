@@ -7,7 +7,7 @@ if (!fs.existsSync(distDir)) {
   process.exit(1);
 }
 
-const forbiddenTokens = ['DevVfxLab', 'mountDevVfxLab', 'src/dev/'];
+const forbiddenTokens = ['DevVfxLab', 'mountDevVfxLab', 'src/dev/', 'uStressHeatmap', 'setDebugFlags', 'F9 Lab'];
 const maxTotalBytes = 3.5 * 1024 * 1024; // 3.5 MB budget (well under 5 MB H5/minigame target)
 
 let totalBytes = 0;

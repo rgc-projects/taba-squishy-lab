@@ -9,7 +9,7 @@ interface Grab {
   weights: Float32Array;
 }
 
-function pinchAxis(fingers: readonly FingerContact[]) {
+export function pinchAxis(fingers: readonly FingerContact[]) {
   let best = 0, x = 0, z = 0, height = 0;
   for (const a of fingers) {
     for (const b of fingers) {
@@ -147,7 +147,7 @@ export class SoftBodySculptEngine {
     this.pressed = false;
   }
 
-  private deform(fingers: readonly FingerContact[]): number {
+  private deform(fingers: readonly FingerContact[], dt = 1/60): number {
     if (!this.pressed) this.base.set(this.holdShape ? this.pos : this.rest);
     this.pressed = true;
     this.releasing = false;
@@ -181,6 +181,12 @@ export class SoftBodySculptEngine {
       }
     }
 
+    // Unilateral viscoelastic contact. The last depressed height is the local
+    // memory, never an extra displacement added on every tick. Loading is
+    // immediate, unloading follows the material even during a continuous drag.
+    const trail = !pulls.length && !pinch.strength && presses.some(f => f.down > 0);
+    const keep = this.holdShape ? 1
+      : Math.exp(-3 * dt / (Math.max(.01, p.recoverySec) * (.42 + .82 * clamp(p.plasticity))));
     for (let k = 0; k < this.pos.length; k += 3) {
       const x = this.base[k], y = this.base[k + 1], z = this.base[k + 2];
       const rx = x - c.x, rz = z - c.z;
@@ -201,9 +207,15 @@ export class SoftBodySculptEngine {
         dz += f.z * side * f.r * .82;
       }
       dy -= Math.min(.95, compression) * s.y * h;
+      if (trail) dy = Math.min(dy, (this.pos[k + 1] - y) * keep);
       const radial = spread * p.bulgeFactor * (1.36 - .68 * h);
-      dx += rx * radial;
-      dz += rz * radial;
+      // Clay can retain an earlier expansion. Only push out to the new rim,
+      // never compound the radius about the origin with each fresh stroke.
+      const ax = this.rest[k] - c.x, az = this.rest[k + 2] - c.z;
+      const prior = this.holdShape ? ((rx - ax) * ax + (rz - az) * az) / Math.max(.01, ax * ax + az * az) : 0;
+      const expand = Math.max(0, radial - Math.max(0, prior));
+      dx += ax * expand;
+      dz += az * expand;
       if (pinch.strength) {
         const axial = rx * pinch.x + rz * pinch.z;
         const waist = Math.exp(-10 * ((y - pinch.height) / s.y) ** 2);
@@ -277,7 +289,7 @@ export class SoftBodySculptEngine {
     for (const id of this.grabs.keys()) {
       if (!fingers.some(f => f.mode === 'stretch' && f.id === id)) this.grabs.delete(id);
     }
-    const stretchAmount = fingers.length ? this.deform(fingers) : 0;
+    const stretchAmount = fingers.length ? this.deform(fingers, dt) : 0;
     const wobbleEnergy = fingers.length ? 0 : this.recover(dt);
     let sum = 0, peakCompression = 0;
     for (let k = 0; k < this.pos.length; k += 3) {

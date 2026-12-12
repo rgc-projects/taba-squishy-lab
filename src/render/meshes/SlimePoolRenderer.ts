@@ -20,7 +20,7 @@ function grid(field: SlimeFluidField) {
   const geometry = new T.BufferGeometry();
   const position = new T.BufferAttribute(new Float32Array(cells.length * 3), 3);
   cells.forEach((i, k) => position.setXYZ(k,
-    radius * (2 * (i % n) / (n - 1) - 1), 0, radius * (2 * Math.floor(i / n) / (n - 1) - 1)));
+    radius * (2 * (i % n) / (n - 1) - 1), field.restHeight[i], radius * (2 * Math.floor(i / n) / (n - 1) - 1)));
   geometry.setIndex(triangles);
   geometry.setAttribute('position', position.setUsage(T.DynamicDrawUsage));
   for (const name of ['normal','color','aStress','aDetail']) {
@@ -29,7 +29,8 @@ function grid(field: SlimeFluidField) {
       .setUsage(T.DynamicDrawUsage));
   }
   geometry.boundingSphere = new T.Sphere(new T.Vector3(0,.5,0), 1.8);
-  return { geometry, cells };
+  return { geometry, cells, vertexCount: cells.length, restPositions: position.array.slice() as Float32Array,
+    indices: geometry.index!.array as Uint16Array, pos: position.array };
 }
 
 function lathe(points: number[][]) {
@@ -46,6 +47,8 @@ export class SlimePoolRenderer {
   readonly group = new T.Group();
   readonly surface: T.Mesh<T.BufferGeometry,T.MeshPhysicalMaterial>;
   readonly library = new SquishyMaterialLibrary();
+  readonly sheet: ReturnType<typeof grid>;
+  readonly lip = new Float32Array(192 * 3);
   private readonly cells: number[];
   private readonly bowl = new T.Mesh(lathe([
     [0,.065],[.9,.065],[.98,.005],[1.11,.005],[1.19,.065],[1.37,.103],[1.55,.17],
@@ -70,7 +73,11 @@ export class SlimePoolRenderer {
   private readonly colors = [0xffea96,0xffafdf,0xa2fff0].map(hex => new T.Color(hex));
 
   constructor(private engine: GameEngine) {
-    const { geometry, cells } = grid(engine.slimeField);
+    const { geometry, cells } = this.sheet = grid(engine.slimeField);
+    for (let i = 0; i < 192; i++) {
+      const a = i * Math.PI / 96;
+      this.lip.set([1.76 * Math.cos(a), .82, 1.76 * Math.sin(a)], 3*i);
+    }
     this.cells = cells;
     this.surface = new T.Mesh(geometry, this.library.material);
     this.surface.receiveShadow = true;
@@ -83,12 +90,15 @@ export class SlimePoolRenderer {
   refreshAppearance() {
     const preset = this.engine.getMaterialPreset(), mat = this.surface.material;
     applyToyMaterial(mat, preset, this.engine.recipe, null);
-    mat.clearcoat = 1;
-    mat.clearcoatRoughness = .045;
-    mat.roughness = .06;
-    mat.iridescence = .33;
+    const jelly = this.engine.recipe.finish === 'translucent_jelly';
+    if (jelly) {
+      mat.clearcoat = 1;
+      mat.clearcoatRoughness = .045;
+      mat.roughness = .06;
+      mat.sheen = .26;
+    }
+    mat.iridescence = jelly ? .33 : .03;
     mat.iridescenceThicknessRange = [170, 460];
-    mat.sheen = .26;
     mat.transmission = Math.min(.23, preset.transmission);
     this.meniscus.material.color.set(preset.baseColor);
   }
@@ -121,9 +131,7 @@ export class SlimePoolRenderer {
     for (const mesh of Object.values(this.charms)) mesh.count = 0;
     for (const charm of field.charms) {
       const mesh = this.charms[charm.kind];
-      const { gx, gz } = field.worldToGrid(charm.x, charm.z);
-      const i = Math.round(gx) + field.size * Math.round(gz);
-      const y = field.smoothHeight[i] + .025 + .008 * Math.sin(time * 2 + charm.angle);
+      const y = charm.y + .008 * Math.sin(time * 2 + charm.angle);
       tmp.position.set(charm.x,y,charm.z);
       tmp.rotation.set(-Math.PI / 2 + .12 * Math.sin(charm.angle), 0, charm.angle);
       tmp.scale.setScalar(charm.scale);

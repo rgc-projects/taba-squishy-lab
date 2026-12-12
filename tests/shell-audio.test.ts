@@ -27,6 +27,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('retires active and scheduled sounds on mute, recoat and rapid toy replacement', async () => {
+  const { ctx, audio, game, bus } = setup();
+  await audio.unlock();
+  for (const toy of TOY_CATALOG) {
+    ctx.currentTime += .5;
+    game.selectToy(toy.id);
+    game.updateRecipe({ shellEnabled: false, bagEnabled: true });
+    const start = ctx.sources.length;
+    for (let id = 0; id < 5; id++) game.beginFingerContact(id, pos, down);
+    game.stepFixed();
+    expect(ctx.sources.slice(start).some(s => s.loop && s.bank === 'bag_loop')).toBe(true);
+    game.updateSettings({ highQuality: false });
+    game.updateRecipe({ bagEnabled: false, shellEnabled: true });
+    game.moveFingerContact(1, pos, down, { x: 1, y: 0, z: 0 });
+    game.stepFixed();
+    const wrapper = ctx.sources.slice(start).find(s => s.loop && s.bank === 'bag_loop');
+    expect(wrapper?.stop.mock.calls.at(-1)?.[0]).toBeCloseTo(ctx.currentTime + .14);
+    bus.emit('shell:shatter', { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 28 });
+    const flakes = ctx.sources.filter(s => s.when > ctx.currentTime);
+    expect(flakes.length).toBeGreaterThan(0);
+    game.recoatShell();
+    for (const s of flakes) expect(s.stop.mock.calls.at(-1)?.[0]).toBeLessThan(s.when);
+    bus.emit('craft:sprinkle_fx', { addin: 'star_charms' });
+    game.updateSettings({ masterVolume: 0, highQuality: true });
+    expect(ctx.sources.slice(start).every(s => s.stop.mock.calls.length > 0)).toBe(true);
+    const muted = ctx.sources.length;
+    ctx.currentTime += .4;
+    bus.emit('bubble:pop', pop);
+    bus.emit('shell:tap', contact);
+    bus.emit('craft:pour_fx', { paletteId: 'test' });
+    game.stepFixed();
+    expect(ctx.sources).toHaveLength(muted);
+    game.updateSettings({ masterVolume: 1 });
+    bus.emit('bubble:pop', pop);
+    expect(ctx.samples.at(-1)?.bank).toBe('slime_pop');
+    expect(ctx.sources.at(-1)?.when).toBe(ctx.currentTime);
+    game.selectToy('taba_paw');
+    expect(ctx.sources.at(-1)?.stop).toHaveBeenCalled();
+    for (const s of ctx.sources.slice(start)) s.onended?.();
+  }
+  audio.dispose();
+  expect(ctx.close).toHaveBeenCalledOnce();
+});
+
 it('reports the fastest active finger in 3D on each fixed step, including idle', () => {
   const game = new GameEngine();
   const speeds: number[] = [];
@@ -412,11 +456,10 @@ it('coalesces five concurrent presses across every toy, shell and wrapper combin
     const first = ctx.samples.length;
     for (let id = 0; id < 5; id++) game.beginFingerContact(id, pos, down);
     if (bagEnabled) bus.emit('bag:crinkle', { pos, intensity: 1 });
-    const sugar = shell.audioKind === 'sugar' && !game.isSlimeFluidMode();
+    const sugar = shell.audioKind === 'sugar';
     const taps = ctx.samples.slice(first);
-    expect(taps.map(s => s.bank)).toEqual([game.isSlimeFluidMode() ? 'slime_loop' : sugar ? 'tap_sugar' : 'tap_choco']);
-    expect(taps[0].filter?.frequency.value).toBe(game.isSlimeFluidMode() ? 1670
-      : sugar ? 4000 : shell.audioKind === 'icing' ? 2400 : 1800);
+    expect(taps.map(s => s.bank)).toEqual([sugar ? 'tap_sugar' : 'tap_choco']);
+    expect(taps[0].filter?.frequency.value).toBe(sugar ? 4000 : shell.audioKind === 'icing' ? 2400 : 1800);
     game.clearAllFingers();
   }
   audio.dispose();

@@ -7,11 +7,11 @@ import { EventBus } from './EventBus';
 import { FixedStepAccumulator } from './FixedStepAccumulator';
 import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
-import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
+import { pinchAxis, SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
 import { ProgressSystem } from './systems/ProgressSystem';
-import { ShellSystem } from './systems/ShellSystem';
+import { PLATE_DIRS, ShellSystem } from './systems/ShellSystem';
 import type {
   CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
   SaveDataV2, ShowcaseCreation, ToyId, Vec3,
@@ -20,6 +20,7 @@ import type {
 export { DEFAULT_SETTINGS };
 
 const DOWN = { x: 0, y: -1, z: 0 };
+const finite = (p: Vec3) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 const limit = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 
 function idleTelemetry(): EngineTelemetry {
@@ -49,6 +50,7 @@ export class GameEngine {
   private fingers: FingerContact[] = [];
   private pulls = new Map<number, { origin: Vec3; peak: number }>();
   private crinkleCooldown = 0;
+  private readonly frameLoad = new Float64Array(PLATE_DIRS.length);
 
   constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number } = {}) {
     this.sandboxMode = options.sandboxMode ?? false;
@@ -223,7 +225,7 @@ export class GameEngine {
   }
 
   private tap(pos: Vec3, pressure: number) {
-    const shellContact = this.shell.enabled && !this.isSlimeFluidMode() && this.shell.getShatteredRatio() < 1;
+    const shellContact = this.shell.enabled && this.shell.getShatteredRatio() < 1;
     let intensity = pressure;
     if (shellContact) {
       const center = this.shellCenter();
@@ -242,6 +244,7 @@ export class GameEngine {
     mode: FingerContact['mode'] = this.tool === 'stretch' ? 'stretch' : 'knead',
     pressure = .9, radius = .62): void {
     if (this.tool === 'orbit' || this.contacts.size >= 5 || this.contacts.has(id)) return;
+    if (!finite(pos) || !finite(pushDir) || !Number.isFinite(pressure) || !Number.isFinite(radius)) return;
     const f = { id, mode, pos: { ...pos }, pushDir: { ...pushDir }, vel: { x: 0, y: 0, z: 0 },
       radius: limit(radius, .04, 2), pressure: limit(pressure) };
     this.contacts.set(id, f);
@@ -253,6 +256,7 @@ export class GameEngine {
 
   moveFingerContact(id: number, pos: Vec3, pushDir: Vec3, vel: Vec3, pressure = .9,
     mode?: FingerContact['mode']): void {
+    if (!finite(pos) || !finite(pushDir) || !finite(vel) || !Number.isFinite(pressure)) return;
     const f = this.contacts.get(id);
     if (!f) return;
     if (mode && f.mode !== mode) {
@@ -317,21 +321,23 @@ export class GameEngine {
     this.shell.stepShards(dt);
     let effectiveFingers = fingers;
     let fingerSpeed = 0;
-    const center = this.shell.enabled && !fluid && fingers.length ? this.shellCenter() : null;
+    const center = this.shell.enabled && fingers.length ? this.shellCenter() : null;
+    const pinch = center && fingers.length > 1 ? pinchAxis(fingers).strength : 0;
+    if (center) this.frameLoad.fill(0);
     for (const f of fingers) {
       const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
       if (!Number.isFinite(speed)) continue;
       fingerSpeed = Math.max(fingerSpeed, speed);
-      if (center) this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus);
+      if (center) this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus, pinch, this.frameLoad);
     }
     if (center) {
       effectiveFingers = fingers.map(f => {
-        if (f.mode !== 'knead') return f;
+        if (!fluid && f.mode !== 'knead') return f;
         const resistance = this.shell.getLocalResistance(f.pos, center);
         return { ...f, pressure: f.pressure * (1 - resistance * .60) };
       });
     }
-    const metrics = fluid ? fluid.step(dt, fingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
+    const metrics = fluid ? fluid.step(dt, effectiveFingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
     const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
     this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
     this.telemetry = {
@@ -344,7 +350,8 @@ export class GameEngine {
     if (fingers.length && strainEnergy > .01) {
       const kneading = fingers.some(f => f.mode === 'knead' && f.pressure > .05);
       if (!this.sandboxMode) this.progress.recordSquish(dt, this.recipe, strainEnergy, kneading);
-      if (this.recipe.bagEnabled && this.crinkleCooldown <= 0) {
+      if (this.recipe.bagEnabled && this.crinkleCooldown <= 0
+        && (fingerSpeed > .04 || Math.abs(strainRate) > .03)) {
         this.bus.emit('bag:crinkle', { pos: { ...contactPos }, intensity: limit(strainEnergy * 2) });
         this.crinkleCooldown = .12;
       }

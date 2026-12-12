@@ -21,7 +21,7 @@ describe('CrispyGlazeLayer', () => {
     const isWall = (i: number) => geometry.attributes.aLayer.getZ(i) === 1;
     const shader = { ...T.ShaderLib.physical, uniforms: {} as Record<string, T.IUniform> };
     surface.material.onBeforeCompile(shader);
-    expect(shader.vertexShader).toContain('uThickness * aLayer.y');
+    expect(shader.vertexShader).not.toContain('uThickness');
     expect(shader.fragmentShader).toContain('uCrackColor *');
     const { aLayer, aRest, position, normal } = geometry.attributes;
     const top = Array.from({ length: position.count }, (_, i) => i)
@@ -59,9 +59,10 @@ describe('CrispyGlazeLayer', () => {
         });
       }
       const u = shader.uniforms;
-      expect(u.uThickness.value).toBe(style.thickness);
+      expect(layer.coatingPositions).toBe(position.array);
       expect(u.uRimColor.value.getHexString()).toBe(style.rimColor.slice(1));
       expect(u.uCrackColor.value.getHexString()).toBe(style.crackColor.slice(1));
+      expect(u.uCreviceColor.value.getHexString()).toBe(style.creviceColor.slice(1));
       expect(u.uHasFlecks.value).toBe(Number(!!style.fleckColor));
       const press = (frames: number) => {
         for (let i = 0; i < frames; i++) {
@@ -71,13 +72,13 @@ describe('CrispyGlazeLayer', () => {
         layer.update(game.sculpt);
       };
       const plate = game.shell.plates[0];
-      press(30);
+      press(24);
       expect(plate.stage).toBe('cracked');
       expect(u.uStress.value[0]).toBe(1);
-      expect(top.every(i => depth(i) === 0)).toBe(true);
+      expect(top.every(i => Math.abs(depth(i) - style.thickness) < 1e-5)).toBe(true);
       expect(visibleIndices().some(isWall)).toBe(false);
       expect(pieces.count).toBe(0);
-      press(30);
+      press(22);
       expect(plate.stage).toBe('buckled');
       expect(plate.sink).toBeGreaterThan(0);
       expect(u.uSink.value[0]).toBeCloseTo(plate.sink);
@@ -87,8 +88,8 @@ describe('CrispyGlazeLayer', () => {
       expect(Math.max(...offsets) - Math.min(...offsets)).toBeGreaterThan(.001);
       expect(top.every((i, k) => {
         const { x, z } = rest(i).sub(pivot);
-        const tilt = (x * plate.tiltX + z * plate.tiltZ) * .032;
-        return Math.abs(offsets[k] - (tilt - .022) * plate.sink) < 1e-5;
+        const tilt = T.MathUtils.clamp((x * plate.tiltX + z * plate.tiltZ) * .032, -.018, .018);
+        return Math.abs(offsets[k] - style.thickness - (tilt - .03) * plate.sink) < 1e-5;
       })).toBe(true);
       press(30);
       expect(plate.stage).toBe('shattered');
