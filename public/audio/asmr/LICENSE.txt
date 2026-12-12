@@ -1,6 +1,7 @@
 All audio samples in this directory are derived from verified CC0 1.0 Universal
 (Public Domain) real-world Foley recordings from Freesound.org, trimmed, high-pass
-cleaned (35 Hz), normalized, equal-power loop-crossfaded, and mastered to 48 kHz MP3:
+cleaned (38 Hz), spectrally shaped per material, peak-limited (-4 dBFS headroom),
+equal-power loop-crossfaded, and mastered to 48 kHz MP3:
 
 1. Breadbag Crinkling (by jay_mar) [CC0 1.0]
    https://freesound.org/s/559764/
@@ -22,39 +23,38 @@ cleaned (35 Hz), normalized, equal-power loop-crossfaded, and mastered to 48 kHz
    https://freesound.org/s/756421/
 10. choc_unwrap_break (by pbeare70) [CC0 1.0]
    https://freesound.org/s/851574/
-11. Crack and Crunch (by Aurelon) [CC0 1.0]
+11. Chocolate Crumble and Snapping / Cutting ( Moderately thick and hard dark chocolate ).wav (by Finnssound) [CC0 1.0]
+   https://freesound.org/s/660866/
+12. Crack and Crunch (by Aurelon) [CC0 1.0]
    https://freesound.org/s/422623/
-12. Cracker Foley 6 Close.wav (by newagesoup) [CC0 1.0]
+13. Cracker Foley 6 Close.wav (by newagesoup) [CC0 1.0]
    https://freesound.org/s/415640/
-13. Crisp Crunch.m4a (by Yin_Yang_Jake007) [CC0 1.0]
+14. Crisp Crunch.m4a (by Yin_Yang_Jake007) [CC0 1.0]
    https://freesound.org/s/443469/
-14. squishing gel between hands (by breadparticles) [CC0 1.0]
+15. squishing gel between hands (by breadparticles) [CC0 1.0]
    https://freesound.org/s/575333/
-15. Granola_Bar_Crack.wav (by drewsimko) [CC0 1.0]
-   https://freesound.org/s/682877/
-16. WD-40 less than half Full - Fingernail tap center of bottle - horizontal - hollow 1 (by Sadiquecat) [CC0 1.0]
-   https://freesound.org/s/739319/
-17. ice cracking (by getwecked) [CC0 1.0]
+16. ice cracking (by getwecked) [CC0 1.0]
    https://freesound.org/s/764657/
-18. Metalic paper - Handling and crushing - icy breaking shards like (by Sadiquecat) [CC0 1.0]
+17. Metalic paper - Handling and crushing - icy breaking shards like (by Sadiquecat) [CC0 1.0]
    https://freesound.org/s/716395/
-19. Liquid Gurgle Pour Splash FF211.aif (by martinimeniscus) [CC0 1.0]
+18. Liquid Gurgle Pour Splash FF211.aif (by martinimeniscus) [CC0 1.0]
    https://freesound.org/s/200349/
-20. 190135_Tapping nails on a table.wav (by AlbertCoetser) [CC0 1.0]
+19. 190135_Tapping nails on a table.wav (by AlbertCoetser) [CC0 1.0]
    https://freesound.org/s/492141/
-21. Scotch Tape.wav (by Mrthenoronha) [CC0 1.0]
+20. Scotch Tape.wav (by Mrthenoronha) [CC0 1.0]
    https://freesound.org/s/369915/
-22. slime - squishing sounds (by rubberduck9999) [CC0 1.0]
+21. slime - squishing sounds (by rubberduck9999) [CC0 1.0]
    https://freesound.org/s/680447/
-23. Pressing down on sponge (by emilyneiswonger) [CC0 1.0]
+22. Pressing down on sponge (by emilyneiswonger) [CC0 1.0]
    https://freesound.org/s/594753/
-24. Sponge Being Squeezed.wav (by mlsulli) [CC0 1.0]
+23. Sponge Being Squeezed.wav (by mlsulli) [CC0 1.0]
    https://freesound.org/s/234872/
-25. Sprinkles (by AlanFlores02) [CC0 1.0]
+24. Sprinkles (by AlanFlores02) [CC0 1.0]
    https://freesound.org/s/803174/
-26. Cellotape Peeling Perc 01.mp3 (by morganjbryan) [CC0 1.0]
+25. Cellotape Peeling Perc 01.mp3 (by morganjbryan) [CC0 1.0]
    https://freesound.org/s/642316/
-27. Teapot Lid Small 170428_1476.wav (by megashroom) [CC0 1.0]
+26. Teapot Lid Small 170428_1476.wav (by megashroom) [CC0 1.0]
    https://freesound.org/s/390342/
-28. few small branches snapping, close up, high frequency,H6.wav (by Bini_trns) [CC0 1.0]
-   https://freesound.org/s/354103/
+
+Kenney Impact Sounds (impactWood_light_000..003) [CC0 1.0]
+   https://kenney.nl/assets/impact-sounds

@@ -22,7 +22,8 @@ class Bed {
   private readonly path: SpatialPath;
   private readonly decks = new Set<AudioBufferSourceNode>();
   private next = 0;
-  private retiring = false;
+  private watchdog?: ReturnType<typeof setTimeout>;
+  retiring = false;
 
   constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank, mixer: SpatialMixer,
     readonly profile: BedProfile, x: number) {
@@ -70,23 +71,29 @@ class Bed {
     const brightness = unit(activity * .84 + compression * .16);
     this.filter.frequency.setTargetAtTime(minHz + (maxHz - minHz) * brightness, now, .042);
     this.path.move(x);
-    const level = this.level.gain;
-    level.cancelScheduledValues(now);
-    level.setTargetAtTime(gain * Math.sqrt(activity) * (.6 + .4 * compression), now, .032);
-    // If simulation frames halt, fade to silence and let the scheduled decks expire.
-    level.setTargetAtTime(0, now + .2, .03);
+    const target = gain * Math.sqrt(activity) * (.6 + .4 * compression);
+    this.level.gain.setTargetAtTime(target, now, .042);
+    // Detect stalled simulation frames without interrupting the gain envelope.
+    if (typeof window !== 'undefined') {
+      clearTimeout(this.watchdog);
+      this.watchdog = setTimeout(() => this.fade(), 220);
+    }
   }
 
   fade() {
+    if (this.retiring) return;
+    clearTimeout(this.watchdog);
     this.retiring = true;
     const now = this.ctx.currentTime;
-    this.level.gain.cancelScheduledValues(now);
-    this.level.gain.setTargetAtTime(0, now, .018);
-    for (const deck of this.decks) deck.stop(now + .1);
+    const level = this.level.gain;
+    level.cancelAndHoldAtTime?.(now);
+    level.setTargetAtTime(0, now, .025);
+    for (const deck of this.decks) deck.stop(now + .14);
     if (!this.decks.size) this.disconnect();
   }
 
   private disconnect() {
+    clearTimeout(this.watchdog);
     this.filter.disconnect();
     this.level.disconnect();
     this.path.dispose();
@@ -106,14 +113,14 @@ export class ContinuousLayer {
       return;
     }
     const material = materials[profile === 'crispy' && shellIntact < .25 ? 'silicone' : profile];
-    if (this.toy?.profile !== material) {
+    if (this.toy?.profile !== material || this.toy.retiring) {
       this.toy?.fade();
       this.toy = new Bed(this.ctx, this.bank, this.mixer, material, x);
     }
     const gain = (bagEnabled ? .32 : .44) * (1 - .65 * unit(shellIntact));
     this.toy.update(unit(activity), unit(compression), x, gain);
     if (bagEnabled) {
-      this.wrapper ??= new Bed(this.ctx, this.bank, this.mixer, bag, x);
+      if (!this.wrapper || this.wrapper.retiring) this.wrapper = new Bed(this.ctx, this.bank, this.mixer, bag, x);
       this.wrapper.update(unit(activity), unit(compression), x, .24);
     } else if (this.wrapper) {
       this.wrapper.fade();

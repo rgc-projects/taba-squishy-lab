@@ -8,6 +8,7 @@ class Param {
   exponentialRampToValueAtTime = vi.fn((_value: number, _when: number) => {});
   setValueCurveAtTime = vi.fn((_values: Float32Array, _when: number, _duration: number) => {});
   cancelScheduledValues = vi.fn();
+  cancelAndHoldAtTime = vi.fn((_when: number) => {});
 }
 
 class Node {
@@ -21,6 +22,17 @@ class Node {
 
 interface Clip { name: string; duration: number }
 
+class Filter extends Node {
+  type = '';
+  frequency = new Param();
+  gain = new Param();
+  Q = new Param();
+}
+
+class Gain extends Node {
+  gain = new Param();
+}
+
 class Source extends Node {
   buffer!: Clip;
   loop = false;
@@ -31,6 +43,12 @@ class Source extends Node {
   get when() { return this.start.mock.calls[0][0]; }
   get name() { return this.buffer.name; }
   get bank() { return this.name.replace(/_\d+\.mp3$/, ''); }
+  get filter() { return this.outputs[0] instanceof Filter ? this.outputs[0] : undefined; }
+  get envelope(): Param {
+    const level = this.filter ? this.filter.outputs[0] : this.outputs[0];
+    if (!(level instanceof Gain)) throw new Error('Missing source gain');
+    return level.gain;
+  }
 }
 
 export class MockAudio {
@@ -50,19 +68,17 @@ export class MockAudio {
     const data = Array.from({ length: channels }, () => new Float32Array(length));
     return { name: 'noise', duration: length / rate, getChannelData: (i: number) => data[i] };
   });
-  createGain = vi.fn(() => Object.assign(new Node(), { gain: new Param() }));
+  createGain = vi.fn(() => new Gain());
   createStereoPanner = vi.fn(() => Object.assign(new Node(), { pan: new Param() }));
   createChannelSplitter = vi.fn(() => new Node());
   createChannelMerger = vi.fn(() => new Node());
   createDelay = vi.fn(() => Object.assign(new Node(), { delayTime: new Param() }));
-  createWaveShaper = vi.fn(() => Object.assign(new Node(), { curve: null }));
+  createWaveShaper = vi.fn(() => Object.assign(new Node(), { curve: null as Float32Array | null, oversample: 'none' }));
   createConvolver = vi.fn(() => Object.assign(new Node(), { buffer: null }));
   createDynamicsCompressor = vi.fn(() => Object.assign(new Node(), {
     threshold: new Param(), ratio: new Param(), knee: new Param(), attack: new Param(), release: new Param(),
   }));
-  createBiquadFilter = vi.fn(() => Object.assign(new Node(), {
-    type: '', frequency: new Param(), gain: new Param(), Q: new Param(),
-  }));
+  createBiquadFilter = vi.fn(() => new Filter());
   decodeAudioData = vi.fn(async (bytes: ArrayBuffer) => {
     const name = new TextDecoder().decode(bytes).split('/').pop()!;
     return { name, duration: name.includes('loop') ? 2.8 : .65 };

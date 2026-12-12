@@ -45,7 +45,10 @@ export class PhysicalFoley {
 
   excite(when: number, x: number, bands: readonly number[], durationMs: number, gain: number) {
     if (this.ctx.state !== 'running') return;
-    const duration = Math.min(8, Math.max(2, durationMs)) / 1000;
+    const duration = Math.min(8, Math.max(4, durationMs)) / 1000;
+    const tilt = this.ctx.createBiquadFilter();
+    tilt.type = 'lowpass';
+    tilt.frequency.value = 2600;
     const filters = bands.slice(0, 3).map(hz => {
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'bandpass';
@@ -55,9 +58,9 @@ export class PhysicalFoley {
     });
     this.burst(when, x, duration, filters, (env, start) => {
       env.setValueAtTime(0, start);
-      env.linearRampToValueAtTime(gain * .125, start + .0006);
+      env.linearRampToValueAtTime(gain * .045, start + .003);
       env.linearRampToValueAtTime(0, start + duration);
-    });
+    }, tilt);
   }
 
   exhale(when: number, x: number, duration: number, gain: number) {
@@ -75,7 +78,7 @@ export class PhysicalFoley {
       air.frequency.setValueAtTime(5500, start);
       air.frequency.exponentialRampToValueAtTime(1000, start + duration);
       env.setValueAtTime(0, start);
-      env.linearRampToValueAtTime(gain, start + duration * .16);
+      env.linearRampToValueAtTime(Math.min(.035, gain), start + duration * .16);
       env.exponentialRampToValueAtTime(.0001, start + duration - .01);
       env.linearRampToValueAtTime(0, start + duration);
     }, tilt);

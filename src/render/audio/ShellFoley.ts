@@ -3,6 +3,26 @@ import type { PlatformBridge } from '../../platform/PlatformBridge';
 import type { FoleyOutput } from './AsmrAudioEngine';
 import { shells } from './MaterialProfiles';
 
+function tone(rate: number, lowpass?: number) {
+  const filter: [BiquadFilterType, number] | undefined = lowpass ? ['lowpass', lowpass] : undefined;
+  return { rate, fixedRate: true, filter };
+}
+
+const tuning = {
+  choco: {
+    tap: tone(.90, 1800), crack: tone(.88, 3000), buckle: tone(.84, 2600),
+    secondary: tone(.80, 2400), shatter: tone(.84, 2800), flake: tone(.88, 1750),
+  },
+  icing: {
+    tap: tone(1.02, 2400), crack: tone(.94, 4800), buckle: tone(.94, 4500),
+    secondary: tone(.90, 4000), shatter: tone(.94, 4500), flake: tone(.94, 2200),
+  },
+  sugar: {
+    tap: tone(.98, 4000), crack: tone(.98), buckle: tone(.98),
+    secondary: tone(.94), shatter: tone(.98), flake: { filter: ['highpass', 1600] as [BiquadFilterType, number] },
+  },
+};
+
 export class ShellFoley {
   private nextCrack = 0;
   private nextShatter = 0;
@@ -23,9 +43,10 @@ export class ShellFoley {
     const { now, player, body } = out;
     const shell = shells[audioKind];
     this.quietUntil = Math.max(this.quietUntil, now + .085);
-    const gain = .22 + .27 * intensity;
-    player.play(shell.tap, now, pos.x, gain, { rate: audioKind === 'icing' ? 1.12 : 1 });
-    body.excite(now, pos.x, shell.bands, 5, gain);
+    const gain = audioKind === 'choco' ? .22 + .20 * intensity
+      : (audioKind === 'icing' ? .22 : .20) + .18 * intensity;
+    const played = player.play(shell.tap, now, pos.x, gain, tuning[audioKind].tap);
+    if (!played) body.excite(now, pos.x, shell.bands, 5, gain);
   }
 
   crack({ pos, intensity, audioKind }: GameEventMap['shell:crack']) {
@@ -38,9 +59,9 @@ export class ShellFoley {
     this.nextCrack = now + .038;
     this.quietUntil = now + .095;
     const shell = shells[audioKind];
-    const gain = .21 + .38 * intensity;
-    player.play(shell.crack, now, pos.x, gain);
-    body.excite(now, pos.x, shell.bands, 4, gain);
+    const gain = audioKind === 'choco' ? .24 + .28 * intensity : .22 + .26 * intensity;
+    const played = player.play(shell.crack, now, pos.x, gain, tuning[audioKind].crack);
+    if (!played) body.excite(now, pos.x, shell.bands, 4, gain);
   }
 
   buckle({ pos, audioKind }: GameEventMap['shell:buckle']) {
@@ -51,11 +72,11 @@ export class ShellFoley {
     const shell = shells[audioKind];
     this.nextCrack = now + .038;
     this.quietUntil = now + .16;
-    player.play(shell.buckle, now, pos.x, .54, { rate: audioKind === 'choco' ? .9 : .78 });
-    player.play(shell.crack, now + .032, pos.x - .12, .19, { accent: true });
-    player.play(shell.crack, now + .078, pos.x + .14, .12, { accent: true });
-    player.play('slime_pop', now + .048, pos.x, .18, { rate: .74, filter: ['lowpass', 980], accent: true });
-    body.excite(now, pos.x, shell.bands, 8, .54);
+    const sound = tuning[audioKind];
+    const played = player.play(shell.buckle, now, pos.x, .46, sound.buckle);
+    if (!played) body.excite(now, pos.x, shell.bands, 8, .46);
+    const delay = audioKind === 'choco' ? .042 : .040;
+    player.play(shell.crack, now + delay, pos.x - .12, .16, { ...sound.secondary, accent: true });
   }
 
   shatter({ pos, audioKind }: GameEventMap['shell:shatter']) {
@@ -67,13 +88,17 @@ export class ShellFoley {
     this.nextCrack = this.nextShatter = now + .038;
     this.quietUntil = now + .2;
     const shell = shells[audioKind];
-    player.play(shell.shatter, now, pos.x, .71, { rate: 1.04 });
-    body.excite(now, pos.x, shell.bands, 6, .71);
-    const count = 3 + Math.floor(Math.random() * 3);
+    const sound = tuning[audioKind];
+    const chocolate = audioKind === 'choco';
+    const gain = chocolate ? .54 : .48;
+    const played = player.play(shell.shatter, now, pos.x, gain, sound.shatter);
+    if (!played) body.excite(now, pos.x, shell.bands, 6, gain);
+    const count = 2 + Math.floor(Math.random() * (chocolate ? 3 : 2));
     for (let i = 0; i < count; i++) {
-      const delay = .045 + .195 * (i + Math.random() * .72) / count;
+      const delay = .055 + .185 * (i + Math.random() * .72) / count;
       const x = pos.x * .75 + (i % 2 ? 1 : -1) * (.2 + Math.random() * .58);
-      player.play('ceramic_clink', now + delay, x, .19 - i * .023);
+      const drop = chocolate ? .18 - i * .025 : audioKind === 'icing' ? .13 : .08 - i * .015;
+      player.play(shell.flake, now + delay, x, drop, sound.flake);
     }
   }
 }

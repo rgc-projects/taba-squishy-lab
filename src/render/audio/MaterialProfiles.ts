@@ -2,8 +2,9 @@ import type { ShellAudioKind, ToyDefinition } from '../../core/types';
 
 export const AUDIO_BANK_COUNTS = {
   bag_loop: 3, silicone_loop: 2, slime_loop: 2, foam_loop: 1,
-  bag_snap: 5, tap_choco: 2, tap_sugar: 3,
-  choco_crack: 5, choco_buckle: 4, sugar_crack: 4, icing_crack: 4,
+  bag_snap: 5, tap_choco: 4, tap_sugar: 3,
+  choco_crack: 5, choco_buckle: 4, choco_flake: 4,
+  sugar_crack: 4, icing_crack: 4,
   ceramic_clink: 5, silicone_peel: 5, slime_pop: 5, foam_exhale: 2,
   pour: 1, sprinkle: 2, tray_set: 2,
 } as const;
@@ -62,20 +63,21 @@ interface Crust {
   crack: Bank;
   buckle: Bank;
   shatter: Bank;
+  flake: Bank;
   bands: readonly number[];
 }
 
 export const shells: Record<ShellAudioKind, Crust> = {
   choco: {
     tap: 'tap_choco', crack: 'choco_crack', buckle: 'choco_buckle', shatter: 'choco_crack',
-    bands: [290, 760, 1840],
+    flake: 'choco_flake', bands: [290, 760, 1840],
   },
   sugar: {
     tap: 'tap_sugar', crack: 'sugar_crack', buckle: 'sugar_crack', shatter: 'sugar_crack',
-    bands: [1100, 2940, 5650],
+    flake: 'ceramic_clink', bands: [1100, 2940, 5650],
   },
   icing: {
     tap: 'tap_choco', crack: 'icing_crack', buckle: 'icing_crack', shatter: 'icing_crack',
-    bands: [480, 1380, 3250],
+    flake: 'choco_flake', bands: [480, 1380, 3250],
   },
 };

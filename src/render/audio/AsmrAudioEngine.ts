@@ -119,9 +119,9 @@ export class AsmrAudioEngine {
     this.nextAccent = now + .22;
     if (!e.shellContact) {
       const gain = .18 + .22 * unit(e.intensity);
-      player.play(e.audioProfile === 'foam' ? 'foam_exhale' : 'slime_pop', now, x, gain,
+      const played = player.play(e.audioProfile === 'foam' ? 'foam_exhale' : 'slime_pop', now, x, gain,
         { rate: .78, filter: ['lowpass', 1050] });
-      body.excite(now, x, [165, 510, 920], 8, gain);
+      if (!played) body.excite(now, x, [165, 510, 920], 8, gain);
     }
     if (e.bagEnabled) this.snap(x, e.shellContact ? .08 : e.intensity);
   }
@@ -161,7 +161,7 @@ export class AsmrAudioEngine {
     const x = e.pos.x;
     if (release === 'foam_exhale' || e.slowRise) {
       player.play('foam_exhale', now, x, .36 + .1 * power);
-      body.exhale(now, x, .78 + .17 * power, .043);
+      body.exhale(now, x, .78 + .17 * power, .035);
     } else if (e.stretchAmount > .13 || (release === 'silicone_peel' && power > .04)) {
       player.play('silicone_peel', now, x, .19 + .21 * power);
     } else if (power > .005) {
