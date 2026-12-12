@@ -223,6 +223,7 @@ export interface SaveDataV2 {
 }
 
 export interface EngineTelemetry {
+  fingerSpeed: number;
   strainEnergy: number;
   strainRate: number;
   peakCompression: number;

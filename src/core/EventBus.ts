@@ -33,7 +33,7 @@ export interface GameEventMap {
   'showcase:updated': { showcase: ShowcaseCreation[] };
   'squish:impulse': TouchSound & { intensity: number; shellContact?: boolean };
   'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind };
-  'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number };
+  'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number; slowRise?: boolean };
   'bag:crinkle': { pos: Vec3; intensity: number };
   'shell:tap': ShellContact;
   'shell:crack': ShellContact;

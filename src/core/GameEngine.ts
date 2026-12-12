@@ -23,7 +23,7 @@ const DOWN = { x: 0, y: -1, z: 0 };
 const limit = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 
 function idleTelemetry(): EngineTelemetry {
-  return { strainEnergy: 0, strainRate: 0, peakCompression: 0, isInteracting: false,
+  return { fingerSpeed: 0, strainEnergy: 0, strainRate: 0, peakCompression: 0, isInteracting: false,
     activeFingerCount: 0, contactPos: { x: 0, y: 0, z: 0 }, shatteredRatio: 0,
     remainingBubbles: 0, activeShards: 0, wobbleEnergy: 0 };
 }
@@ -285,7 +285,8 @@ export class GameEngine {
     if (!this.sandboxMode && stretchAmount > .35) this.progress.recordStretchPull(this.selectedToyId);
     if (!this.fingers.length) {
       const wobbleEnergy = this.recipe.holdShape ? 0 : this.telemetry.strainEnergy * this.getSculptPreset().wobbleAmp;
-      this.bus.emit('squish:release_wobble', { ...this.sound(f.pos), stretchAmount, wobbleEnergy });
+      this.bus.emit('squish:release_wobble', { ...this.sound(f.pos), stretchAmount, wobbleEnergy,
+        slowRise: this.recipe.finish === 'memory_foam' });
     }
   }
 
@@ -315,12 +316,15 @@ export class GameEngine {
     const fingers = this.fingers;
     this.shell.stepShards(dt);
     let effectiveFingers = fingers;
-    if (this.shell.enabled && !fluid && fingers.length) {
-      const center = this.shellCenter();
-      for (const f of fingers) {
-        const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
-        this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus);
-      }
+    let fingerSpeed = 0;
+    const center = this.shell.enabled && !fluid && fingers.length ? this.shellCenter() : null;
+    for (const f of fingers) {
+      const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
+      if (!Number.isFinite(speed)) continue;
+      fingerSpeed = Math.max(fingerSpeed, speed);
+      if (center) this.shell.applyPressure(f.pos, center, f.pressure, speed, dt, this.bus);
+    }
+    if (center) {
       effectiveFingers = fingers.map(f => {
         if (f.mode !== 'knead') return f;
         const resistance = this.shell.getLocalResistance(f.pos, center);
@@ -331,7 +335,7 @@ export class GameEngine {
     const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
     this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
     this.telemetry = {
-      strainEnergy, strainRate, peakCompression, contactPos, wobbleEnergy,
+      fingerSpeed, strainEnergy, strainRate, peakCompression, contactPos, wobbleEnergy,
       isInteracting: fingers.length > 0, activeFingerCount: fingers.length,
       shatteredRatio: this.shell.getShatteredRatio(), remainingBubbles: this.bubbles.getRemainingCount(),
       activeShards: this.shell.getActiveShardCount(),

@@ -1,15 +1,60 @@
-All audio samples in this directory are derived from verified CC0 1.0 Universal (Public Domain)
-recordings from OpenGameArt.org, trimmed, EQ-mastered, and compressed to MP3:
+All audio samples in this directory are derived from verified CC0 1.0 Universal
+(Public Domain) real-world Foley recordings from Freesound.org, trimmed, high-pass
+cleaned (35 Hz), normalized, equal-power loop-crossfaded, and mastered to 48 kHz MP3:
 
-1. 40 CC0 Water / Splash / Slime SFX (rubberduck)
-   https://opengameart.org/content/40-cc0-water-splash-slime-sfx  [CC0]
-2. 25 CC0 Mud SFX (rubberduck)
-   https://opengameart.org/content/25-cc0-mud-sfx  [CC0]
-3. Squish Sounds Effects
-   https://opengameart.org/content/squish-sounds-effects  [CC0]
-4. Bubble Sound Effects (BMacZero)
-   https://opengameart.org/content/bubble-sound-effects  [CC0]
-5. Crunch Sounds - Cucumber (cogitollc)
-   https://opengameart.org/content/crunch-sounds-cucumber  [CC0]
-6. Opening and Closing a Map Sounds
-   https://opengameart.org/content/opening-and-closing-a-map-sounds  [CC0]
+1. Breadbag Crinkling (by jay_mar) [CC0 1.0]
+   https://freesound.org/s/559764/
+2. Plastic Bag Crinkle.wav (by gmodeath) [CC0 1.0]
+   https://freesound.org/s/278125/
+3. Opening Candy Wrapper (by G.M_Isaac) [CC0 1.0]
+   https://freesound.org/s/860166/
+4. Pouring Beads into Glass Bowl: Beads dropping into a glass bowl, light sound, magical. Recorded with ZoomH6, with rifle microphone. (by RileyB711) [CC0 1.0]
+   https://freesound.org/s/708193/
+5. mini-bubble wrap pops (by itinerantmonk108) [CC0 1.0]
+   https://freesound.org/s/749203/
+6. Bubble Wrap Pops Small (by loganzsound) [CC0 1.0]
+   https://freesound.org/s/875514/
+7. Clink.ogg (by egomassive) [CC0 1.0]
+   https://freesound.org/s/536780/
+8. ceramicCups7.wav (by kikuchiyo) [CC0 1.0]
+   https://freesound.org/s/214193/
+9. Ceramic Lid (by FishPlinko) [CC0 1.0]
+   https://freesound.org/s/756421/
+10. choc_unwrap_break (by pbeare70) [CC0 1.0]
+   https://freesound.org/s/851574/
+11. Crack and Crunch (by Aurelon) [CC0 1.0]
+   https://freesound.org/s/422623/
+12. Cracker Foley 6 Close.wav (by newagesoup) [CC0 1.0]
+   https://freesound.org/s/415640/
+13. Crisp Crunch.m4a (by Yin_Yang_Jake007) [CC0 1.0]
+   https://freesound.org/s/443469/
+14. squishing gel between hands (by breadparticles) [CC0 1.0]
+   https://freesound.org/s/575333/
+15. Granola_Bar_Crack.wav (by drewsimko) [CC0 1.0]
+   https://freesound.org/s/682877/
+16. WD-40 less than half Full - Fingernail tap center of bottle - horizontal - hollow 1 (by Sadiquecat) [CC0 1.0]
+   https://freesound.org/s/739319/
+17. ice cracking (by getwecked) [CC0 1.0]
+   https://freesound.org/s/764657/
+18. Metalic paper - Handling and crushing - icy breaking shards like (by Sadiquecat) [CC0 1.0]
+   https://freesound.org/s/716395/
+19. Liquid Gurgle Pour Splash FF211.aif (by martinimeniscus) [CC0 1.0]
+   https://freesound.org/s/200349/
+20. 190135_Tapping nails on a table.wav (by AlbertCoetser) [CC0 1.0]
+   https://freesound.org/s/492141/
+21. Scotch Tape.wav (by Mrthenoronha) [CC0 1.0]
+   https://freesound.org/s/369915/
+22. slime - squishing sounds (by rubberduck9999) [CC0 1.0]
+   https://freesound.org/s/680447/
+23. Pressing down on sponge (by emilyneiswonger) [CC0 1.0]
+   https://freesound.org/s/594753/
+24. Sponge Being Squeezed.wav (by mlsulli) [CC0 1.0]
+   https://freesound.org/s/234872/
+25. Sprinkles (by AlanFlores02) [CC0 1.0]
+   https://freesound.org/s/803174/
+26. Cellotape Peeling Perc 01.mp3 (by morganjbryan) [CC0 1.0]
+   https://freesound.org/s/642316/
+27. Teapot Lid Small 170428_1476.wav (by megashroom) [CC0 1.0]
+   https://freesound.org/s/390342/
+28. few small branches snapping, close up, high frequency,H6.wav (by Bini_trns) [CC0 1.0]
+   https://freesound.org/s/354103/

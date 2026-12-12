@@ -1,0 +1,129 @@
+import type { AudioBank } from './AudioBank';
+import { bag, materials, unit, type BedProfile, type Profile } from './MaterialProfiles';
+import type { SpatialMixer, SpatialPath } from './SpatialMixer';
+
+interface Movement {
+  active: boolean;
+  activity: number;
+  compression: number;
+  x: number;
+  profile: Profile;
+  bagEnabled: boolean;
+  shellIntact: number;
+}
+
+const overlap = .18;
+const fadeIn = Float32Array.from({ length: 65 }, (_, i) => Math.sin(i * Math.PI / 128));
+const fadeOut = fadeIn.slice().reverse();
+
+class Bed {
+  private readonly filter: BiquadFilterNode;
+  private readonly level: GainNode;
+  private readonly path: SpatialPath;
+  private readonly decks = new Set<AudioBufferSourceNode>();
+  private next = 0;
+  private retiring = false;
+
+  constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank, mixer: SpatialMixer,
+    readonly profile: BedProfile, x: number) {
+    this.path = mixer.path(x);
+    this.level = ctx.createGain();
+    this.level.gain.value = 0;
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = profile.type;
+    this.filter.frequency.value = profile.minHz;
+    this.filter.Q.value = .55;
+    this.filter.connect(this.level).connect(this.path.input);
+  }
+
+  private startDeck(when: number, rate: number) {
+    const buffer = this.bank.pick(this.profile.bank);
+    if (!buffer) return;
+    const source = this.ctx.createBufferSource(), blend = this.ctx.createGain();
+    source.buffer = buffer;
+    source.loop = true;
+    source.playbackRate.value = rate;
+    source.connect(blend).connect(this.filter);
+    if (this.decks.size) blend.gain.setValueCurveAtTime(fadeIn, when, overlap);
+    this.next = when + 1.8 + Math.random() * .4;
+    blend.gain.setValueCurveAtTime(fadeOut, this.next, overlap);
+    this.decks.add(source);
+    source.onended = () => {
+      source.disconnect();
+      blend.disconnect();
+      this.decks.delete(source);
+      if (this.retiring && !this.decks.size) this.disconnect();
+    };
+    // Avoid crossing possible decoder padding even at the highest playback rate.
+    const room = buffer.duration - (this.next + overlap - when) * 1.08;
+    source.start(when, Math.random() * Math.max(0, room));
+    source.stop(this.next + overlap);
+  }
+
+  update(activity: number, compression: number, x: number, gain: number) {
+    const now = this.ctx.currentTime;
+    const { baseRate, velocityPitch, minHz, maxHz } = this.profile;
+    const rate = Math.min(1.08, Math.max(.92, baseRate + velocityPitch * activity));
+    // Schedule both sides against the audio clock, ahead of the render frame.
+    if (!this.decks.size || now + .12 >= this.next) this.startDeck(Math.max(now, this.next), rate);
+    for (const source of this.decks) source.playbackRate.setTargetAtTime(rate, now, .065);
+    const brightness = unit(activity * .84 + compression * .16);
+    this.filter.frequency.setTargetAtTime(minHz + (maxHz - minHz) * brightness, now, .042);
+    this.path.move(x);
+    const level = this.level.gain;
+    level.cancelScheduledValues(now);
+    level.setTargetAtTime(gain * Math.sqrt(activity) * (.6 + .4 * compression), now, .032);
+    // If simulation frames halt, fade to silence and let the scheduled decks expire.
+    level.setTargetAtTime(0, now + .2, .03);
+  }
+
+  fade() {
+    this.retiring = true;
+    const now = this.ctx.currentTime;
+    this.level.gain.cancelScheduledValues(now);
+    this.level.gain.setTargetAtTime(0, now, .018);
+    for (const deck of this.decks) deck.stop(now + .1);
+    if (!this.decks.size) this.disconnect();
+  }
+
+  private disconnect() {
+    this.filter.disconnect();
+    this.level.disconnect();
+    this.path.dispose();
+  }
+}
+
+export class ContinuousLayer {
+  private toy?: Bed;
+  private wrapper?: Bed;
+
+  constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank,
+    private readonly mixer: SpatialMixer) {}
+
+  update({ active, activity, compression, x, profile, bagEnabled, shellIntact }: Movement) {
+    if (!active || activity < .03 || this.ctx.state !== 'running') {
+      this.stop();
+      return;
+    }
+    const material = materials[profile === 'crispy' && shellIntact < .25 ? 'silicone' : profile];
+    if (this.toy?.profile !== material) {
+      this.toy?.fade();
+      this.toy = new Bed(this.ctx, this.bank, this.mixer, material, x);
+    }
+    const gain = (bagEnabled ? .32 : .44) * (1 - .65 * unit(shellIntact));
+    this.toy.update(unit(activity), unit(compression), x, gain);
+    if (bagEnabled) {
+      this.wrapper ??= new Bed(this.ctx, this.bank, this.mixer, bag, x);
+      this.wrapper.update(unit(activity), unit(compression), x, .24);
+    } else if (this.wrapper) {
+      this.wrapper.fade();
+      this.wrapper = undefined;
+    }
+  }
+
+  stop() {
+    this.toy?.fade();
+    this.wrapper?.fade();
+    this.toy = this.wrapper = undefined;
+  }
+}

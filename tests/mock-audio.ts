@@ -1,0 +1,88 @@
+import { vi } from 'vitest';
+
+class Param {
+  value = 0;
+  setValueAtTime = vi.fn((value: number, _when: number) => { this.value = value; });
+  setTargetAtTime = vi.fn((_value: number, _when: number, _tau: number) => {});
+  linearRampToValueAtTime = vi.fn((_value: number, _when: number) => {});
+  exponentialRampToValueAtTime = vi.fn((_value: number, _when: number) => {});
+  setValueCurveAtTime = vi.fn((_values: Float32Array, _when: number, _duration: number) => {});
+  cancelScheduledValues = vi.fn();
+}
+
+class Node {
+  outputs: Node[] = [];
+  connect<T extends Node>(dest: T) {
+    this.outputs.push(dest);
+    return dest;
+  }
+  disconnect = vi.fn(() => { this.outputs.length = 0; });
+}
+
+interface Clip { name: string; duration: number }
+
+class Source extends Node {
+  buffer!: Clip;
+  loop = false;
+  playbackRate = new Param();
+  start = vi.fn((_when: number, _offset?: number, _duration?: number) => {});
+  stop = vi.fn((_when?: number) => {});
+  onended?: () => void;
+  get when() { return this.start.mock.calls[0][0]; }
+  get name() { return this.buffer.name; }
+  get bank() { return this.name.replace(/_\d+\.mp3$/, ''); }
+}
+
+export class MockAudio {
+  currentTime = 0;
+  state = 'running';
+  sampleRate = 48000;
+  destination = new Node();
+  sources: Source[] = [];
+  close = vi.fn(async () => { this.state = 'closed'; });
+  createOscillator = vi.fn(() => { throw new Error('Unexpected synthesized audio'); });
+  createBufferSource = () => {
+    const source = new Source();
+    this.sources.push(source);
+    return source;
+  };
+  createBuffer = vi.fn((channels: number, length: number, rate: number) => {
+    const data = Array.from({ length: channels }, () => new Float32Array(length));
+    return { name: 'noise', duration: length / rate, getChannelData: (i: number) => data[i] };
+  });
+  createGain = vi.fn(() => Object.assign(new Node(), { gain: new Param() }));
+  createStereoPanner = vi.fn(() => Object.assign(new Node(), { pan: new Param() }));
+  createChannelSplitter = vi.fn(() => new Node());
+  createChannelMerger = vi.fn(() => new Node());
+  createDelay = vi.fn(() => Object.assign(new Node(), { delayTime: new Param() }));
+  createWaveShaper = vi.fn(() => Object.assign(new Node(), { curve: null }));
+  createConvolver = vi.fn(() => Object.assign(new Node(), { buffer: null }));
+  createDynamicsCompressor = vi.fn(() => Object.assign(new Node(), {
+    threshold: new Param(), ratio: new Param(), knee: new Param(), attack: new Param(), release: new Param(),
+  }));
+  createBiquadFilter = vi.fn(() => Object.assign(new Node(), {
+    type: '', frequency: new Param(), gain: new Param(), Q: new Param(),
+  }));
+  decodeAudioData = vi.fn(async (bytes: ArrayBuffer) => {
+    const name = new TextDecoder().decode(bytes).split('/').pop()!;
+    return { name, duration: name.includes('loop') ? 2.8 : .65 };
+  });
+
+  get samples() { return this.sources.filter(s => s.name !== 'noise'); }
+  get loops() { return this.sources.filter(s => s.loop); }
+  get gains() { return this.createGain.mock.results.map(r => r.value.gain as Param); }
+  get filters() { return this.createBiquadFilter.mock.results.map(r => r.value as ReturnType<MockAudio['createBiquadFilter']>); }
+  get delays() { return this.createDelay.mock.results.map(r => r.value.delayTime as Param); }
+  get pans() { return this.createStereoPanner.mock.results.map(r => r.value.pan as Param); }
+}
+
+export function mockAudio(available = true) {
+  const ctx = new MockAudio();
+  const fetch = vi.fn(async (url: string, _options: { signal: AbortSignal }) => ({
+    ok: available,
+    arrayBuffer: async () => new TextEncoder().encode(url).buffer,
+  }));
+  vi.stubGlobal('window', { AudioContext: class { constructor() { return ctx; } } });
+  vi.stubGlobal('fetch', fetch);
+  return { ctx, fetch };
+}

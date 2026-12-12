@@ -2,85 +2,280 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { GameEngine } from '../src/core/GameEngine';
 import type { PlatformBridge } from '../src/platform/PlatformBridge';
 import { AsmrAudioEngine } from '../src/render/audio/AsmrAudioEngine';
+import { AudioBank } from '../src/render/audio/AudioBank';
+import { mockAudio } from './mock-audio';
 
-// Record scheduled Web Audio nodes without needing a sound device in CI.
-function audioGraph() {
-  const node = { connect: (target: unknown) => target, disconnect() {} };
-  const param = () => ({
-    value: 0, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(),
-  });
-  const sources: { start: number; stop: number; playbackRate: { value: number }; frequency: ReturnType<typeof param> }[] = [];
-  const filters: { type: string }[] = [];
-  function source() {
-    const timing = { start: 0, stop: 0, playbackRate: param(), frequency: param() };
-    sources.push(timing);
-    return { ...node, ...timing, start(t: number) { timing.start = t; }, stop(t: number) { timing.stop = t; } };
-  }
-  const clock = { currentTime: 0 };
-  class Context {
-    state = 'running';
-    sampleRate = 48000;
-    get currentTime() { return clock.currentTime; }
-    createGain() { return { ...node, gain: param() }; }
-    createDynamicsCompressor() { return { ...node, threshold: param(), ratio: param() }; }
-    createBiquadFilter() {
-      const filter = { ...node, type: '', frequency: param(), Q: param() };
-      filters.push(filter);
-      return filter;
-    }
-    createBufferSource = source;
-    createOscillator = source;
-    async decodeAudioData() { return { duration: 1 }; }
-    async close() {}
-  }
-  vi.stubGlobal('window', { AudioContext: Context });
-  vi.stubGlobal('fetch', async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }));
-  return { clock, sources, filters };
+const pos = { x: 0, y: 1.68, z: 0 }, down = { x: 0, y: -1, z: 0 };
+const touch = { pos, audioProfile: 'silicone', bagEnabled: true, shellIntact: 0 } as const;
+const contact = { pos, intensity: .9, styleId: 'dark_chocolate', audioKind: 'choco', plateId: 0 } as const;
+const pop = { pos, intensity: .9, bubbleId: 0, remaining: 0 };
+
+function setup(available = true) {
+  const { ctx, fetch } = mockAudio(available);
+  const game = new GameEngine({ sandboxMode: true });
+  const platform = { vibrate: vi.fn(), hapticsEnabled: true };
+  const audio = new AsmrAudioEngine(game.bus, platform as unknown as PlatformBridge);
+  const strain = { ...game.telemetry, ...touch, isInteracting: true, fingerSpeed: .25,
+    activeFingerCount: 1, peakCompression: .8, strainEnergy: .6, addin: 'none' as const };
+  return { ctx, fetch, game, bus: game.bus, platform, audio, strain };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it('reports the fastest active finger in 3D on each fixed step, including idle', () => {
+  const game = new GameEngine();
+  const speeds: number[] = [];
+  game.bus.on('squish:strain', e => speeds.push(e.fingerSpeed));
+  expect(game.telemetry.fingerSpeed).toBe(0);
+  game.beginFingerContact(1, pos, down);
+  game.beginFingerContact(2, pos, down);
+  game.moveFingerContact(1, pos, down, { x: 2, y: -3, z: 6 });
+  game.moveFingerContact(2, pos, down, { x: 0, y: 0, z: -2 });
+  game.stepFixed();
+  game.endFingerContact(1);
+  game.stepFixed();
+  game.clearAllFingers();
+  game.stepFixed();
+  expect(speeds).toEqual([7, 2, 0]);
+});
+
+it('loads the 57 relative URLs once and shuffles full rounds without boundary repeats', async () => {
+  const { ctx, fetch } = mockAudio();
+  const bank = new AudioBank(ctx as unknown as AudioContext);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(bank.pick('bag_snap')).toBeUndefined();
+  const loading = bank.load();
+  expect(fetch).toHaveBeenCalledTimes(57);
+  await Promise.all([loading, bank.load()]);
+  const urls = fetch.mock.calls.map(([url]) => url);
+  expect(new Set(urls).size).toBe(57);
+  expect(urls.every(url => /^\.\/audio\/asmr\/[a-z_]+_[1-5]\.mp3$/.test(url))).toBe(true);
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(57);
+  const picks = Array.from({ length: 100 }, () => bank.pick('bag_snap'));
+  for (let i = 0; i < picks.length; i += 5) expect(new Set(picks.slice(i, i + 5)).size).toBe(5);
+  expect(picks.some((p, i) => i && picks[i - 1] === p)).toBe(false);
+  expect(bank.pick('foam_loop')).toBe(bank.pick('foam_loop'));
+  bank.dispose();
+  expect(bank.pick('foam_loop')).toBeUndefined();
+});
+
+it.each([true, false])('uses only samples or physical noise across every event (loaded %s)', async available => {
+  const { ctx, audio, game, bus, strain } = setup(available);
+  await audio.unlock();
+  bus.emit('shell:tap', contact);
+  bus.emit('shell:crack', contact);
+  bus.emit('shell:buckle', contact);
+  bus.emit('shell:shatter', { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 12 });
+  ctx.currentTime = 1;
+  bus.emit('squish:impulse', { ...touch, intensity: .6 });
+  bus.emit('squish:strain', strain);
+  bus.emit('squish:release_wobble', { ...touch, stretchAmount: .7, wobbleEnergy: .2 });
+  bus.emit('squish:release_wobble', { ...touch, audioProfile: 'foam', stretchAmount: 0, wobbleEnergy: 0 });
+  bus.emit('bag:crinkle', { pos, intensity: 1 });
+  bus.emit('bubble:pop', pop);
+  bus.emit('craft:pour_fx', { paletteId: 'test' });
+  bus.emit('craft:sprinkle_fx', { addin: 'star_charms' });
+  bus.emit('craft:completed', { creation: game.saveCurrentToShowcase() });
+  ctx.currentTime = 2;
+  bus.emit('order:completed', { def: game.progress.getCurrentOrderDef(), coins: 1 });
+  expect(ctx.createOscillator).not.toHaveBeenCalled();
+  expect(ctx.samples.length > 0).toBe(available);
+  const noise = ctx.sources.filter(s => s.name === 'noise');
+  expect(noise.length).toBeGreaterThan(4);
+  expect(new Set(noise.map(s => s.buffer)).size).toBe(1);
+  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 96000, 48000);
+  expect(noise[0].start.mock.calls[0][2]).toBeCloseTo(.005);
+  audio.dispose();
+});
 
 it.each([
-  ['dark_chocolate', 420, 240, .045],
-  ['amber_tanghulu', 1450, 920, .038],
-  ['frosted_icing', 720, 410, .040],
-] as const)('schedules the tap, snap, collapse and ceramic ping for %s', async (style, from, to, duration) => {
-  const { clock, sources, filters } = audioGraph();
-  const game = new GameEngine(), vibrate = vi.fn();
-  const audio = new AsmrAudioEngine(game.bus, { vibrate } as unknown as PlatformBridge);
+  ['dark_chocolate', 'tap_choco', 'choco_crack', 'choco_buckle'],
+  ['amber_tanghulu', 'tap_sugar', 'sugar_crack', 'sugar_crack'],
+  ['frosted_icing', 'tap_choco', 'icing_crack', 'icing_crack'],
+] as const)('plays the four pressure stages and ceramic scatter for %s', async (style, tap, crack, buckle) => {
+  const { ctx, game, audio, platform } = setup();
   await audio.unlock();
   game.updateRecipe({ shellStyle: style, shellEnabled: true, bagEnabled: false });
-  const pos = { x: 0, y: 1.68, z: 0 }, center = { x: 0, y: .87, z: 0 };
-  game.beginFingerContact(1, pos, { x: 0, y: -1, z: 0 });
-  expect(sources[0].frequency.setValueAtTime).toHaveBeenCalledWith(from, 0);
-  expect(sources[0].frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(to, duration * .74);
-  expect(sources[0].stop).toBe(duration);
-  expect(sources[1].stop).toBe(.06);
-  expect(vibrate.mock.calls).toEqual([['ui']]);
+  game.beginFingerContact(1, pos, down);
+  expect(ctx.samples.map(s => s.bank)).toEqual([tap]);
+  expect(platform.vibrate.mock.calls).toEqual([['ui']]);
   const plate = game.shell.plates[0];
   function pressUntil(stage: typeof plate.stage) {
     for (let i = 0; i < 60 && plate.stage !== stage; i++) {
-      clock.currentTime += 1 / 60;
+      ctx.currentTime += 1 / 60;
       game.shell.stepShards(1 / 60);
-      game.shell.applyPressure(pos, center, .9, 0, 1 / 60, game.bus);
+      game.shell.applyPressure(pos, { x: 0, y: .87, z: 0 }, .9, 0, 1 / 60, game.bus);
     }
     expect(plate.stage).toBe(stage);
-    expect(vibrate).toHaveBeenLastCalledWith(stage === 'shattered' ? 'shatter' : 'crack');
-    return sources.filter(s => s.start >= clock.currentTime);
+    expect(platform.vibrate).toHaveBeenLastCalledWith(stage === 'shattered' ? 'shatter' : 'crack');
+    return ctx.samples.filter(s => s.when >= ctx.currentTime);
   }
-  const [snap] = pressUntil('cracked');
-  expect(filters.at(-1)?.type).toBe('highpass');
-  expect(snap.stop - snap.start).toBeCloseTo(.14);
-  const [crush, foam] = pressUntil('buckled');
-  expect(crush.stop - crush.start).toBeCloseTo(.24);
-  expect(crush.playbackRate.value).toBeLessThan(snap.playbackRate.value);
-  expect(foam.stop - foam.start).toBeCloseTo(.17);
-  const [, , ping] = pressUntil('shattered');
-  expect(ping.start - clock.currentTime).toBeCloseTo(.14);
-  expect(ping.stop - ping.start).toBeCloseTo(.18);
-  expect(filters.at(-1)?.type).toBe('highpass');
-  // Neighboring hairlines must not replace a heavy pulse on the same frame.
-  game.bus.emit('shell:crack', { pos, styleId: style, audioKind: game.shell.audioKind, intensity: .42, plateId: 2 });
-  expect(vibrate).toHaveBeenLastCalledWith('shatter');
+  expect(pressUntil('cracked')[0].bank).toBe(crack);
+  const collapse = pressUntil('buckled');
+  expect(collapse.map(s => s.bank)).toEqual([buckle, crack, crack, 'slime_pop']);
+  expect(collapse[1].when - ctx.currentTime).toBeCloseTo(.032, 5);
+  expect(collapse[2].when - ctx.currentTime).toBeCloseTo(.078, 5);
+  const [primary, ...scatter] = pressUntil('shattered');
+  expect(primary.bank).toBe(crack);
+  expect(scatter.length).toBeGreaterThanOrEqual(3);
+  expect(scatter.length).toBeLessThanOrEqual(5);
+  scatter.forEach((s, i) => {
+    expect(s.bank).toBe('ceramic_clink');
+    expect(s.when).toBeGreaterThanOrEqual(ctx.currentTime + .045);
+    expect(s.when).toBeLessThanOrEqual(ctx.currentTime + .24);
+    if (i) expect(s.when).toBeGreaterThan(scatter[i - 1].when);
+  });
+  game.bus.emit('shell:crack', { ...contact, styleId: style, audioKind: game.shell.audioKind });
+  expect(platform.vibrate).toHaveBeenLastCalledWith('shatter');
   audio.dispose();
+});
+
+it('runs dual decks for toy and wrapper, then silences even a heavily compressed stationary hold', async () => {
+  const { ctx, audio, bus, strain } = setup();
+  await audio.unlock();
+  bus.emit('squish:strain', strain);
+  expect(ctx.loops.map(s => s.bank)).toEqual(['silicone_loop', 'bag_loop']);
+  for (let i = 1; i <= 135; i++) {
+    ctx.currentTime = i / 60;
+    bus.emit('squish:strain', strain);
+  }
+  expect(ctx.loops).toHaveLength(4);
+  for (const name of ['silicone_loop', 'bag_loop']) {
+    const [a, b] = ctx.loops.filter(s => s.bank === name);
+    expect(a.name).not.toBe(b.name);
+    expect(b.when).toBeGreaterThanOrEqual(1.8);
+    expect(b.when).toBeLessThanOrEqual(2.2);
+    expect(a.stop).toHaveBeenCalledWith(b.when + .18);
+    const curves = ctx.gains.flatMap(g => g.setValueCurveAtTime.mock.calls).filter(([, t]) => t === b.when);
+    const outgoing = curves.find(([c]) => c[0] === 1)!;
+    const incoming = curves.find(([c]) => c[0] === 0)!;
+    expect(incoming[2]).toBe(.18);
+    outgoing[0].forEach((v, i) => expect(v * v + incoming[0][i] ** 2).toBeCloseTo(1, 5));
+    expect(b.playbackRate.setTargetAtTime).toHaveBeenCalled();
+  }
+  bus.emit('squish:strain', { ...strain, fingerSpeed: 0 });
+  expect(ctx.gains.filter(g => g.setTargetAtTime.mock.calls.at(-1)?.[1] === ctx.currentTime)).toHaveLength(2);
+  for (const s of ctx.loops) expect(s.stop).toHaveBeenLastCalledWith(ctx.currentTime + .1);
+  ctx.currentTime += .2;
+  bus.emit('squish:strain', { ...strain, fingerSpeed: 0 });
+  expect(ctx.loops).toHaveLength(4);
+  bus.emit('squish:strain', { ...strain, bagEnabled: false });
+  expect(ctx.loops).toHaveLength(5);
+  bus.emit('toy:changed', { toyId: 'cloud_bear' });
+  expect(ctx.loops[4].stop).toHaveBeenLastCalledWith(ctx.currentTime + .1);
+  audio.dispose();
+});
+
+it('layers snaps, sticky releases and a swept breath on slow-rise finishes', async () => {
+  const { ctx, game, bus, audio, strain } = setup();
+  await audio.unlock();
+  bus.emit('bag:crinkle', { pos, intensity: .86 });
+  bus.emit('bag:crinkle', { pos, intensity: .86 });
+  expect(ctx.samples.map(s => s.bank)).toEqual(['bag_snap']);
+  bus.emit('squish:strain', strain);
+  bus.emit('squish:release_wobble', { ...touch, stretchAmount: .8, wobbleEnergy: 0 });
+  expect(ctx.samples.at(-1)?.bank).toBe('silicone_peel');
+  expect(ctx.loops.every(s => s.stop.mock.calls.at(-1)?.[0] === .1)).toBe(true);
+  game.updateRecipe({ finish: 'memory_foam' });
+  game.beginFingerContact(1, pos, down);
+  game.endFingerContact(1);
+  expect(ctx.samples.at(-1)?.bank).toBe('foam_exhale');
+  expect(ctx.filters.at(-1)?.frequency.exponentialRampToValueAtTime).toHaveBeenCalledWith(1000, .78);
+  audio.dispose();
+});
+
+it('pours with rising pitch, separates sprinkles and coalesces order and tray completions', async () => {
+  const { ctx, game, bus, platform, audio } = setup();
+  await audio.unlock();
+  bus.emit('craft:pour_fx', { paletteId: 'peach_sakura' });
+  bus.emit('craft:sprinkle_fx', { addin: 'star_charms' });
+  bus.emit('craft:completed', { creation: game.saveCurrentToShowcase() });
+  bus.emit('order:completed', { def: game.progress.getCurrentOrderDef(), coins: 1 });
+  expect(ctx.samples.map(s => s.bank)).toEqual(['pour', 'sprinkle', 'sprinkle', 'tray_set', 'ceramic_clink', 'ceramic_clink']);
+  const [pour, a, b, , first, second] = ctx.samples;
+  expect(pour.playbackRate.linearRampToValueAtTime.mock.calls[0][0]).toBeGreaterThan(pour.playbackRate.value);
+  expect(a.name).not.toBe(b.name);
+  expect(ctx.pans[1].value * ctx.pans[2].value).toBeLessThan(0);
+  expect([first.when, second.when]).toEqual([.07, .155]);
+  expect(platform.vibrate.mock.calls).toEqual([['pour'], ['ui'], ['craft']]);
+  audio.dispose();
+});
+
+it('keeps natural clip bodies, caps transient voices at eight and frees ended nodes', async () => {
+  const { ctx, bus, audio } = setup();
+  await audio.unlock();
+  for (let i = 0; i < 9; i++) {
+    ctx.currentTime = i * .03;
+    bus.emit('bubble:pop', pop);
+  }
+  expect(ctx.samples).toHaveLength(9);
+  expect(ctx.samples.filter(s => !s.stop.mock.calls.length)).toHaveLength(8);
+  const last = ctx.samples.at(-1)!;
+  expect(last.bank).toBe('slime_pop');
+  const end = last.when + last.buffer.duration / last.playbackRate.value;
+  const env = ctx.gains.at(-1)!;
+  expect(env.linearRampToValueAtTime.mock.calls[0][1]).toBeCloseTo(last.when + .003, 5);
+  expect(env.setValueAtTime.mock.calls[1][1]).toBeCloseTo(end - .026, 5);
+  expect(env.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, end);
+  last.onended?.();
+  expect(last.disconnect).toHaveBeenCalled();
+  audio.dispose();
+  expect(last.stop).not.toHaveBeenCalled();
+});
+
+it('bypasses expensive processing on low quality and rewires live paths when settings change', async () => {
+  const { ctx, game, bus, platform, audio, strain } = setup();
+  game.updateSettings({ highQuality: false, hapticsEnabled: false });
+  await audio.unlock();
+  bus.emit('squish:strain', { ...strain, contactPos: { ...pos, x: 4 }, bagEnabled: false });
+  expect(platform.hapticsEnabled).toBe(false);
+  expect(ctx.createConvolver).not.toHaveBeenCalled();
+  expect(ctx.createWaveShaper).not.toHaveBeenCalled();
+  expect(ctx.createDelay).not.toHaveBeenCalled();
+  expect(ctx.pans[0].value).toBe(.55);
+  expect(ctx.filters.slice(0, 4).map(f => [f.type, f.frequency.value, f.gain.value])).toEqual([
+    ['highpass', 35, 0], ['lowshelf', 160, 1.8], ['peaking', 350, -1.2], ['highshelf', 7500, 2],
+  ]);
+  game.updateSettings({ highQuality: true, masterVolume: .8, asmrVolume: .5 });
+  expect(ctx.gains[0].setTargetAtTime).toHaveBeenLastCalledWith(.4, 0, .018);
+  expect(ctx.createConvolver).toHaveBeenCalledTimes(1);
+  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 4080, 48000);
+  expect(ctx.createWaveShaper).toHaveBeenCalledTimes(1);
+  expect(ctx.delays[0].value).toBeCloseTo(.0004, 7);
+  expect(ctx.delays[1].value).toBe(0);
+  game.updateSettings({ highQuality: false });
+  expect(ctx.createConvolver.mock.results[0].value.outputs).toHaveLength(0);
+  expect(ctx.createWaveShaper.mock.results[0].value.outputs).toHaveLength(0);
+  audio.dispose();
+  bus.emit('bubble:pop', pop);
+  expect(platform.vibrate).not.toHaveBeenCalled();
+  expect(ctx.close).toHaveBeenCalledOnce();
+});
+
+it('keeps the dry stereo path and sample-rate-matched room without delay nodes', async () => {
+  const { ctx, audio, bus } = setup();
+  ctx.sampleRate = 44100;
+  Object.assign(ctx, { createDelay: undefined });
+  await audio.unlock();
+  bus.emit('bubble:pop', { ...pop, pos: { ...pos, x: -2 } });
+  expect(ctx.createChannelSplitter).not.toHaveBeenCalled();
+  expect(ctx.pans[0].value).toBe(-.55);
+  expect(ctx.createBuffer).toHaveBeenCalledWith(2, Math.round(.085 * 44100), 44100);
+  expect(ctx.createStereoPanner.mock.results[0].value.outputs).toHaveLength(2);
+  audio.dispose();
+});
+
+it('aborts in-flight loads on dispose and never reopens a closed graph', async () => {
+  const { ctx, audio, fetch } = setup();
+  const pending = audio.unlock();
+  audio.dispose();
+  audio.dispose();
+  await pending;
+  await audio.unlock();
+  expect(fetch.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
+  expect(ctx.decodeAudioData).not.toHaveBeenCalled();
+  expect(ctx.close).toHaveBeenCalledOnce();
 });
