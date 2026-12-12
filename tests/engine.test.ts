@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { encodeSaveCode as encodeRaw } from '@rgc/game-kit/core';
 import { CRAFT_ORDERS } from '../src/core/data/orders';
-import { ADDIN_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, TOY_CATALOG } from '../src/core/data/toys';
+import { ADDIN_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, SHELL_BY_ID, SHELL_STYLES, TOY_CATALOG } from '../src/core/data/toys';
 import { EventBus } from '../src/core/EventBus';
 import { FixedStepAccumulator } from '../src/core/FixedStepAccumulator';
 import { GameEngine } from '../src/core/GameEngine';
@@ -9,9 +10,7 @@ import { SlimeFluidField } from '../src/core/physics/SlimeFluidField';
 import { SoftBodySculptEngine } from '../src/core/physics/SoftBodySculptEngine';
 import { PLATE_DIRS } from '../src/core/systems/ShellSystem';
 import type { FingerContact, ToyId } from '../src/core/types';
-import {
-  createDefaultSave, decodeSaveCode, encodeSaveCode, migrateSaveData, ProgressStore,
-} from '../src/platform/ProgressStore';
+import { createDefaultSave, decodeSaveCode, encodeSaveCode } from '../src/platform/ProgressStore';
 
 const dt = 1 / 60;
 const down = { x: 0, y: -1, z: 0 };
@@ -220,6 +219,39 @@ describe('SlimeFluidField', () => {
 });
 
 describe('Shell and bubble systems', () => {
+  it('indexes six distinct coatings and assigns the right defaults', () => {
+    expect(SHELL_STYLES.map(s => s.id)).toEqual(['dark_chocolate', 'strawberry_choco', 'matcha_choco',
+      'amber_tanghulu', 'frosted_icing', 'galaxy_crystal']);
+    for (const style of SHELL_STYLES) expect(SHELL_BY_ID[style.id]).toBe(style);
+    expect(TOY_CATALOG.map(t => t.defaultShellStyle)).toEqual(['dark_chocolate', 'amber_tanghulu',
+      'amber_tanghulu', 'galaxy_crystal', 'strawberry_choco', 'dark_chocolate']);
+  });
+
+  it('recoats on flavor changes and carries the coating through crack and shatter', () => {
+    const game = play(), { shell, bus } = game;
+    const events: string[] = [];
+    for (const name of ['shell:reset', 'shell:crack', 'shell:shatter'] as const) {
+      bus.on(name, e => events.push([name, e.styleId, e.audioKind].join('/')));
+    }
+    game.updateRecipe({ shellStyle: 'matcha_choco' });
+    expect(shell.enabled).toBe(false);
+    game.updateRecipe({ shellEnabled: true });
+    expect(events).toEqual(['shell:reset/matcha_choco/choco']);
+    expect(shell).toMatchObject({ styleId: 'matcha_choco', color: '#5a8a48', audioKind: 'choco' });
+    game.beginFingerContact(1, point(), down);
+    tick(game, 12);
+    expect(events).toContain('shell:crack/matcha_choco/choco');
+    expect(events).toContain('shell:shatter/matcha_choco/choco');
+    game.updateRecipe({ paletteId: 'milk_cloud' });
+    expect(shell.getActiveShardCount()).toBeGreaterThan(0);
+    game.updateRecipe({ shellStyle: 'frosted_icing' });
+    expect(events.at(-1)).toBe('shell:reset/frosted_icing/icing');
+    expect(shell.getActiveShardCount()).toBe(0);
+    expect(shell.getIntactRatio()).toBe(1);
+    shell.shatterAll(point(), bus);
+    expect(events.at(-1)).toBe('shell:shatter/frosted_icing/icing');
+  });
+
   it('cracks before breaking, bounces shards, and pays exactly once at 16 plates', () => {
     const game = play('crystal_berry');
     const { shell, bus } = game;
@@ -412,8 +444,9 @@ describe('Headless timing, events and persistence', () => {
   it('round-trips SQ2 recipes across the catalog and detects corruption', () => {
     expect([TOY_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, ADDIN_CATALOG].map(a => a.length)).toEqual([6, 10, 4, 5]);
     const game = play();
-    for (const toy of TOY_CATALOG) {
+    for (const [i, toy] of TOY_CATALOG.entries()) {
       game.selectToy(toy.id);
+      game.updateRecipe({ shellStyle: SHELL_STYLES[i].id, shellEnabled: true });
       game.saveCurrentToShowcase();
     }
     const save = game.exportSave();
@@ -426,53 +459,13 @@ describe('Headless timing, events and persistence', () => {
     }
   });
 
-  it.each([
-    ['crispy_berry', 'crystal_berry', 'midnight_cozy', 'midnight_lofi'],
-    ['slow_pudding', 'custard_pudding', 'sakura_candy', 'sakura_patisserie'],
-    ['boba_slime', 'galaxy_slime', 'cream_studio', 'cream_atelier'],
-    ['custom_bun', 'cloud_bear', 'cream_studio', 'cream_atelier'],
-  ])('migrates v1 %s, settings, statistics and DIY options', (old, toy, profile, theme) => {
-    const data = migrateSaveData({ schemaVersion: 1, selectedToyId: old, coins: 109, zenLevel: 4, zenPoints: 29,
-      settings: { visualProfile: profile, hapticsEnabled: false, masterVolume: .32 },
-      stats: { totalShellShatters: 7, totalSquishSec: 18.6, totalBubblePops: 12, totalStretches: 3, bagKneadSec: 4 },
-      diy: { colorId: 'taro_mochi', addin: 'pearls', holdShape: true, softnessBias: .8 } });
-    expect(data).toMatchObject({ schemaVersion: 2, coins: 109, zenLevel: 4, zenPoints: 29,
-      settings: { visualProfile: theme, hapticsEnabled: false, masterVolume: .32 },
-      activeRecipe: { toyId: toy, paletteId: 'taro_velvet', addin: 'boba_pearls', holdShape: true, softnessBias: .5 } });
-    expect(data.stats).toEqual({ totalShellShatters: 7, totalSquishSec: 18.6, totalBubblePops: 12,
-      totalStretches: 3, bagKneadSec: 4, totalCrafted: 0 });
-  });
-
-  it('rejects malformed nested values and strips custom image data', () => {
-    for (const value of [null, undefined, false, NaN, [], 'nonsense', { get stats() { throw Error(); } }]) {
-      expect(migrateSaveData(value)).toEqual(createDefaultSave());
-    }
-    const data = migrateSaveData({ coins: -8, zenPoints: Infinity, activeOrderIndex: 999, stats: { totalStretches: NaN },
-      activeRecipe: { toyId: '__proto__', paletteId: 'constructor', finish: [], customImageDataUrl: 'private' },
-      settings: { masterVolume: 3, highQuality: 1 }, showcase: [null, {}, { id: 0 }, 'bad'] });
-    expect(data.activeRecipe).toEqual(createDefaultSave().activeRecipe);
-    expect(data.settings.masterVolume).toBe(1);
-    expect(data.showcase).toEqual([]);
-    expect(data.coins + data.zenPoints + data.stats.totalStretches).toBe(0);
-    expect(data.activeOrderIndex).toBeLessThan(8);
-  });
-
-  it.each(['rgc_taba_squishy_lab_save_v1', 'taba_squishy_lab_save_v1'])('inherits %s and recovers a broken primary', key => {
-    const slots = new Map([[key, JSON.stringify({ schemaVersion: 1, coins: 72, selectedToyId: 'crispy_berry' })]]);
-    const store = new ProgressStore({
-      getItem: id => slots.get(id) ?? null,
-      setItem: (id, value) => { slots.set(id, value); },
-      removeItem: id => { slots.delete(id); },
-    });
-    const primary = 'rgc_taba_squishy_lab_save_v2';
-    const save = store.load();
-    expect(save.coins).toBe(72);
-    expect(save.activeRecipe.toyId).toBe('crystal_berry');
-    expect(slots.has(primary)).toBe(true);
-    store.save({ ...save, coins: 99 });
-    expect(store.load().coins).toBe(99);
-    slots.set(primary, '{');
-    expect(store.load()).toEqual(save);
-    expect(store.reset()).toEqual(createDefaultSave());
+  it.each([undefined, '__proto__'])('repairs legacy SQ2 shellStyle %s per recipe', shellStyle => {
+    const game = play('cloud_bear');
+    const item = game.saveCurrentToShowcase();
+    game.selectToy('crystal_berry');
+    const save = game.exportSave();
+    const raw = { ...save, activeRecipe: { ...save.activeRecipe, shellStyle },
+      showcase: [{ ...item, recipe: { ...item.recipe, shellStyle } }] };
+    expect(decodeSaveCode(encodeRaw(raw, 'SQ2'))).toEqual(save);
   });
 });

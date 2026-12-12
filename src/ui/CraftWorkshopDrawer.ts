@@ -1,7 +1,7 @@
 import type { GameEngine } from '../core/GameEngine';
 import type { CraftStep } from '../core/types';
 import { ADDIN_CATALOG, GLAZE_PALETTES, MATERIAL_FINISHES, TOY_CATALOG } from '../core/data/toys';
-import { button, pressed, toyLabel } from './controls';
+import { button, pressed, shellPicker, toyLabel } from './controls';
 
 const steps = [
   ['mold', '模具'], ['color', '调色'], ['addins', '配料'], ['package', '封层'],
@@ -196,6 +196,9 @@ export class CraftWorkshopDrawer {
       this.choice(group, label, () => this.engine.updateRecipe({ [key]: !this.engine.recipe[key] }),
         () => this.engine.recipe[key]);
     }
+    const flavors = shellPicker(this.engine, false);
+    group.append(flavors.row);
+    this.fields.push(flavors.sync);
     const label = document.createElement('label');
     label.textContent = '作品名称';
     this.name.maxLength = 24;

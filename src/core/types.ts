@@ -6,6 +6,26 @@ export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'orbit';
 export type VisualProfileId = 'cream_atelier' | 'sakura_patisserie' | 'midnight_lofi';
 export type StudioMode = 'play' | 'craft';
 export type CraftStep = 'mold' | 'color' | 'addins' | 'package';
+export type ShellStyleId = 'dark_chocolate' | 'strawberry_choco' | 'matcha_choco'
+  | 'amber_tanghulu' | 'frosted_icing' | 'galaxy_crystal';
+export type ShellAudioKind = 'choco' | 'sugar' | 'icing';
+
+export interface ShellStyleDef {
+  id: ShellStyleId;
+  name: string;
+  shortName: string;
+  color: string;
+  rimColor: string;
+  crackColor: string;
+  opacity: number;
+  roughness: number;
+  clearcoat: number;
+  iridescence: number;
+  thickness: number;
+  translucent: boolean;
+  fleckColor: string | null;
+  audioKind: ShellAudioKind;
+}
 
 export interface Vec3 { x: number; y: number; z: number }
 
@@ -53,6 +73,7 @@ export interface ToyDefinition {
   defaultPaletteId: string;
   defaultBag: boolean;
   defaultShell: boolean;
+  defaultShellStyle: ShellStyleId;
   defaultAddin: AddinKind;
   hasBubbles: boolean;
   audioProfile: 'silicone' | 'custard' | 'crispy' | 'slime' | 'foam' | 'biscuit';
@@ -109,6 +130,7 @@ export interface DiyRecipe {
   addin: AddinKind;
   bagEnabled: boolean;
   shellEnabled: boolean;
+  shellStyle: ShellStyleId;
   holdShape: boolean;
   softnessBias: number; // -0.5..0.5
   customImageDataUrl: string | null;

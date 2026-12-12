@@ -1,6 +1,6 @@
 import type {
   AddinDef, DiyRecipe, GameSettings, GlazePalette, MaterialFinishDef, SavedRecipe,
-  SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset,
+  ShellStyleDef, SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset,
 } from '../types';
 
 function palette(id: string, name: string, baseColor: string, accentColor: string,
@@ -19,6 +19,33 @@ export const GLAZE_PALETTES: readonly GlazePalette[] = [
   palette('milk_cloud', '牛乳云朵', '#fff5e7', '#e7b193', '#ffdfdc', '#facba0'),
   palette('blueberry_milk', '蓝莓奶昔', '#aac7ff', '#6656b9', '#f2d9ff', '#888aea'),
   palette('cocoa_waffle', '可可华夫', '#c67a3b', '#562516', '#ffe3b2', '#b15f2c'),
+];
+
+export const SHELL_STYLES: readonly ShellStyleDef[] = [
+  { id: 'dark_chocolate', name: '醇黑脆皮巧', shortName: '黑巧',
+    color: '#381b12', rimColor: '#8c5138', crackColor: '#e2b08d', fleckColor: null,
+    opacity: .98, roughness: .20, clearcoat: .88, iridescence: 0, thickness: .056,
+    translucent: false, audioKind: 'choco' },
+  { id: 'strawberry_choco', name: '草莓白巧脆', shortName: '莓巧',
+    color: '#f59ab6', rimColor: '#ffe3ec', crackColor: '#fff9fb', fleckColor: '#c92a55',
+    opacity: .97, roughness: .28, clearcoat: .72, iridescence: 0, thickness: .054,
+    translucent: false, audioKind: 'choco' },
+  { id: 'matcha_choco', name: '宇治抹茶脆', shortName: '抹茶',
+    color: '#5a8a48', rimColor: '#b3db98', crackColor: '#eafad9', fleckColor: '#2f5222',
+    opacity: .97, roughness: .30, clearcoat: .64, iridescence: 0, thickness: .054,
+    translucent: false, audioKind: 'choco' },
+  { id: 'amber_tanghulu', name: '琥珀冰糖壳', shortName: '冰糖',
+    color: '#ff8a24', rimColor: '#fff4c2', crackColor: '#ffffff', fleckColor: null,
+    opacity: .64, roughness: .05, clearcoat: 1, iridescence: .22, thickness: .060,
+    translucent: true, audioKind: 'sugar' },
+  { id: 'frosted_icing', name: '奶白糖霜壳', shortName: '糖霜',
+    color: '#fff4e8', rimColor: '#ffffff', crackColor: '#d9bca8', fleckColor: null,
+    opacity: .97, roughness: .62, clearcoat: .14, iridescence: 0, thickness: .058,
+    translucent: false, audioKind: 'icing' },
+  { id: 'galaxy_crystal', name: '星空冰晶壳', shortName: '冰晶',
+    color: '#6e4eff', rimColor: '#6df4ff', crackColor: '#f0ffff', fleckColor: '#ffe999',
+    opacity: .68, roughness: .06, clearcoat: 1, iridescence: .95, thickness: .060,
+    translucent: true, audioKind: 'sugar' },
 ];
 
 export const MATERIAL_FINISHES: readonly MaterialFinishDef[] = [
@@ -45,6 +72,7 @@ function byId<T extends { id: string }>(items: readonly T[]) {
 }
 
 export const GLAZE_BY_ID = byId(GLAZE_PALETTES);
+export const SHELL_BY_ID = byId(SHELL_STYLES);
 export const FINISH_BY_ID = byId(MATERIAL_FINISHES);
 export const ADDIN_BY_ID = byId(ADDIN_CATALOG);
 
@@ -52,6 +80,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'taba_paw', shape: 'cat_paw', name: '樱花猫爪', subtitle: '隔着沙沙响的袋子按下肉垫',
     bounds: { x: 1.48, y: .84, z: 1.36 }, defaultPaletteId: 'peach_sakura',
+    defaultShellStyle: 'dark_chocolate',
     defaultBag: true, defaultShell: false, defaultAddin: 'holo_glitter', hasBubbles: false, audioProfile: 'silicone',
     physics: { recoverySec: .93, wobbleFreq: 3.1, wobbleDamp: 5.4, wobbleAmp: .86,
       bulgeFactor: 1.04, brushScale: 1.08, plasticity: .21 },
@@ -61,6 +90,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'custard_pudding', shape: 'pudding', name: '焦糖布丁', subtitle: '松手看焦糖顶晃个不停',
     bounds: { x: 1.35, y: .96, z: 1.35 }, defaultPaletteId: 'caramel_custard',
+    defaultShellStyle: 'amber_tanghulu',
     defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'custard',
     physics: { recoverySec: .73, wobbleFreq: 2.45, wobbleDamp: 3.7, wobbleAmp: .91,
       bulgeFactor: 1.12, brushScale: 1.12, plasticity: .12 },
@@ -70,6 +100,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'crystal_berry', shape: 'berry', name: '水晶草莓', subtitle: '先捏碎糖壳，再挤爆果汁泡泡',
     bounds: { x: 1.19, y: 1.05, z: 1.16 }, defaultPaletteId: 'strawberry_candy',
+    defaultShellStyle: 'amber_tanghulu',
     defaultBag: false, defaultShell: true, defaultAddin: 'sugar_sprinkles', hasBubbles: true, audioProfile: 'crispy',
     physics: { recoverySec: 1.24, wobbleFreq: 3.8, wobbleDamp: 6, wobbleAmp: .52,
       bulgeFactor: .96, brushScale: .97, plasticity: .27 },
@@ -79,6 +110,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'galaxy_slime', shape: 'slime_pool', name: '星河史莱姆', subtitle: '指尖搅动星云和漂浮的小月亮',
     bounds: { x: 1.65, y: .32, z: 1.65 }, defaultPaletteId: 'nebula_soda',
+    defaultShellStyle: 'galaxy_crystal',
     defaultBag: false, defaultShell: false, defaultAddin: 'star_charms', hasBubbles: true, audioProfile: 'slime',
     physics: { recoverySec: 2, wobbleFreq: 1.7, wobbleDamp: 7, wobbleAmp: .16,
       bulgeFactor: .87, brushScale: 1.18, plasticity: .66 },
@@ -88,6 +120,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'cloud_bear', shape: 'cloud_bear', name: '云朵熊', subtitle: '慢慢回弹的牛乳棉花糖',
     bounds: { x: 1.41, y: 1.09, z: 1.13 }, defaultPaletteId: 'milk_cloud',
+    defaultShellStyle: 'strawberry_choco',
     defaultBag: false, defaultShell: false, defaultAddin: 'none', hasBubbles: false, audioProfile: 'foam',
     physics: { recoverySec: 1.95, wobbleFreq: 1, wobbleDamp: 9, wobbleAmp: 0,
       bulgeFactor: .69, brushScale: 1.15, plasticity: .73 },
@@ -97,6 +130,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
     id: 'waffle_biscuit', shape: 'waffle', name: '可可华夫饼', subtitle: '揉一揉松软的格子饼',
     bounds: { x: 1.52, y: .53, z: 1.29 }, defaultPaletteId: 'cocoa_waffle',
+    defaultShellStyle: 'dark_chocolate',
     defaultBag: false, defaultShell: false, defaultAddin: 'sugar_sprinkles', hasBubbles: false, audioProfile: 'biscuit',
     physics: { recoverySec: 1.55, wobbleFreq: 3.5, wobbleDamp: 8, wobbleAmp: .29,
       bulgeFactor: .81, brushScale: .94, plasticity: .46 },
@@ -106,6 +140,10 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
 ];
 
 export const TOY_BY_ID = byId(TOY_CATALOG);
+
+export function resolveShellStyle(toyId: ToyId, value: unknown) {
+  return SHELL_STYLES.find(style => style.id === value)?.id ?? TOY_BY_ID[toyId].defaultShellStyle;
+}
 
 export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: .82, asmrVolume: .9, hapticsEnabled: true,
@@ -117,6 +155,7 @@ export function defaultRecipe(toyId: ToyId): DiyRecipe {
   return {
     toyId, paletteId: toy.defaultPaletteId, finish: toy.material.defaultFinish,
     addin: toy.defaultAddin, bagEnabled: toy.defaultBag, shellEnabled: toy.defaultShell,
+    shellStyle: toy.defaultShellStyle,
     holdShape: false, softnessBias: 0, customImageDataUrl: null,
   };
 }

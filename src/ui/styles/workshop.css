@@ -100,8 +100,15 @@
 .craft-body input { flex: 1; }
 .craft-body output { color: var(--accent); min-width: 40px; }
 .package-grid { grid-template-columns: 1.3fr 1fr 1fr; }
-.package-grid button[aria-pressed=true]::before { content: '✓ '; }
-.package-grid label { grid-column: 1 / -1; margin-top: 6px; }
+.package-grid > button[aria-pressed=true]::before { content: '✓ '; }
+.package-grid label { grid-column: 1 / -1; }
+.shell-flavor-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.shell-flavor-grid button { min-height: 34px; padding: 4px 0; }
 @media (max-width: 600px) {
   .workshop-drawer { padding: 10px 11px 14px; font-size: 13px; }
   .workshop-drawer header, .workshop-drawer footer { gap: 4px; }

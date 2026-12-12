@@ -1,3 +1,5 @@
+import { SHELL_STYLES } from '../core/data/toys';
+import type { GameEngine } from '../core/GameEngine';
 import type { ToyDefinition } from '../core/types';
 
 export const tools = [
@@ -16,6 +18,28 @@ export function button(label: string, action: () => void, className = '') {
 export function pressed(element: HTMLElement, active: boolean) {
   const value = String(active);
   if (element.getAttribute('aria-pressed') !== value) element.setAttribute('aria-pressed', value);
+}
+
+export function shellPicker(engine: GameEngine, compact: boolean) {
+  const row = document.createElement('div');
+  row.className = compact ? 'shell-flavor-row glass' : 'shell-flavor-grid';
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', '脆皮口味');
+  const choices = SHELL_STYLES.map(({ id, name, shortName, color, rimColor }) => {
+    const chip = button(compact ? shortName : name,
+      () => engine.updateRecipe({ shellEnabled: true, shellStyle: id }), 'shell-flavor');
+    chip.title = name;
+    chip.style.setProperty('--shell', color);
+    chip.style.setProperty('--rim', rimColor);
+    row.append(chip);
+    return { id, chip };
+  });
+  function sync() {
+    const { shellEnabled, shellStyle } = engine.recipe;
+    row.hidden = compact && (!shellEnabled || engine.isSlimeFluidMode());
+    for (const { id, chip } of choices) pressed(chip, shellEnabled && id === shellStyle);
+  }
+  return { row, sync };
 }
 
 export function sheet(parent: HTMLElement, title: string, className: string) {

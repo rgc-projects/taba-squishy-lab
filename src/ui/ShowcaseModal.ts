@@ -1,6 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
 import { CRAFT_ORDERS } from '../core/data/orders';
-import { TOY_CATALOG, TOY_BY_ID, GLAZE_BY_ID, FINISH_BY_ID } from '../core/data/toys';
+import { TOY_CATALOG, TOY_BY_ID, GLAZE_BY_ID, FINISH_BY_ID, SHELL_BY_ID } from '../core/data/toys';
 import { SHOWCASE_LIMIT } from '../core/systems/CraftWorkshopSystem';
 import type { ShowcaseCreation } from '../core/types';
 import { button, pressed, sheet, toyArt } from './controls';
@@ -85,12 +85,17 @@ export class ShowcaseModal {
     title.title = item.name;
     const tags = document.createElement('div');
     tags.className = 'recipe-tags';
-    for (const label of [toy.name, GLAZE_BY_ID[recipe.paletteId].name, FINISH_BY_ID[recipe.finish].name,
-      `揉捏 ${item.squishCount} 次`]) {
+    function addTag(label: string) {
       const tag = document.createElement('span');
       tag.textContent = label;
       tags.append(tag);
+      return tag;
     }
+    addTag(toy.name);
+    addTag(GLAZE_BY_ID[recipe.paletteId].name);
+    addTag(FINISH_BY_ID[recipe.finish].name);
+    addTag(`揉捏 ${item.squishCount} 次`);
+    if (recipe.shellEnabled) addTag(SHELL_BY_ID[recipe.shellStyle].name).className = 'shell-tag';
     const load = button('载入试捏', () => {
       if (this.engine.loadShowcaseCreation(id)) this.close();
     }, 'primary');

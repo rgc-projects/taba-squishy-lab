@@ -1,5 +1,5 @@
 import type { EventBus, GameEventMap } from '../../core/EventBus';
-import type { GameSettings, ToyDefinition } from '../../core/types';
+import type { GameSettings, ShellAudioKind, ToyDefinition } from '../../core/types';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
 
 const samples = { bag: 2, crack: 4, foam: 2, peel: 3, pop: 4, silicone: 4, slime: 5 };
@@ -20,6 +20,11 @@ const voices: Record<Profile, Voice> = {
   biscuit: { bank: 'foam', type: 'bandpass', hz: 2300, rate: 1.16 },
 };
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
+const shellVoices: Record<ShellAudioKind, Voice> = {
+  choco: { ...voices.crispy, rate: voices.crispy.rate * .82, hz: 980 },
+  sugar: { ...voices.crispy, rate: voices.crispy.rate * 1.15, hz: 6450 },
+  icing: { ...voices.crispy, rate: voices.crispy.rate * .98, hz: 2650 },
+};
 const random = Math.random;
 
 export class AsmrAudioEngine {
@@ -55,8 +60,8 @@ export class AsmrAudioEngine {
         }
       }),
       bus.on('bag:crinkle', e => this.play('bag', e.pos.x, .13 + .24 * e.intensity, e.intensity, .205)),
-      bus.on('shell:crack', e => this.crack(e.pos.x,e.intensity,false)),
-      bus.on('shell:shatter', e => this.crack(e.pos.x,1,true)),
+      bus.on('shell:crack', e => this.crack(e.pos.x, e.intensity, false, e.audioKind)),
+      bus.on('shell:shatter', e => this.crack(e.pos.x, 1, true, e.audioKind)),
       bus.on('bubble:pop', e => {
         const now = this.ctx?.currentTime ?? 0;
         if (now < this.nextPop) return;
@@ -143,12 +148,21 @@ export class AsmrAudioEngine {
       speed, .174 + random() * .091, voice);
   }
 
-  private crack(x: number, intensity: number, shatter: boolean) {
+  private crack(x: number, intensity: number, shatter: boolean, audioKind: ShellAudioKind) {
     const now = this.ctx?.currentTime ?? 0;
     if (now < this.nextCrack) return;
     this.nextCrack = now + .038;
     this.platform.vibrate(shatter ? 'shatter' : 'crack');
-    this.play('crack', x, shatter ? .71 : .37, intensity, shatter ? .48 : .19, voices.crispy, true);
+    const voice = shellVoices[audioKind];
+    const volume = shatter ? .71 : .37;
+    const length = audioKind === 'icing' ? .27 : .48;
+    this.play(voice.bank, x, volume, intensity, shatter ? length : length * .4, voice, true);
+    if (audioKind === 'choco') {
+      this.play('crack', x, volume * .45, intensity, .064, voices.crispy, true);
+    } else if (audioKind === 'sugar') {
+      const pitch = 5400 + random() * 1600;
+      this.tone(.008, pitch, pitch * .94, shatter ? .15 : .075, volume * .046, x);
+    }
   }
 
   private route(source: AudioScheduledSourceNode, when: number, length: number, volume: number,
@@ -181,7 +195,7 @@ export class AsmrAudioEngine {
     if (!ctx || ctx.state !== 'running' || !this.volume || this.disposed) return;
     const buffers = this.samples.get(bank);
     if (!buffers?.length) {
-      const pitch = bank === 'pop' ? 480 : bank === 'crack' ? 880 : 141;
+      const pitch = bank === 'pop' ? 480 : bank === 'crack' ? (voice?.hz ?? 4400) * .2 : 141;
       this.tone(0, pitch, pitch * .57, .126, .12 * volume, x);
       return;
     }

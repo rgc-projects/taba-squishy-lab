@@ -1,6 +1,6 @@
 import type { GameEngine } from '../core/GameEngine';
 import { TOY_CATALOG } from '../core/data/toys';
-import { button, pressed, tools, toyLabel } from './controls';
+import { button, pressed, shellPicker, tools, toyLabel } from './controls';
 
 interface Actions {
   onToggleCraft(): void;
@@ -102,7 +102,9 @@ export class HudView {
         pressed(item, active);
       });
     }
-    this.bottom.append(row, shelf);
+    const flavors = shellPicker(engine, true);
+    this.updates.push(flavors.sync);
+    this.bottom.append(flavors.row, row, shelf);
 
     const { bus } = engine;
     bus.on('mode:changed', this.syncMode);

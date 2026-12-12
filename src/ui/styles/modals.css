@@ -65,6 +65,7 @@
 }
 .creation-card form input { grid-column: 1 / -1; }
 .recipe-tags { margin-bottom: auto; }
+.recipe-tags .shell-tag { grid-column: 1 / -1; background: var(--tint); }
 .recipe-tags span {
   font-size: 11px;
   text-align: center;

@@ -1,7 +1,13 @@
 import type {
   ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DiyRecipe, EngineTelemetry,
   GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
+  ShellAudioKind, ShellStyleId,
 } from './types';
+
+interface ShellEvent {
+  styleId: ShellStyleId;
+  audioKind: ShellAudioKind;
+}
 
 interface TouchSound {
   pos: Vec3;
@@ -23,8 +29,8 @@ export interface GameEventMap {
   'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind };
   'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number };
   'bag:crinkle': { pos: Vec3; intensity: number };
-  'shell:crack': { plateId: number; pos: Vec3; intensity: number };
-  'shell:shatter': {
+  'shell:crack': ShellEvent & { plateId: number; pos: Vec3; intensity: number };
+  'shell:shatter': ShellEvent & {
     plateId: number;
     pos: Vec3;
     normal: Vec3;
@@ -33,7 +39,7 @@ export interface GameEventMap {
     totalPlates: number;
   };
   'shell:perfect_shatter': { bonusCoins: number };
-  'shell:reset': { color: string };
+  'shell:reset': ShellEvent & { color: string };
   'bubble:pop': { bubbleId: number; pos: Vec3; intensity: number; remaining: number };
   'bubble:regrow': { bubbleId: number; pos: Vec3 };
   'progress:coins': { coins: number; delta: number };

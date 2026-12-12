@@ -1,6 +1,7 @@
 import { SeededRng } from '@rgc/game-kit/core';
 import type { EventBus } from '../EventBus';
-import type { ShellPlateState, ShellShardState, Vec3 } from '../types';
+import { SHELL_BY_ID } from '../data/toys';
+import type { ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, ShellStyleId, Vec3 } from '../types';
 
 // Spherical Voronoi sites on the exposed cap. The closest plate maximizes
 // the dot product with the normalized center-to-contact vector.
@@ -14,7 +15,9 @@ const MAX_SHARDS = PLATE_DIRS.length * 6;
 
 export class ShellSystem {
   enabled = false;
-  color = '#ff2f5e';
+  styleId: ShellStyleId = 'dark_chocolate';
+  color = SHELL_BY_ID[this.styleId].color;
+  audioKind: ShellAudioKind = SHELL_BY_ID[this.styleId].audioKind;
   readonly plates: ShellPlateState[] = [];
   readonly shards: ShellShardState[] = [];
 
@@ -61,14 +64,11 @@ export class ShellSystem {
     this.rng = rng;
   }
 
-  configure(enabled: boolean, color: string): void {
+  configure(enabled: boolean, style: ShellStyleDef, bus?: EventBus): void {
     this.enabled = enabled;
-    this.color = color;
-    this.recoat(color, false);
-  }
-
-  recoat(color: string, emitEvent?: EventBus | false): void {
-    this.color = color;
+    this.styleId = style.id;
+    this.color = style.color;
+    this.audioKind = style.audioKind;
     this.perfectAwarded = false;
     for (const shard of this.shards) shard.active = false;
     for (const plate of this.plates) {
@@ -76,10 +76,7 @@ export class ShellSystem {
       plate.cracked = false;
       plate.shattered = false;
     }
-    if (emitEvent) {
-      this.enabled = true;
-      emitEvent.emit('shell:reset', { color });
-    }
+    bus?.emit('shell:reset', { color: this.color, styleId: this.styleId, audioKind: this.audioKind });
   }
 
   /** Remaining intact shell ratio (0..1), used to add crunchy rigidity before cracking */
@@ -142,6 +139,7 @@ export class ShellSystem {
       if (!plate.cracked && plate.stress >= 0.34) {
         plate.cracked = true;
         bus.emit('shell:crack', {
+          styleId: this.styleId, audioKind: this.audioKind,
           plateId: plate.id,
           pos: { ...contactPos },
           intensity: Math.min(1, compression * 1.1),
@@ -184,6 +182,7 @@ export class ShellSystem {
 
     const shatteredCount = this.getShatteredCount();
     bus.emit('shell:shatter', {
+      styleId: this.styleId, audioKind: this.audioKind,
       plateId: plate.id,
       pos: { ...pos },
       normal: { ...plate.dir },

@@ -1,126 +1,261 @@
 import * as T from 'three';
 import type { SoftBodySculptEngine } from '../../core/physics/SoftBodySculptEngine';
 import { PLATE_DIRS, type ShellSystem } from '../../core/systems/ShellSystem';
+import type { ShellStyleDef } from '../../core/types';
+import { instances, release } from './ResinCharms';
 import type { SculptedToyMeshData } from './SculptedToyFactory';
 
-const offset = .032;
-const white = new T.Color(0xffffff);
+// Split vertices only along plate boundaries. The seam distance and speckles
+// stay in rest space, so neither crawls across the coating while kneading.
+function buildPlates({ restPositions, indices, vertexCount }: SculptedToyMeshData, centerY: number) {
+  const sites = PLATE_DIRS.map(d => new T.Vector3(d.x, d.y, d.z));
+  const plates = sites.map(() => ({ faces: [] as number[], walls: new Map<number, number[]>() }));
+  const sources: number[] = [], rest: number[] = [], layer: number[] = [];
+  const vertices = new Map<number, number>(), edges = new Map<number, number>();
+  const point = new T.Vector3(), center = new T.Vector3(0, centerY, 0), dir = new T.Vector3();
+
+  function vertex(source: number, id: number, wall = false, height = 1) {
+    const key = (id * 3 + (wall ? 1 + height : 0)) * vertexCount + source;
+    const existing = vertices.get(key);
+    if (existing !== undefined) return existing;
+    const index = sources.length;
+    vertices.set(key, index);
+    sources.push(source);
+    point.fromArray(restPositions, 3 * source);
+    rest.push(point.x, point.y, point.z);
+    point.sub(center).normalize();
+    let other = -2;
+    for (let k = 0; k < sites.length; k++) {
+      if (k !== id) other = Math.max(other, point.dot(sites[k]));
+    }
+    rest.push(point.dot(sites[id]) - other);
+    layer.push(id, height, Number(wall));
+    return index;
+  }
+
+  for (let i = 0; i < indices.length; i += 3) {
+    dir.set(0, 0, 0);
+    for (let j = 0; j < 3; j++) dir.add(point.fromArray(restPositions, 3 * indices[i + j]));
+    dir.multiplyScalar(1 / 3).sub(center).normalize();
+    let best = -2, id = 0;
+    for (let k = 0; k < sites.length; k++) {
+      const dot = dir.dot(sites[k]);
+      if (dot > best) { best = dot; id = k; }
+    }
+    for (let j = 0; j < 3; j++) {
+      const a = indices[i + j], b = indices[i + (j + 1) % 3];
+      plates[id].faces.push(vertex(a, id));
+      edges.set(a * vertexCount + b, id);
+    }
+  }
+
+  // An oriented edge exposes its cut face only after the adjacent plate breaks.
+  let capacity = indices.length;
+  for (const [key, id] of edges) {
+    const a = Math.floor(key / vertexCount), b = key % vertexCount;
+    const neighbor = edges.get(b * vertexCount + a);
+    if (neighbor === undefined || id === neighbor) continue;
+    const walls = plates[id].walls;
+    const faces = walls.get(neighbor) ?? [];
+    const topA = vertex(a, id, true), topB = vertex(b, id, true);
+    const baseA = vertex(a, id, true, 0), baseB = vertex(b, id, true, 0);
+    faces.push(topB, topA, baseA, topB, baseA, baseB);
+    walls.set(neighbor, faces);
+    capacity += 6;
+  }
+
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('aRest', new T.Float32BufferAttribute(rest, 4));
+  geometry.setAttribute('aLayer', new T.Float32BufferAttribute(layer, 3));
+  for (const name of ['position', 'normal']) {
+    geometry.setAttribute(name, new T.BufferAttribute(new Float32Array(sources.length * 3), 3)
+      .setUsage(T.DynamicDrawUsage));
+  }
+  const Index = sources.length > 65535 ? Uint32Array : Uint16Array;
+  geometry.setIndex(new T.BufferAttribute(new Index(capacity), 1).setUsage(T.DynamicDrawUsage));
+  return { geometry, sources, plates };
+}
+
+const varyings = `
+  varying vec4 vRest;
+  varying vec2 vPlate;
+`;
+
+function coatingMaterial(uniforms: Record<string, T.IUniform>) {
+  const mat = new T.MeshPhysicalMaterial({ ior: 1.51, envMapIntensity: 1.12 });
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = varyings + `
+      attribute vec4 aRest;
+      attribute vec3 aLayer;
+      uniform float uStress[${PLATE_DIRS.length}];
+      uniform float uThickness;
+    ` + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vRest = aRest;
+      vPlate = vec2(uStress[int(aLayer.x)], aLayer.z);
+      transformed += normal * (uThickness * aLayer.y);
+    `);
+    shader.fragmentShader = varyings + `
+      uniform vec3 uRimColor, uCrackColor, uFleckColor;
+      uniform float uHasFlecks, uTranslucent;
+      float shellFlecks(vec3 p) {
+        vec3 cell = fract(floor(p) * vec3(.1031, .11369, .13787));
+        cell += dot(cell, cell.yzx + 19.19);
+        vec3 seed = fract((cell.xxy + cell.yzz) * cell.zyx);
+        vec3 q = fract(p) - .25 - seed * .5;
+        float grain = length(q * vec3(1., 1.4, .82));
+        // The crystal's gold flecks taper into little six-pointed stars.
+        if (uTranslucent > .5) {
+          vec3 rays = abs(q);
+          float longest = max(max(rays.x, rays.y), rays.z);
+          grain = 1.32 * (rays.x + rays.y + rays.z) - .83 * longest;
+        }
+        float aa = min(.08, fwidth(grain) * .65);
+        return 1. - smoothstep(.105 - aa, .14 + aa, grain);
+      }
+    ` + shader.fragmentShader
+      .replace('#include <normal_fragment_begin>', `
+        #include <normal_fragment_begin>
+        vec3 cutNormal = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition)));
+        if (vPlate.y > .5) normal = nonPerturbedNormal = cutNormal;
+      `)
+      .replace('#include <opaque_fragment>', `
+        float rim = pow(1. - saturate(abs(dot(normal, normalize(vViewPosition)))), 2.4);
+        outgoingLight += uRimColor * rim * mix(.46, 1.65, uTranslucent);
+        if (uHasFlecks > .5) {
+          float fleck = shellFlecks(vRest.xyz * 9.5);
+          outgoingLight = mix(outgoingLight, uFleckColor * (1. + uTranslucent), fleck * .92);
+        }
+        float stress = vPlate.x;
+        float pixel = max(.0002, fwidth(vRest.w));
+        float width = .0012 + .004 * stress + pixel * .24;
+        float line = 1. - smoothstep(width * .4, width + pixel * .64, abs(vRest.w));
+        float seam = line * mix(.08 * uTranslucent, 1., stress);
+        // Keep matte icing creases darker than the surrounding lit surface.
+        vec3 fracture = uCrackColor * (1. + .85 * uTranslucent);
+        if (roughness > .5) fracture = min(fracture, outgoingLight * uCrackColor);
+        outgoingLight = mix(outgoingLight, fracture, seam);
+        outgoingLight = mix(outgoingLight, diffuse * .54 + uRimColor * .24, vPlate.y * .76);
+        diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, rim), vPlate.y * .75));
+        #include <opaque_fragment>
+      `);
+  };
+  return mat;
+}
 
 export class CrispyGlazeLayer {
   readonly group = new T.Group();
-  readonly triSeamFactor: Float32Array;
-  readonly triPlateIds: Uint8Array;
-  private readonly shell = new T.Mesh(new T.BufferGeometry(), new T.MeshPhysicalMaterial({
-    vertexColors: true, transparent: true, opacity: .27, depthWrite: false, ior: 1.51,
-    roughness: .075, clearcoat: 1, clearcoatRoughness: .051, envMapIntensity: 1.36,
-  }));
-  private readonly shards: T.InstancedMesh<T.TetrahedronGeometry, T.MeshPhysicalMaterial>;
+  private readonly uniforms = {
+    uRimColor: { value: new T.Color() }, uCrackColor: { value: new T.Color() },
+    uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
+    uThickness: { value: 0 }, uTranslucent: { value: 0 },
+    uStress: { value: new Float32Array(PLATE_DIRS.length) },
+  };
+  private readonly surface: ReturnType<typeof buildPlates>;
+  private readonly shell: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>;
+  private readonly shards: ReturnType<typeof instances>;
   private readonly tmp = new T.Object3D();
-  private readonly tint = new T.Color();
-  private readonly seam: Float32Array;
+  private mask = -1;
+  private style?: ShellStyleDef;
 
-  constructor(private data: SculptedToyMeshData, private system: ShellSystem, centerY: number) {
-    const { indices, restPositions } = data;
-    const n = indices.length;
-    this.triSeamFactor = new Float32Array(n / 3);
-    this.triPlateIds = new Uint8Array(n / 3);
-    this.seam = new Float32Array(n);
-    const direction = new T.Vector3(), point = new T.Vector3();
-    const sites = PLATE_DIRS.map(d => new T.Vector3(d.x,d.y,d.z));
-    for (let i = 0; i < n; i += 3) {
-      direction.set(0, 0, 0);
-      for (let j = 0; j < 3; j++) direction.add(point.fromArray(restPositions, 3 * indices[i + j]));
-      direction.y -= centerY * 3;
-      direction.normalize();
-      let best = -2, second = -2, id = 0;
-      for (let k = 0; k < sites.length; k++) {
-        const dot = direction.dot(sites[k]);
-        if (dot > best) { second = best; best = dot; id = k; }
-        else second = Math.max(second, dot);
-      }
-      this.triPlateIds[i / 3] = id;
-      const seam = this.triSeamFactor[i / 3] = Math.exp(-54 * (best - second));
-      // Interpolate the distance at corners for a fine line across triangle edges.
-      for (let j = 0; j < 3; j++) {
-        point.fromArray(restPositions, 3 * indices[i + j]);
-        point.y -= centerY;
-        point.normalize();
-        let other = -2;
-        for (let k = 0; k < sites.length; k++) {
-          if (k !== id) other = Math.max(other, point.dot(sites[k]));
-        }
-        this.seam[i + j] = Math.max(seam * .42, Math.exp(-99 * Math.max(0, point.dot(sites[id]) - other)));
-      }
-    }
-    for (const name of ['position','normal','color']) {
-      this.shell.geometry.setAttribute(name, new T.BufferAttribute(new Float32Array(n * 3), 3)
-        .setUsage(T.DynamicDrawUsage));
-    }
+  constructor(private data: SculptedToyMeshData, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
+    this.surface = buildPlates(data, centerY);
+    this.shell = new T.Mesh(this.surface.geometry, coatingMaterial(this.uniforms));
     this.shell.renderOrder = 3;
     this.shell.frustumCulled = false;
-    this.shell.material.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-        float fracture = smoothstep(1.01, 1.9, vColor.r);
-        diffuseColor.a += .69 * fracture;
-        outgoingLight += vec3(.83, .95, 1.) * (fracture + .32 * totalSpecular);
-        #include <opaque_fragment>
-      `);
-    };
-    this.shards = new T.InstancedMesh(new T.TetrahedronGeometry(.67), new T.MeshPhysicalMaterial({
-      roughness: .095, clearcoat: 1, iridescence: .26, transparent: true, opacity: .79,
-      flatShading: true, envMapIntensity: 1.53,
+    const chunk = new T.OctahedronGeometry(.67).scale(1, .32, .76);
+    this.shards = instances(chunk, new T.MeshPhysicalMaterial({
+      flatShading: true, envMapIntensity: 1.32, ior: 1.51,
     }), system.shards.length);
-    this.shards.frustumCulled = false;
     this.shards.renderOrder = 4;
-    this.shards.count = 0;
     this.group.add(this.shell, this.shards);
+    this.setStyle(style);
+  }
+
+  setStyle(style: ShellStyleDef) {
+    if (this.style === style) return;
+    this.style = style;
+    const u = this.uniforms;
+    u.uThickness.value = style.thickness;
+    u.uTranslucent.value = Number(style.translucent);
+    u.uRimColor.value.set(style.rimColor);
+    u.uCrackColor.value.set(style.crackColor);
+    u.uHasFlecks.value = Number(!!style.fleckColor);
+    u.uFleckColor.value.set(style.fleckColor ?? style.color);
+    for (const mat of [this.shell.material, this.shards.material]) {
+      mat.color.set(style.color);
+      mat.transparent = style.translucent;
+      mat.opacity = style.translucent ? style.opacity : 1;
+      mat.depthWrite = !style.translucent;
+      mat.side = style.translucent ? T.FrontSide : T.DoubleSide;
+      mat.roughness = style.roughness;
+      mat.clearcoat = style.clearcoat;
+      mat.clearcoatRoughness = .025 + .4 * style.roughness;
+      mat.iridescence = style.iridescence;
+      mat.needsUpdate = true;
+    }
+  }
+
+  private updatePlates() {
+    let mask = 0;
+    for (const p of this.system.plates) {
+      if (p.shattered) mask |= 1 << p.id;
+      this.uniforms.uStress.value[p.id] = p.cracked ? 1 : p.stress;
+    }
+    if (mask === this.mask) return;
+    this.mask = mask;
+    const { plates, geometry } = this.surface;
+    const index = geometry.index!;
+    let count = 0;
+    for (let id = 0; id < plates.length; id++) {
+      if (mask & (1 << id)) continue;
+      const { faces, walls } = plates[id];
+      index.array.set(faces, count);
+      count += faces.length;
+      for (const [neighbor, wall] of walls) {
+        if (!(mask & (1 << neighbor))) continue;
+        index.array.set(wall, count);
+        count += wall.length;
+      }
+    }
+    geometry.setDrawRange(0, count);
+    index.needsUpdate = true;
   }
 
   update(sculpt: SoftBodySculptEngine) {
     this.group.visible = this.system.enabled;
     if (!this.group.visible) return;
-    const { indices, geometry } = this.data;
-    const { position, normal, color } = this.shell.geometry.attributes;
-    const normals = geometry.attributes.normal.array, p = sculpt.pos;
-    const tint = this.tint.set(this.system.color).lerp(white, .65);
-    let count = 0;
-    for (let t = 0; t < this.triPlateIds.length; t++) {
-      const plate = this.system.plates[this.triPlateIds[t]];
-      if (plate.shattered) continue;
-      const stress = plate.stress * .84 + (plate.cracked ? .83 : 0);
-      for (let j = 0; j < 3; j++) {
-        const i = 3 * t + j, k = 3 * indices[i];
-        const seam = this.seam[i] * stress;
-        const x = normals[k], y = normals[k + 1], z = normals[k + 2];
-        position.setXYZ(count, p[k] + offset*x, p[k+1] + offset*y, p[k+2] + offset*z);
-        normal.setXYZ(count, x, y, z);
-        color.setXYZ(count++, tint.r + seam * 1.35, tint.g + seam * 1.54, tint.b + seam * 1.68);
+    this.updatePlates();
+    const { geometry, sources } = this.surface;
+    if (geometry.drawRange.count) {
+      const { position, normal } = geometry.attributes;
+      const normals = this.data.geometry.attributes.normal.array, p = sculpt.pos;
+      for (let i = 0; i < sources.length; i++) {
+        const k = 3 * sources[i];
+        position.setXYZ(i, p[k], p[k+1], p[k+2]);
+        normal.setXYZ(i, normals[k], normals[k+1], normals[k+2]);
       }
+      position.needsUpdate = normal.needsUpdate = true;
     }
-    this.shell.geometry.setDrawRange(0, count);
-    position.needsUpdate = normal.needsUpdate = color.needsUpdate = true;
 
     const pieces = this.shards, tmp = this.tmp;
     pieces.count = 0;
     for (const s of this.system.shards) {
       if (!s.active) continue;
-      tmp.position.set(s.x,s.y,s.z);
-      tmp.rotation.set(s.rx,s.ry,s.rz);
-      tmp.scale.set(1,.46,.74).multiplyScalar(s.scale * Math.min(1, (s.maxLife - s.life) * 4));
+      tmp.position.set(s.x, s.y, s.z);
+      tmp.rotation.set(s.rx, s.ry, s.rz);
+      tmp.scale.setScalar(1.35 * s.scale * Math.min(1, (s.maxLife - s.life) * 4));
       tmp.updateMatrix();
-      pieces.setMatrixAt(pieces.count, tmp.matrix);
-      pieces.setColorAt(pieces.count++, tint.set(s.color).lerp(white, .47));
+      pieces.setMatrixAt(pieces.count++, tmp.matrix);
     }
-    pieces.instanceMatrix.needsUpdate = true;
-    if (pieces.instanceColor) pieces.instanceColor.needsUpdate = true;
+    if (pieces.count) pieces.instanceMatrix.needsUpdate = true;
   }
 
   dispose() {
     this.group.removeFromParent();
-    for (const mesh of [this.shell, this.shards]) {
-      mesh.geometry.dispose();
-      mesh.material.dispose();
-    }
-    this.shards.dispose();
+    this.shell.geometry.dispose();
+    this.shell.material.dispose();
+    release(this.shards);
   }
 }

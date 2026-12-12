@@ -1,6 +1,7 @@
 import { SeededRng } from '@rgc/game-kit/core';
 import {
-  DEFAULT_SETTINGS, defaultRecipe, GLAZE_BY_ID, resolveMaterial, resolvePhysics, savedRecipe, TOY_BY_ID,
+  DEFAULT_SETTINGS, defaultRecipe, GLAZE_BY_ID, resolveMaterial, resolvePhysics, resolveShellStyle,
+  savedRecipe, SHELL_BY_ID, TOY_BY_ID,
 } from './data/toys';
 import { EventBus } from './EventBus';
 import { FixedStepAccumulator } from './FixedStepAccumulator';
@@ -99,7 +100,6 @@ export class GameEngine {
     this.sculpt.setParams(this.getSculptPreset());
     this.sculpt.holdShape = this.slimeField.holdShape = this.recipe.holdShape;
     this.slimeField.softnessBias = this.recipe.softnessBias;
-    this.shell.color = GLAZE_BY_ID[this.recipe.paletteId].shellColor;
   }
 
   private publishRecipe(): void {
@@ -117,6 +117,7 @@ export class GameEngine {
     const base = changingToy ? defaultRecipe(patch.toyId!) : before;
     const after = { ...base, ...patch };
     if (!Object.hasOwn(GLAZE_BY_ID, after.paletteId)) after.paletteId = base.paletteId;
+    if (!Object.hasOwn(SHELL_BY_ID, after.shellStyle)) after.shellStyle = base.shellStyle;
     after.softnessBias = Number.isFinite(after.softnessBias) ? limit(after.softnessBias, -.5, .5) : 0;
     if (changingToy) {
       this.replaceRecipe(after);
@@ -124,9 +125,9 @@ export class GameEngine {
       this.recipe = after;
       this.configureMaterial();
       if (before.paletteId !== after.paletteId && this.isSlimeFluidMode()) this.resetSlime();
-      if (before.shellEnabled !== after.shellEnabled) {
-        this.shell.configure(after.shellEnabled, this.shell.color);
-        this.bus.emit('shell:reset', { color: this.shell.color });
+      if (before.shellEnabled !== after.shellEnabled || before.shellStyle !== after.shellStyle) {
+        this.shell.configure(after.shellEnabled, SHELL_BY_ID[after.shellStyle],
+          before.shellEnabled || after.shellEnabled ? this.bus : undefined);
       }
       this.publishRecipe();
     }
@@ -143,17 +144,17 @@ export class GameEngine {
     this.accumulator.reset();
     this.sculpt.reset();
     if (this.isSlimeFluidMode()) this.resetSlime();
-    this.shell.configure(this.recipe.shellEnabled, this.shell.color);
     const toy = this.getCurrentToy();
     this.bubbles.configure(toy.hasBubbles, toy.bounds);
     this.telemetry = { ...idleTelemetry(), remainingBubbles: this.bubbles.getRemainingCount() };
     this.crinkleCooldown = 0;
-    if (this.shell.enabled) this.bus.emit('shell:reset', { color: this.shell.color });
+    const { shellEnabled, shellStyle } = this.recipe;
+    this.shell.configure(shellEnabled, SHELL_BY_ID[shellStyle], shellEnabled ? this.bus : undefined);
   }
 
   recoatShell(): void {
     this.recipe = { ...this.recipe, shellEnabled: true };
-    this.shell.recoat(this.shell.color, this.bus);
+    this.shell.configure(true, SHELL_BY_ID[this.recipe.shellStyle], this.bus);
     this.publishRecipe();
   }
 
@@ -324,10 +325,13 @@ export class GameEngine {
 
   hydrateSave(save: SaveDataV2): void {
     this.exitCraftMode();
-    this.workshop.hydrate(save.showcase);
+    // Cloud V2 snapshots can bypass local store migration.
+    const normalize = (recipe: SaveDataV2['activeRecipe']) =>
+      ({ ...recipe, shellStyle: resolveShellStyle(recipe.toyId, recipe.shellStyle) });
+    this.workshop.hydrate(save.showcase.map(item => ({ ...item, recipe: normalize(item.recipe) })));
     this.progress.hydrate(save);
     this.updateSettings(save.settings);
-    this.replaceRecipe({ ...save.activeRecipe, customImageDataUrl: null });
+    this.replaceRecipe({ ...normalize(save.activeRecipe), customImageDataUrl: null });
   }
 
   exportSave(): SaveDataV2 {

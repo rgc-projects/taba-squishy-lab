@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { ADDIN_BY_ID } from '../../core/data/toys';
+import { ADDIN_BY_ID, SHELL_BY_ID } from '../../core/data/toys';
 import type { GameEngine } from '../../core/GameEngine';
 import type { AddinKind, Vec3 } from '../../core/types';
 import type { SculptedToyMeshData } from '../meshes/SculptedToyFactory';
@@ -182,7 +182,10 @@ export class VfxBurstSystem {
     const top = () => ({ x: 0, y: engine.getCurrentToy().bounds.y * 2, z: 0 });
     const celebrate = () => this.bursts.emit('celebrate', top(), pastel);
     this.off = [
-      bus.on('shell:shatter', e => this.bursts.emit('sugar', e.pos, ['#ffffff',e.color,'#ffebf9'])),
+      bus.on('shell:shatter', e => {
+        const style = SHELL_BY_ID[e.styleId];
+        this.bursts.emit('sugar', e.pos, [style.crackColor, style.color]);
+      }),
       bus.on('bubble:pop', e => this.bursts.emit('pop', e.pos, ['#e1fbff','#fff2fa'])),
       bus.on('craft:pour_fx', () => {
         const p = engine.getMaterialPreset();

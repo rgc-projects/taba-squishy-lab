@@ -4,7 +4,7 @@ import type { DualSlotLocalStore, KeyValueStorageLike, SyncCoordinator } from '@
 import { CRAFT_ORDERS } from '../core/data/orders';
 import {
   ADDIN_CATALOG, DEFAULT_SETTINGS, defaultRecipe, GLAZE_PALETTES, MATERIAL_FINISHES,
-  savedRecipe, TOY_CATALOG,
+  resolveShellStyle, savedRecipe, TOY_CATALOG,
 } from '../core/data/toys';
 import { SHOWCASE_LIMIT } from '../core/systems/CraftWorkshopSystem';
 import { emptyStats } from '../core/systems/ProgressSystem';
@@ -64,6 +64,7 @@ function readRecipe(value: unknown, legacyToy?: unknown): SavedRecipe {
     }),
     bagEnabled: bool(raw.bagEnabled, base.bagEnabled),
     shellEnabled: bool(raw.shellEnabled, base.shellEnabled),
+    shellStyle: resolveShellStyle(toyId, raw.shellStyle),
     holdShape: bool(raw.holdShape, false),
     softnessBias: num(raw.softnessBias, 0, -.5, .5),
   };

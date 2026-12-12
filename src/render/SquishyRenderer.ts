@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { SHELL_BY_ID } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
 import { InteractionController } from './InteractionController';
 import { StudioStage } from './StudioStage';
@@ -144,9 +145,12 @@ export class SquishyRenderer {
     }
     this.applySurface();
     this.vfx.addins.configure(recipe.addin,this.data);
+    const style = SHELL_BY_ID[recipe.shellStyle];
     if (recipe.shellEnabled && !this.glaze) {
-      this.glaze = new CrispyGlazeLayer(this.data, this.engine.shell, this.engine.getCurrentToy().bounds.y + .03);
+      this.glaze = new CrispyGlazeLayer(this.data, this.engine.shell, this.engine.getCurrentToy().bounds.y + .03, style);
       this.scene.add(this.glaze.group);
+    } else {
+      this.glaze?.setStyle(style);
     }
     if (this.glaze) this.glaze.group.visible = recipe.shellEnabled;
   }

@@ -93,6 +93,8 @@ function frameStudio() {
   camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .44), w, h);
 }
 frameStudio();
+// The flavor strip changes the available play area even without a resize.
+new ResizeObserver(frameStudio).observe(hud.root.querySelector('.hud-bottom')!);
 engine.bus.on('mode:changed', frameStudio);
 engine.bus.on('settings:changed', frameStudio);
 window.addEventListener('resize', frameStudio);

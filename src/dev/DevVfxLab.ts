@@ -1,5 +1,5 @@
 import type { GameEngine } from '../core/GameEngine';
-import { MATERIAL_FINISHES, TOY_CATALOG } from '../core/data/toys';
+import { MATERIAL_FINISHES, SHELL_STYLES, TOY_CATALOG } from '../core/data/toys';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
 import type { SquishyRenderer } from '../render/SquishyRenderer';
 import { button, pressed } from '../ui/controls';
@@ -99,9 +99,11 @@ export function mountDevVfxLab({ engine, renderer, clock }: Context) {
   const syncToy = switcher('Toy', TOY_CATALOG, () => engine.selectedToyId, id => engine.selectToy(id));
   const syncFinish = switcher('Finish', MATERIAL_FINISHES, () => engine.recipe.finish,
     finish => engine.updateRecipe({ finish }));
+  const syncShell = switcher('Shell Style', SHELL_STYLES, () => engine.recipe.shellStyle,
+    shellStyle => engine.updateRecipe({ shellEnabled: true, shellStyle }));
   const syncProfile = switcher('Profile', VISUAL_PROFILE_LIST, () => engine.settings.visualProfile,
     visualProfile => engine.updateSettings({ visualProfile }));
-  engine.bus.on('diy:updated', () => { syncToy(); syncFinish(); });
+  engine.bus.on('diy:updated', () => { syncToy(); syncFinish(); syncShell(); });
   engine.bus.on('profile:changed', syncProfile);
 
   // Sample wall time independently of the simulation's time scale and pause state.
@@ -127,6 +129,7 @@ export function mountDevVfxLab({ engine, renderer, clock }: Context) {
     if (panel.hidden) return cancelAnimationFrame(frame);
     syncToy();
     syncFinish();
+    syncShell();
     syncProfile();
     start = performance.now();
     frames = 0;
