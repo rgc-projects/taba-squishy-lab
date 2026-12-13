@@ -118,7 +118,9 @@ function frameStudio() {
   const space = Math.max(h * .25, lower.offsetTop - top);
   const camera = renderer.camera;
   // Fit the largest packaged toy (about 4.1 units tall at camera distance 6.8).
-  const requiredFov = Math.atan(.30 * h / space) * 360 / Math.PI;
+  // Reserve the near seal's expanded footprint before a press, never zoom mid-stroke.
+  const film = engine.recipe.bagEnabled;
+  const requiredFov = Math.atan(Math.max((film ? .345 : .30) * h / space, film ? .397 * h / w : 0)) * 360 / Math.PI;
   camera.fov = Math.max(camera.fov, requiredFov);
   camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .44), w, h);
 }
@@ -128,6 +130,7 @@ const studioObserver = new ResizeObserver(frameStudio);
 studioObserver.observe(hud.root.querySelector('.hud-top')!);
 studioObserver.observe(hud.root.querySelector('.hud-bottom')!);
 engine.bus.on('mode:changed', frameStudio);
+engine.bus.on('diy:updated', frameStudio);
 engine.bus.on('cinema:changed', ({ enabled }) => {
   drawer.root.inert = enabled;
   frameStudio();

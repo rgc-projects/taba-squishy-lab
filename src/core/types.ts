@@ -45,6 +45,11 @@ export interface FingerContact {
   vel: Vec3;
   radius: number;
   pressure: number;
+  holdSec?: number;
+  shear?: { x: number; z: number };
+  anchor?: Vec3;
+  peakPull?: number;
+  grip?: number;
 }
 
 export interface SoftBodyMaterialParams {

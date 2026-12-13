@@ -4,8 +4,9 @@ import type { PlatformBridge } from '../../platform/PlatformBridge';
 import { auditionBanks, playAudition, type AuditionCue, type AuditionOptions } from './AudioAudition';
 import { createGraph } from './AudioGraph';
 import { bindAudioTiers, initialBanks, type AudioSelection } from './AudioTiers';
-import { materials, unit, type Bank } from './MaterialProfiles';
+import { materials, touchMix, unit, type Bank } from './MaterialProfiles';
 import { ShellFoley } from './ShellFoley';
+import { releaseFoley } from './ReleaseFoley';
 import type { AudioMixProfile } from './SpatialMixer';
 import { WorkshopFoley } from './WorkshopFoley';
 
@@ -28,8 +29,6 @@ export class AsmrAudioEngine {
   private nextAccent = 0;
   private nextSnap = 0;
   private pressUntil = 0;
-  private motion = 0;
-  private lastCrinkle = 0;
 
   constructor(bus: EventBus, private readonly platform: PlatformBridge, { observeVisibility = true } = {}) {
     const output = () => this.volume ? this.graph : undefined;
@@ -46,19 +45,18 @@ export class AsmrAudioEngine {
       bus.on('squish:impulse', e => this.impulse(e)),
       bus.on('squish:strain', e => this.strain(e)),
       bus.on('squish:release_wobble', e => this.release(e)),
-      bus.on('bag:crinkle', e => {
-        const spike = e.intensity - this.lastCrinkle;
-        this.lastCrinkle = e.intensity;
-        if (e.intensity > .33 && (spike > .16 || this.motion > .48)) this.snap(e.pos.x, e.intensity);
-      }),
+      bus.on('bag:crinkle', e => this.snap(e)),
       bus.on('bubble:pop', e => {
         const graph = output();
         if (graph && graph.now < this.nextPop) return;
         platform.vibrate('pop');
         if (!graph) return;
+        const overlap = this.nextPop ? unit((this.nextPop + .10 - graph.now) / .10) : 0;
         this.nextPop = graph.now + .028;
         this.nextAccent = Math.max(this.nextAccent, graph.now + .10);
-        graph.player.play('slime_pop', graph.now, e.pos.x, .28 + .22 * unit(e.intensity));
+        const force = unit(e.intensity);
+        graph.player.play('slime_pop', graph.now, e.pos.x, (.17 + .33 * force ** 2) * (1 - .36 * overlap),
+          { rate: 1.09 - .18 * force, filter: ['lowpass', 2900 + 2200 * force] });
       }),
       bus.on('shell:reset', () => {
         coat++;
@@ -69,6 +67,7 @@ export class AsmrAudioEngine {
       bus.on('shell:crack', e => shell.crack(e)),
       bus.on('shell:buckle', e => shell.buckle(e)),
       bus.on('shell:shatter', e => shell.shatter(e)),
+      bus.on('shell:land', e => shell.land(e)),
       bus.on('tool:spoon_hit', e => {
         this.contact();
         workshop.spoon(e, !!this.graph && shell.busy(this.graph.now));
@@ -162,16 +161,22 @@ export class AsmrAudioEngine {
     return this.graph;
   }
 
-  private snap(x: number, intensity: number) {
+  private snap({ pos, intensity, gesture }: GameEventMap['bag:crinkle']) {
+    if (gesture === 'contact' || intensity <= .33) return;
     if (!this.volume || !this.graph || this.graph.now < this.nextSnap || this.shell.busy(this.graph.now)) return;
     const { now, player } = this.graph;
-    this.nextSnap = now + .28 + Math.random() * .2;
-    player.play('bag_snap', now, x, .06 + .13 * unit(intensity), { accent: true });
+    const turn = gesture === 'turn', force = unit(intensity);
+    this.nextSnap = now + .28 - .09 * force;
+    player.play('bag_snap', now, pos.x, .045 + .14 * force, {
+      rate: (turn ? 1.02 : .87) + .12 * force, filter: ['lowpass', 3100 + 4900 * force], accent: true,
+    });
   }
 
   private contact() {
     if (!this.volume || !this.graph) return;
     const { now } = this.graph;
+    this.graph.player.fadeRecovery();
+    this.nextRelease = 0;
     this.pressUntil = now + .12;
     this.nextAccent = now + .22;
     this.nextSnap = Math.max(this.nextSnap, now + .16);
@@ -188,7 +193,7 @@ export class AsmrAudioEngine {
     this.nextContact = now + .034;
     // A short stroke from the toy's own recording leaves room for its release.
     const material = materials[e.audioProfile];
-    const gain = (.16 + .18 * unit(e.intensity)) * (e.bagEnabled ? .82 : 1);
+    const gain = (.16 + .18 * unit(e.intensity)) * (e.bagEnabled ? .82 : 1) * touchMix[e.audioProfile].onset;
     const played = player.play(material.bank, now, x, gain, {
       rate: material.baseRate, stroke: .12, filter: ['lowpass', material.minHz + 520],
     });
@@ -196,28 +201,26 @@ export class AsmrAudioEngine {
   }
 
   private strain(e: GameEventMap['squish:strain']) {
-    if (!this.graph) return;
     if (!e.isInteracting) return this.stop();
+    if (e.fingerSpeed > .55 && e.shellIntact < .3) this.platform.vibrate('squish');
+    if (!this.graph) return;
     const { beds, now, player } = this.graph;
     const x = e.contactPos.x;
     const attack = unit((this.pressUntil - now) / .12);
-    const activity = this.motion = unit(e.fingerSpeed * .48 + Math.abs(e.strainRate) * .26 + attack * .42);
+    const movement = unit(e.fingerSpeed * .48);
+    const settling = Math.min(.46, Math.sqrt(Math.abs(e.strainRate)) * .60 * touchMix[e.audioProfile].settle);
+    const activity = unit(movement + settling + attack * .42);
     const busy = this.shell.busy(now);
     const shellIntact = e.shellIntact;
     beds.update({ active: this.volume > 0, activity, compression: e.peakCompression, x,
-      profile: e.audioProfile, bagEnabled: e.bagEnabled, shellIntact });
-    if (!this.volume || busy || activity < .32) return;
-    this.platform.vibrate('squish');
-    if (now < this.nextAccent || activity < .52 || shellIntact > .25) return;
+      profile: e.audioProfile, bagEnabled: e.bagEnabled, shellIntact, tension: e.tension });
+    // A tensile stroke is still attached. Reserve its peel for the release.
+    if (!this.volume || busy || e.bagEnabled || e.tension || now < this.nextAccent || movement < .52 || shellIntact > .25) return;
     this.nextAccent = now + .42 + Math.random() * .45;
-    if (e.bagEnabled) this.snap(x, activity * .55);
-    else if (e.audioProfile !== 'foam' && e.audioProfile !== 'crispy') {
-      const accent = materials[e.audioProfile].accent;
-      if (accent === 'silicone_peel') this.nextRelease = now + .11;
-      if (accent === 'slime_pop') this.nextPop = now + .05;
-      const bright = this.profile === 'v32_binaural' && accent === 'silicone_peel';
-      player.play(accent, now, x, .09 * activity,
-        { rate: .94, filter: ['lowpass', bright ? 5400 : 3400], accent: true });
+    if (e.audioProfile === 'silicone') {
+      const bright = this.profile === 'v32_binaural';
+      player.play('silicone_peel', now, x, .105 * activity,
+        { stroke: .105, rate: .9, rise: .18, filter: ['lowpass', bright ? 5400 : 3400], accent: true });
     }
   }
 
@@ -231,29 +234,20 @@ export class AsmrAudioEngine {
 
   private stop() {
     this.graph?.beds.stop();
-    this.pressUntil = this.motion = this.lastCrinkle = 0;
+    this.pressUntil = 0;
   }
 
   private release(e: GameEventMap['squish:release_wobble']) {
-    this.stop();
+    if (!e.partial) this.stop();
     if (!this.volume || !this.graph) return;
-    const { player, body, now } = this.graph;
-    const { release } = materials[e.audioProfile];
-    const power = unit(e.wobbleEnergy * 2.8 + e.stretchAmount);
-    const x = e.pos.x;
-    if (now < this.nextRelease) return;
-    if (release === 'foam_exhale' || e.slowRise) {
-      this.nextRelease = now + .24;
-      const played = player.play('foam_exhale', now, x, .23 + .12 * power);
-      if (!played) body.exhale(now, x, .78 + .17 * power, .018);
-    } else if (e.stretchAmount > .13 || (release === 'silicone_peel' && power > .04)) {
-      this.nextRelease = now + .13;
-      player.play('silicone_peel', now, x, .15 + .18 * power,
-        this.profile === 'v32_binaural' ? { filter: ['lowpass', 5400] } : undefined);
-    } else if (power > .005 && now >= this.nextPop && !this.shell.busy(now)) {
-      this.nextPop = now + .055;
-      player.play('slime_pop', now, x, .08 + .14 * power, { rate: .8, filter: ['lowpass', 1350] });
-    }
+    const { now } = this.graph;
+    if (e.partial && this.shell.busy(now)) return;
+    if (now < this.nextRelease || e.shellIntact >= .65) return;
+    const cue = releaseFoley(this.graph, e, this.profile === 'v32_binaural', now >= this.nextPop && !this.shell.busy(now));
+    if (cue === 'breath') this.nextRelease = now + .24;
+    if (cue === 'peel') this.nextRelease = now + .13;
+    if (cue === 'strand' || cue === 'wobble') this.nextRelease = now + .12;
+    if (cue === 'pop') this.nextPop = now + .055;
   }
 
   dispose() {

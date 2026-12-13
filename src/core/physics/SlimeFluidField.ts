@@ -144,6 +144,35 @@ export class SlimeFluidField {
     }
   }
 
+  // Pull up a tapered strand between the captured point and the fingertip.
+  // A shallow trough beside it and inward flow draw pigment into the ridge.
+  private lift(f: FingerContact, dt: number): void {
+    const a = f.anchor ?? f.pos;
+    const dx = f.pos.x - a.x, dz = f.pos.z - a.z;
+    const length2 = dx * dx + dz * dz;
+    const tension = Math.tanh(Math.sqrt(length2) * 1.6);
+    const r = Math.max(.12, f.radius * (.69 - tension * .24) * (1 + this.softnessBias * .25));
+    const load = clamp(f.pressure, 0, 1);
+    const blend = (1 - Math.exp(-34 * dt)) * load;
+    const vx = clamp(f.vel.x, -5, 5), vz = clamp(f.vel.z, -5, 5);
+    for (const i of this.cells) {
+      const x = this.xs[i] - a.x, z = this.zs[i] - a.z;
+      const t = length2 < 1e-6 ? 1 : clamp((x * dx + z * dz) / length2, 0, 1);
+      const u = x - t * dx, v = z - t * dz;
+      const q = (u * u + v * v) / (r * r);
+      if (q > 5) continue;
+      const tip = Math.exp(-((x - dx) ** 2 + (z - dz) ** 2) / (r * r));
+      const ridge = (.10 + .10 * t + .12 * tip) * (.46 + .54 * tension);
+      const height = ridge * Math.exp(-1.8 * q) - .063 * Math.exp(-3 * (q - 1.1) ** 2);
+      const gain = blend * Math.exp(-.65 * q);
+      const target = clamp(this.restHeight[i] + load * height, this.floor[i], .94);
+      this.height[i] += (target - this.height[i]) * gain;
+      this.vertical[i] *= 1 - gain;
+      this.vx[i] += (vx * (.35 + .65 * t) - u * 2.3 - this.vx[i]) * gain;
+      this.vz[i] += (vz * (.35 + .65 * t) - v * 2.3 - this.vz[i]) * gain;
+    }
+  }
+
   private advect(dt: number): void {
     const drag = Math.exp(-2.4 * dt);
     for (const i of this.cells) {
@@ -216,6 +245,7 @@ export class SlimeFluidField {
     if (fingers.length || !this.holdShape) {
       for (let n = 0; n < substeps; n++) {
         for (const f of fingers) {
+          if (f.mode === 'stretch') { this.lift(f, h); continue; }
           const spoon = f.tool === 'spoon';
           this.stir(f.pos, f.radius, f.pressure, f.vel.x, f.vel.z, 1 - Math.exp(-(spoon ? 40 : 32) * h), spoon);
         }

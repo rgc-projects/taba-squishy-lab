@@ -73,10 +73,10 @@ it('switches all six tools, shows only valid stamp choices and flags cracked she
 it('cycles ambient audio, synchronizes the settings segments and accepts the full volume range', () => {
   const { game, find, buttons, settings } = studio();
   const toggle = find('.ambient-toggle');
-  expect(toggle.textContent).toBe('🔇');
+  expect(toggle.textContent).toBe('☁️');
   expect(buttons('.hud-actions').at(-3)).toBe(toggle);
   for (const [id, icon, toast] of [
-    ['rain', '🌧️', '窗外细雨'], ['cafe_hearth', '🔥', '温暖壁炉'], ['off', '🔇', '已关闭环境白噪音'],
+    ['rain', '🌧️', '窗外细雨'], ['cafe_hearth', '🔥', '温暖壁炉'], ['off', '☁️', '已关闭环境白噪音'],
   ]) {
     toggle.click();
     expect(game.settings.ambientPreset).toBe(id);

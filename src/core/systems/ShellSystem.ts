@@ -45,10 +45,9 @@ function direction(pos: Vec3, center: Vec3) {
   return len ? { x: x / len, y: y / len, z: z / len } : { x: 0, y: 1, z: 0 };
 }
 
-function closest(dir: Vec3, plates: ShellPlateState[], skipShattered = false) {
+function closest(dir: Vec3, plates: ShellPlateState[]) {
   let best: ShellPlateState | undefined, score = -2;
   for (const plate of plates) {
-    if (skipShattered && plate.shattered) continue;
     const align = dot(plate.dir, dir);
     if (align > score) { best = plate; score = align; }
   }
@@ -62,6 +61,7 @@ const neighbors = PLATE_DIRS.map(dir => PLATE_DIRS.map((other, id) => ({ id, ali
 
 export class ShellSystem {
   enabled = false;
+  frozen = false;
   bounds: Vec3 = { x: 1, y: 1, z: 1 };
   styleId: ShellStyleId = 'dark_chocolate';
   color = SHELL_BY_ID[this.styleId].color;
@@ -75,6 +75,7 @@ export class ShellSystem {
   impactStrength = 0;
 
   private shatterCooldown = 0;
+  private landingCooldown = 0;
   private nextImpact = 0;
   private readonly frameLoad = new Float64Array(PLATE_DIRS.length);
   private perfectAwarded = false;
@@ -151,11 +152,12 @@ export class ShellSystem {
 
   configure(enabled: boolean, style: ShellStyleDef, bus?: EventBus): void {
     this.enabled = enabled;
+    this.frozen = false;
     this.styleId = style.id;
     this.color = style.color;
     this.audioKind = style.audioKind;
     this.perfectAwarded = false;
-    this.shatterCooldown = 0;
+    this.shatterCooldown = this.landingCooldown = 0;
     this.impactStrength = 0;
     this.impacts.length = 0;
     this.nextImpact = 0;
@@ -209,6 +211,11 @@ export class ShellSystem {
     return plate.stage === 'cracked' ? .26 : 0;
   }
 
+  localRigidity(pos: Vec3): number {
+    if (!this.enabled) return 0;
+    return rigidity[closest(direction(pos, this.center()), this.plates)!.stage];
+  }
+
   private contact(plate: ShellPlateState, pos: Vec3, intensity: number) {
     this.impact(pos, intensity);
     return { styleId: this.styleId, audioKind: this.audioKind, plateId: plate.id, pos: { ...pos }, intensity };
@@ -219,7 +226,7 @@ export class ShellSystem {
   }
 
   tapSurface(pos: Vec3, pressure: number, bus: EventBus) {
-    const shellContact = this.enabled && this.getShatteredRatio() < 1;
+    const shellContact = this.localRigidity(pos) > 0;
     if (!shellContact) return { shellContact, intensity: pressure };
     const center = this.center();
     const intensity = this.getLocalResistance(pos, center) > .26 ? pressure * .18 : pressure;
@@ -227,8 +234,7 @@ export class ShellSystem {
     return { shellContact, intensity };
   }
 
-  // A spoon can reach the exposed dessert through a gap. Unlike a fingertip,
-  // it should never redirect its impact onto an adjacent unbroken plate.
+  // A spoon only knocks on an intact plate; a finger can also work a cracked one loose.
   tapIntact(pos: Vec3, intensity: number, bus: EventBus): boolean {
     if (!this.enabled) return false;
     const plate = closest(direction(pos, this.center()), this.plates);
@@ -247,20 +253,22 @@ export class ShellSystem {
       const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
       if (!Number.isFinite(speed)) continue;
       fingerSpeed = Math.max(fingerSpeed, speed);
-      if (center) this.applyPressure(f.pos, center, f.pressure, speed, dt, bus, pinch, this.frameLoad);
+      if (center) this.applyPressure(f.anchor ?? f.pos, center, f.pressure, speed, dt, bus, pinch, this.frameLoad);
     }
     const effectiveFingers = !center ? fingers : fingers.map(f => {
-      if (!fluid && f.mode !== 'knead') return f;
-      const resistance = this.getLocalResistance(f.pos, center);
-      return { ...f, pressure: f.pressure * (1 - resistance * .60) };
+      const resistance = this.getLocalResistance(f.anchor ?? f.pos, center);
+      if (!resistance) return f;
+      const stiffness = this.frozen ? 1.28 : this.audioKind === 'sugar' ? 1.06 : this.audioKind === 'icing' ? .78 : .94;
+      const grip = 1 - resistance * stiffness;
+      return { ...f, grip, pressure: f.pressure * (!fluid && f.mode === 'stretch' ? 1 : grip) };
     });
     return { fingerSpeed, effectiveFingers };
   }
 
   applyTap(contactPos: Vec3, toyCenter: Vec3, intensity: number, bus: EventBus): void {
     if (!this.enabled) return;
-    const plate = closest(direction(contactPos, toyCenter), this.plates, true);
-    if (plate) this.tapPlate(plate, contactPos, intensity, bus);
+    const plate = closest(direction(contactPos, toyCenter), this.plates);
+    if (plate && !plate.shattered) this.tapPlate(plate, contactPos, intensity, bus);
   }
 
   private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus?: EventBus): void {
@@ -280,10 +288,10 @@ export class ShellSystem {
   applyPressure(contactPos: Vec3, toyCenter: Vec3, compression: number, fingerSpeed: number,
     dt: number, bus: EventBus, pinch = 0, frameLoad?: Float64Array): void {
     if (!this.enabled || compression < .08) return;
-    this.impact(contactPos, compression * .65);
     const dir = direction(contactPos, toyCenter);
-    // The pad loads the nearest two sites directly. Its shoulders only pre-stress
-    // the surrounding crust, even after the center has broken through.
+    // An open hole exposes the filling, not the next nearest intact plate.
+    if (closest(dir, this.plates)?.shattered) return;
+    this.impact(contactPos, compression * .65);
     let first = -2, second = -2;
     for (const p of this.plates) {
       const align = dot(p.dir, dir);
@@ -306,7 +314,7 @@ export class ShellSystem {
       // site counts per tick, so five touches can't pulverize it on a tap.
       const previous = frameLoad?.[plate.id] ?? 0;
       if (force <= previous) continue;
-      const gain = (force - previous) * 1.05 * dt * rate;
+      const gain = (force - previous) * 1.05 * dt * rate * (this.frozen ? .76 : 1);
       if (frameLoad) frameLoad[plate.id] = force;
       this.loadPlate(plate, pressureGain(plate.stress, gain), contactPos, compression, bus);
     }
@@ -416,7 +424,7 @@ export class ShellSystem {
     }
   }
 
-  step(dt: number): void {
+  step(dt: number, bus?: EventBus): void {
     this.shatterCooldown = Math.max(0, this.shatterCooldown - dt);
     this.impactStrength *= Math.exp(-4 * dt);
     for (const plate of this.plates) {
@@ -425,8 +433,13 @@ export class ShellSystem {
         plate.peel = next >= 1 - 1e-9 ? 1 : next;
       }
     }
-    integrateShards(this.shards, this.bounds, this.tuning.shardBounce, dt);
+    const landing = integrateShards(this.shards, this.bounds, this.tuning.shardBounce, dt);
     integrateShards(this.crumbs, this.bounds, this.tuning.shardBounce, dt);
+    this.landingCooldown -= dt;
+    if (landing && this.landingCooldown <= 0) {
+      this.landingCooldown = .065;
+      bus?.emit('shell:land', { styleId: this.styleId, audioKind: this.audioKind, ...landing });
+    }
   }
 
   stepShards(dt: number): void { this.step(dt); }

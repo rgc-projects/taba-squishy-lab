@@ -2,6 +2,7 @@ import type { ShellAudioKind } from '../../core/types';
 import type { FoleyOutput } from './AudioGraph';
 import { shellBanks, WORKSHOP } from './AudioTiers';
 import { materials, unit, type Bank, type Profile } from './MaterialProfiles';
+import { releaseFoley } from './ReleaseFoley';
 import { ShellFoley } from './ShellFoley';
 import type { AudioMixProfile } from './SpatialMixer';
 import { WorkshopFoley } from './WorkshopFoley';
@@ -25,11 +26,12 @@ export function auditionBanks(cue: AuditionCue, opts: AuditionOptions): readonly
     case 'shell:tap': case 'shell:crack': case 'shell:buckle': case 'shell:shatter':
       return shellBanks(opts.shellKind ?? 'choco');
     case 'squish:impulse': case 'squish:strain': return [toy.bank];
-    case 'squish:release_wobble': return [toy.release === 'squish' ? 'slime_pop' : toy.release];
+    case 'squish:release_wobble': return [toy.release === 'squish' ? 'slime_pop' : toy.release, toy.bank];
     case 'bubble:pop': return ['slime_pop'];
     case 'bag:crinkle': case 'craft:bag_seal': return ['bag_snap'];
     case 'tool:stamp_press': return ['foam_exhale'];
-    case 'tool:spoon_hit': return ['ceramic_clink', 'slime_pop', ...(opts.shellKind ? shellBanks(opts.shellKind) : [])];
+    case 'tool:spoon_hit': return ['ceramic_clink', opts.toyProfile === 'custard' ? 'custard_wobble' : 'slime_pop',
+      ...(opts.shellKind ? shellBanks(opts.shellKind) : [])];
     case 'tool:freeze_spray': return ['sugar_crack', 'icing_crack', 'sprinkle'];
     case 'craft:glaze_coat': return ['pour', 'icing_crack'];
     case 'craft:pour_fx': case 'craft:pour_state': case 'craft:sprinkle_fx': case 'craft:completed':
@@ -69,7 +71,12 @@ export function playAudition(out: FoleyOutput, profile: AudioMixProfile, cue: Au
     case 'shell:tap': shell.tap(hit); break;
     case 'shell:crack': shell.crack(hit); break;
     case 'shell:buckle': shell.buckle(hit); break;
-    case 'shell:shatter': shell.shatter(hit); break;
+    case 'shell:shatter':
+      shell.shatter(hit);
+      // The soundboard has no simulated dish. Preview two separate contacts.
+      shell.land({ ...hit, pos: { ...hit.pos, x: -.55 }, intensity: .82 }, .46);
+      shell.land({ ...hit, pos: { ...hit.pos, x: .63 }, intensity: .53 }, .65);
+      break;
     case 'tool:spoon_hit':
       if (opts.shellKind) shell.tap(hit);
       workshop.spoon({ ...hit, audioProfile, onSlime: audioProfile === 'slime', onShell: !!opts.shellKind }, !!opts.shellKind);
@@ -90,9 +97,9 @@ export function playAudition(out: FoleyOutput, profile: AudioMixProfile, cue: Au
       return play(toy.bank, now, 0, .34, { rate: toy.baseRate, stroke: press ? .12 : .8, filter: [toy.type, hz] });
     }
     case 'squish:release_wobble':
-      if (toy.release === 'squish') return play('slime_pop', now, 0, .22, { rate: .8, filter: ['lowpass', 1350] });
-      return play(toy.release, now, 0, .33, toy.release === 'silicone_peel' && profile === 'v32_binaural'
-        ? { filter: ['lowpass', 5400] } : undefined);
+      releaseFoley(preview, { audioProfile, pos: hit.pos, bagEnabled: false, shellIntact: 0, compression: .6,
+        wobbleEnergy: .24, stretchAmount: 0 }, profile === 'v32_binaural', true);
+      break;
     default: return play(cue, now, 0, .4, cue.endsWith('_loop') ? { stroke: .8 } : undefined);
   }
   return played;

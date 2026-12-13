@@ -5,6 +5,23 @@ import type { SculptBounds } from '../StudioStage';
 const W = 48, H = 36, stride = W + 1, count = stride * (H + 1);
 const smooth = T.MathUtils.smoothstep;
 
+interface Fold { x: number; z: number; nx: number; nz: number; energy: number }
+
+function wrinkle(f: Fold, x: number, z: number) {
+  const dx = x - f.x, dz = z - f.z;
+  if (f.energy < .004 || dx * dx + dz * dz > 1.5) return 0;
+  if (!f.nx && !f.nz) {
+    const r = Math.hypot(dx, dz);
+    return .035 * f.energy * Math.exp(-3 * r) * Math.sin(26 * r + .8);
+  }
+  const along = dx * f.nx + dz * f.nz, across = dz * f.nx - dx * f.nz;
+  // Short paired ridges trail the finger. Air bunches up just ahead of it.
+  const trail = Math.exp(-4.7 * (along + .26) ** 2 - 10 * across ** 2);
+  const ridge = Math.cos(30 * across + 2 * Math.sin(5 * along));
+  const air = Math.exp(-25 * (along - .18) ** 2 - 6 * across ** 2);
+  return f.energy * (.048 * trail * ridge + .029 * air);
+}
+
 function film() {
   const uniforms = { uSealSweep: { value: 1 }, uSealGlow: { value: 0 } };
   const mat = new T.MeshPhysicalMaterial({
@@ -82,7 +99,7 @@ export class IridescentBagMesh {
   private sealed = true;
   private readonly roof = new Float32Array(count);
   private readonly envelope = new Float32Array(count);
-  private folds = new Map<number, { x: number; z: number; energy: number }>();
+  private folds = new Map<number, Fold>();
   private lastTime = 0;
 
   constructor() {
@@ -161,15 +178,19 @@ export class IridescentBagMesh {
       if (f.energy < .005 && !fingers.some(active => active.id === id)) this.folds.delete(id);
     }
     for (const f of fingers) {
-      const fold = this.folds.get(f.id) ?? { x: f.pos.x, z: f.pos.z, energy: .7 };
-      const movement = Math.hypot(f.pos.x - fold.x, f.pos.z - fold.z);
-      fold.energy = Math.min(1, fold.energy + movement * 4 + crinkleEnergy * dt * 1.7);
+      const fold = this.folds.get(f.id) ?? { x: f.pos.x, z: f.pos.z, nx: 0, nz: 0, energy: .7 };
+      const dx = f.pos.x - fold.x, dz = f.pos.z - fold.z, movement = Math.hypot(dx, dz);
+      if (movement > .001) {
+        fold.nx = dx / movement;
+        fold.nz = dz / movement;
+        fold.energy = Math.min(1, fold.energy + movement * (2.7 + 2 * f.pressure) + crinkleEnergy * dt * 1.7);
+      }
       fold.x = f.pos.x;
       fold.z = f.pos.z;
       this.folds.set(f.id, fold);
     }
 
-    const position = this.mesh.geometry.attributes.position;
+    const position = this.mesh.geometry.attributes.position, relax = Math.exp(-5 * dt);
     for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) {
       const k = j * stride + i, u = 2 * i / W - 1, v = 2 * j / H - 1;
       const edge = Math.abs(u), end = Math.abs(v);
@@ -179,13 +200,9 @@ export class IridescentBagMesh {
       const seam = .175 + .009 * Math.sin(1.79 * i) + .012 * Math.cos(2.3 * j);
       const open = (1 - smooth(edge, .92, 1)) * (1 - smooth(end, .78, .848));
       let ripple = .008 * Math.sin(20 * x + 7 * z) * Math.sin(16 * z - 8 * x);
-      for (const f of this.folds.values()) {
-        const dx = x - f.x, dz = z - f.z, d = Math.hypot(dx, dz);
-        ripple += f.energy * .04 * Math.exp(-2.1 * d)
-          * Math.sin(31 * d - timeSec * 11 + 3 * Math.sin(6 * Math.atan2(dz, dx)));
-      }
+      for (const f of this.folds.values()) ripple += wrinkle(f, x, z);
       const target = Math.max(top[k], .28 + .46 * (b.maxY - .2) * (1 - u * u) * (1 - v * v));
-      const roof = this.envelope[k] = Math.max(target, this.envelope[k] * Math.exp(-5 * dt));
+      const roof = this.envelope[k] = Math.max(target, this.envelope[k] * relax);
       position.setXYZ(k, x, seam + open * (roof + .033 * Math.tanh(ripple / .033) - seam), z);
       position.setXYZ(k + count, x, seam + open * ((lip ? .002 : .014) - seam), z);
     }

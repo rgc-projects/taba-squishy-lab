@@ -5,10 +5,12 @@ import {
 } from './data/toys';
 import { EventBus } from './EventBus';
 import { FixedStepAccumulator } from './FixedStepAccumulator';
+import { advanceContacts, dominantContact, extension, moveContact } from './physics/ContactDynamics';
 import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
 import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
 import { migrateSaveData, normalizeAmbientVolume } from './SaveData';
+import { BagContactSystem } from './systems/BagContactSystem';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
 import { CustomerOrderSystem } from './systems/CustomerOrderSystem';
@@ -58,8 +60,7 @@ export class GameEngine {
   private timeSec = 0;
   private contacts = new Map<number, FingerContact>();
   private fingers: FingerContact[] = [];
-  private pulls = new Map<number, { origin: Vec3; peak: number }>();
-  private crinkleCooldown = 0;
+  private readonly bag = new BagContactSystem();
 
   constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number } = {}) {
     this.sandbox = options.sandboxMode ?? false;
@@ -162,6 +163,7 @@ export class GameEngine {
       this.replaceRecipe(after);
     } else {
       this.recipe = after;
+      if (before.bagEnabled !== after.bagEnabled) this.bag.reset();
       this.configureMaterial();
       if (before.paletteId !== after.paletteId && this.isSlimeFluidMode()) this.resetSlime();
       if (before.shellEnabled !== after.shellEnabled || before.shellStyle !== after.shellStyle) {
@@ -186,7 +188,6 @@ export class GameEngine {
     const toy = this.getCurrentToy();
     this.bubbles.configure(toy.hasBubbles, toy.bounds);
     this.telemetry = { ...idleTelemetry(), remainingBubbles: this.bubbles.getRemainingCount() };
-    this.crinkleCooldown = 0;
     const { shellEnabled, shellStyle } = this.recipe;
     this.shell.configure(shellEnabled, SHELL_BY_ID[shellStyle], shellEnabled ? this.bus : undefined);
   }
@@ -201,6 +202,7 @@ export class GameEngine {
     if (this.isSlimeFluidMode()) return false;
     if (!this.recipe.shellEnabled) this.workshop.detach();
     this.recoatShell();
+    this.shell.frozen = true;
     const { styleId, color } = this.shell;
     this.bus.emit('tool:freeze_spray', { styleId, color });
     this.bus.emit('craft:glaze_coat', { styleId, freezeSpray: true });
@@ -268,9 +270,9 @@ export class GameEngine {
     this.bus.emit('settings:changed', { settings: { ...this.settings } });
   }
 
-  private sound(pos: Vec3) {
+  private sound(pos: Vec3, surface = pos) {
     return { pos: { ...pos }, bagEnabled: this.recipe.bagEnabled,
-      audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.getIntactRatio() };
+      audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.localRigidity(surface) };
   }
 
   private tagContact(f: FingerContact): void {
@@ -296,7 +298,8 @@ export class GameEngine {
   }
 
   private startPull(f: FingerContact): void {
-    this.pulls.set(f.id, { origin: { ...f.pos }, peak: 0 });
+    f.anchor = { ...f.pos };
+    f.peakPull = 0;
     if (!this.isSlimeFluidMode()) this.sculpt.beginStretchGrab(f.id, f.pos, f.radius);
   }
 
@@ -306,7 +309,7 @@ export class GameEngine {
     if (this.tool === 'orbit' || this.contacts.size >= 5 || this.contacts.has(id)) return;
     if (!finite(pos) || !finite(pushDir) || !Number.isFinite(pressure) || !Number.isFinite(radius)) return;
     const f: FingerContact = { id, mode, pos: { ...pos }, pushDir: { ...pushDir }, vel: { x: 0, y: 0, z: 0 },
-      radius: limit(radius, .04, 2), pressure: limit(pressure) };
+      radius: limit(radius, .04, 2), pressure: limit(pressure), holdSec: 0, shear: { x: 0, z: 0 } };
     this.tagContact(f);
     this.contacts.set(id, f);
     this.fingers = Array.from(this.contacts.values());
@@ -322,22 +325,14 @@ export class GameEngine {
     if (!f) return;
     if (mode && f.mode !== mode) {
       f.mode = mode;
+      f.holdSec = 0;
+      f.shear = { x: 0, z: 0 };
+      f.anchor = undefined;
       if (mode === 'stretch') this.startPull(f);
-      else {
-        this.sculpt.endStretchGrab(id);
-        this.pulls.delete(id);
-      }
+      else this.sculpt.endStretchGrab(id);
     }
     this.tagContact(f);
-    f.pos = { ...pos };
-    f.pushDir = { ...pushDir };
-    f.vel = { ...vel };
-    f.pressure = limit(pressure);
-    const pull = this.pulls.get(id);
-    if (pull) {
-      const a = pull.origin;
-      pull.peak = Math.max(pull.peak, Math.hypot(pos.x - a.x, pos.y - a.y, pos.z - a.z));
-    }
+    moveContact(f, pos, pushDir, vel, limit(pressure));
   }
 
   endFingerContact(id: number): void {
@@ -345,13 +340,15 @@ export class GameEngine {
     if (!f) return;
     this.contacts.delete(id);
     this.fingers = Array.from(this.contacts.values());
+    this.bag.release(id);
     this.sculpt.endStretchGrab(id);
-    const stretchAmount = this.pulls.get(id)?.peak ?? 0;
-    this.pulls.delete(id);
-    if (!this.sandboxMode && stretchAmount > .35) this.progress.recordStretchPull(this.selectedToyId);
-    if (!this.fingers.length) {
+    const stretchAmount = extension(f);
+    if (!this.sandboxMode && f.anchor && (f.peakPull ?? 0) > .35) this.progress.recordStretchPull(this.selectedToyId);
+    const partial = this.fingers.length > 0;
+    if (!partial || (stretchAmount > .13 && !this.recipe.holdShape)) {
       const wobbleEnergy = this.recipe.holdShape ? 0 : this.telemetry.strainEnergy * this.getSculptPreset().wobbleAmp;
-      this.bus.emit('squish:release_wobble', { ...this.sound(f.pos), stretchAmount, wobbleEnergy,
+      this.bus.emit('squish:release_wobble', { ...this.sound(f.pos, f.anchor), stretchAmount, wobbleEnergy, partial,
+        compression: f.holdSec && !this.recipe.holdShape ? this.telemetry.peakCompression : 0, holdSec: f.holdSec,
         slowRise: this.recipe.finish === 'memory_foam' });
     }
   }
@@ -359,7 +356,7 @@ export class GameEngine {
   clearAllFingers(): void {
     for (const f of this.fingers) this.sculpt.endStretchGrab(f.id);
     this.contacts.clear();
-    this.pulls.clear();
+    this.bag.reset();
     this.fingers = [];
   }
 
@@ -387,29 +384,28 @@ export class GameEngine {
     }
     const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
     const fingers = this.fingers;
-    this.shell.step(dt);
+    advanceContacts(fingers, dt, this.getCurrentToy().physics.plasticity);
+    this.shell.step(dt, this.bus);
     const { fingerSpeed, effectiveFingers } = this.shell.stepContacts(fingers, !!fluid, dt, this.bus);
     const metrics = fluid ? fluid.step(dt, effectiveFingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
-    const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;
-    this.bubbles.step(dt, fluid, fingers, peakCompression, this.bus);
+    const { peakCompression, strainEnergy, strainRate, wobbleEnergy } = metrics;
+    const lead = dominantContact(effectiveFingers);
+    const contactPos = lead ? { ...lead.pos } : metrics.contactPos;
+    this.bubbles.step(dt, fluid, effectiveFingers, peakCompression, this.bus);
     this.telemetry = {
       fingerSpeed, strainEnergy, strainRate, peakCompression, contactPos, wobbleEnergy,
       isInteracting: fingers.length > 0, activeFingerCount: fingers.length,
       shatteredRatio: this.shell.getShatteredRatio(), remainingBubbles: this.bubbles.getRemainingCount(),
       activeShards: this.shell.getActiveShardCount(),
     };
-    this.crinkleCooldown -= dt;
+    if (this.recipe.bagEnabled) this.bag.step(effectiveFingers, strainEnergy, dt, this.bus);
     if (fingers.length && strainEnergy > .01) {
       this.currentToySquishSec += dt;
       const kneading = fingers.some(f => f.mode === 'knead' && f.pressure > .05);
       if (!this.sandboxMode) this.progress.recordSquish(dt, this.recipe, strainEnergy, kneading);
-      if (this.recipe.bagEnabled && this.crinkleCooldown <= 0
-        && (fingerSpeed > .04 || Math.abs(strainRate) > .03)) {
-        this.bus.emit('bag:crinkle', { pos: { ...contactPos }, intensity: limit(strainEnergy * 2) });
-        this.crinkleCooldown = .12;
-      }
     }
-    this.bus.emit('squish:strain', { ...this.telemetry, ...this.sound(contactPos), addin: this.recipe.addin });
+    this.bus.emit('squish:strain', { ...this.telemetry, ...this.sound(contactPos, lead?.anchor), addin: this.recipe.addin,
+      tension: lead ? limit(extension(lead) * (lead.grip ?? 1)) : 0 });
   }
 
   buyShopItem(category: UnlockCategory, id: string) {

@@ -5,9 +5,29 @@ import { spoonScoopDepth, stampImprintDepth } from './StampKernel';
 const FLOOR = .025000001; // round upward in Float32
 const clamp = (v: number, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 
+// Unit slope at the knee, then approach the old hard limit asymptotically.
+export function pullScale(x: number, y: number, z: number, span: Vec3, plasticity: number, coupling = 1) {
+  const reach = Math.max(Math.abs(x) / span.x, Math.abs(y) / span.y, Math.abs(z) / span.z);
+  const room = (1.03 - .22 * clamp(plasticity)) * clamp(coupling);
+  const knee = 1.6 - room;
+  if (reach <= knee) return 1;
+  if (!room) return 1.6 / reach;
+  return (knee + room * Math.tanh((reach - knee) / room)) / reach;
+}
+
 interface Grab {
   anchor: Vec3;
   weights: Float32Array;
+  drag: Vec3;
+  age: number;
+}
+
+function pullField({ anchor, weights, drag }: Grab, fade: number) {
+  const distance = Math.hypot(drag.x, drag.y, drag.z);
+  const inv = 1 / Math.max(1e-6, distance);
+  return { anchor, weights, fade, x: drag.x * fade, y: drag.y * fade, z: drag.z * fade,
+    nx: drag.x * inv, ny: drag.y * inv, nz: drag.z * inv,
+    neck: .94 * fade * distance / (.79 + distance) };
 }
 
 export function pinchAxis(fingers: readonly FingerContact[]) {
@@ -41,6 +61,9 @@ export class SoftBodySculptEngine {
   private indices: Indices = null;
   private restVolume = 0;
   private grabs = new Map<number, Grab>();
+  private returning: Grab[] = [];
+  private pullInfluence = new Float32Array(0);
+  private stretched = false;
   private base = new Float32Array(0);
   private release = new Float32Array(0);
   private releaseAge = 0;
@@ -68,6 +91,7 @@ export class SoftBodySculptEngine {
     this.base = this.rest.slice();
     this.release = this.rest.slice();
     this.jiggleField = new Float32Array(this.pos.length / 3);
+    this.pullInfluence = new Float32Array(this.pos.length / 3);
     this.surfaceY = new Float32Array(this.pos.length / 3);
     this.setParams(params);
     const b = this.computeBounds();
@@ -86,6 +110,8 @@ export class SoftBodySculptEngine {
     this.pos.set(this.rest);
     this.base.set(this.rest);
     this.grabs.clear();
+    this.returning.length = 0;
+    this.stretched = false;
     this.energy = this.releaseAge = 0;
     this.jiggleAge = Infinity;
     this.releasing = this.pressed = this.stamped = false;
@@ -126,7 +152,7 @@ export class SoftBodySculptEngine {
       if (d < distance) { nearest = i; distance = d; }
       weights[i] = d;
     }
-    const sigma = Math.max(.12, radius * this.params.brushScale);
+    const sigma = Math.max(.12, radius * this.params.brushScale * (1.11 - .32 * clamp(this.params.plasticity)));
     for (let i = 0; i < weights.length; i++) {
       weights[i] = Math.exp(-Math.max(0, weights[i] - distance) / (2 * sigma ** 2));
     }
@@ -142,11 +168,20 @@ export class SoftBodySculptEngine {
     }
     const peak = Math.max(1e-8, weights[nearest]);
     for (let i = 0; i < weights.length; i++) weights[i] = clamp(weights[i] / peak);
-    this.grabs.set(id, { anchor: { ...anchor }, weights });
+    this.grabs.set(id, { anchor: { ...anchor }, weights, drag: { x: 0, y: 0, z: 0 }, age: 0 });
   }
 
   endStretchGrab(id: number): void {
+    const grab = this.grabs.get(id);
+    if (!grab) return;
     this.grabs.delete(id);
+    // The final release uses the full surface snapshot. Until then keep the
+    // released side in the shared extension budget so the other tip can't jump.
+    if (!this.grabs.size) this.returning.length = 0;
+    else {
+      if (this.returning.length === 4) this.returning.shift();
+      this.returning.push(grab);
+    }
   }
 
   poke(origin: Vec3, dir: Vec3, strength = .55): void {
@@ -199,32 +234,47 @@ export class SoftBodySculptEngine {
     const p = this.params, s = this.span, c = this.center;
     const pinch = pinchAxis(fingers);
     const presses = fingers.filter(f => f.mode === 'knead').map(f => {
-      const r = Math.max(.1, f.radius * p.brushScale);
+      const pad = f.tool === 'knead' && !pinch.strength && !this.holdShape;
+      const pressure = clamp(f.pressure);
+      const r = Math.max(.1, f.radius * p.brushScale * (pad ? .68 + .35 * pressure : 1));
       const d = f.pushDir;
       const norm = Math.hypot(d.x, d.y, d.z) || 1;
-      const depth = clamp(f.pressure) * clamp(p.brushScale, .5, 1.3);
+      // Quick elastic contact followed by material-dependent creep under constant load.
+      const settle = pad ? 1 - (.18 + .11 * p.plasticity) * Math.exp(-(f.holdSec ?? 0) / (.19 + .22 * p.plasticity)) : 1;
+      const depth = pressure * settle * clamp(p.brushScale, .5, 1.3);
       const vertical = Math.exp(-((f.pos.y - c.y) ** 2) / (2 * s.y ** 2));
       const down = clamp(-d.y / norm) * depth;
       return { pos: f.pos, tool: f.tool, stampPattern: f.stampPattern, r, down, load: down * vertical,
+        dragX: pad ? (f.shear?.x ?? 0) * pressure : 0, dragZ: pad ? (f.shear?.z ?? 0) * pressure : 0,
         x: d.x / norm * depth, z: d.z / norm * depth };
     });
     let stretchAmount = 0;
     const pulls = fingers.filter(f => f.mode === 'stretch').map(f => {
       if (!this.grabs.has(f.id)) this.beginStretchGrab(f.id, f.pos, f.radius);
-      const { anchor, weights } = this.grabs.get(f.id)!;
+      const grab = this.grabs.get(f.id)!, { anchor, drag } = grab;
       const x = f.pos.x - anchor.x, y = f.pos.y - anchor.y, z = f.pos.z - anchor.z;
-      const scale = 1 / Math.max(1, Math.abs(x) / (1.6 * s.x), Math.abs(y) / (1.6 * s.y),
-        Math.abs(z) / (1.6 * s.z));
+      const scale = pullScale(x, y, z, s, p.plasticity) * (f.grip ?? 1);
       stretchAmount = Math.max(stretchAmount, Math.hypot(x, y, z) * scale);
-      return { weights, x: x * scale, y: y * scale, z: z * scale };
+      drag.x = x * scale; drag.y = y * scale; drag.z = z * scale;
+      return pullField(grab, 1);
     });
+    for (let i = this.returning.length - 1; i >= 0; i--) {
+      const grab = this.returning[i];
+      if (!this.holdShape) grab.age += dt;
+      const t = grab.age / (.024 + .038 * Math.min(3, p.recoverySec) + .04 * p.plasticity);
+      if (t > 11) this.returning.splice(i, 1);
+      else pulls.push(pullField(grab, (1 + t) * Math.exp(-t)));
+    }
+    this.stretched = pulls.length > 0;
     // Opposite grabs share one extension budget. Scaling their displacement
     // vectors together avoids a flat cut across the tip at the limit.
     let extension = 1;
     for (const a of pulls) {
       for (const b of pulls) {
-        extension = Math.max(extension, Math.abs(a.x - b.x) / (1.6 * s.x),
-          Math.abs(a.y - b.y) / (1.6 * s.y), Math.abs(a.z - b.z) / (1.6 * s.z));
+        // Fade the shared soft knee with the departing finger, not the hard
+        // span limit. The remaining grip already has its own soft knee.
+        if (a !== b) extension = Math.max(extension, 1 / pullScale(a.x - b.x, a.y - b.y, a.z - b.z,
+          s, p.plasticity, Math.min(a.fade, b.fade)));
       }
     }
 
@@ -233,7 +283,7 @@ export class SoftBodySculptEngine {
     // immediate, unloading follows the material even during a continuous drag.
     const trail = !pulls.length && !pinch.strength && presses.some(f => f.down > 0);
     this.stamped = presses.some(f => f.tool === 'stamp' && f.down > 0);
-    const memory = Math.max(.01, p.recoverySec) * (.42 + .82 * clamp(p.plasticity)) * (this.stamped ? 1.45 : 1);
+    const memory = Math.max(.01, p.recoverySec) * (.48 + .82 * clamp(p.plasticity)) * (this.stamped ? 1.45 : 1);
     const keep = this.holdShape ? 1 : Math.exp(-3 * dt / memory);
     for (let k = 0; k < this.pos.length; k += 3) {
       const x = this.base[k], y = this.base[k + 1], z = this.base[k + 2];
@@ -261,11 +311,12 @@ export class SoftBodySculptEngine {
         const broad = Math.exp(-r2 / (.55 * s.x * s.z));
         // Narrow crater on top of bulk compression. Displace material into
         // a broad annular rim and spread it more strongly near the table.
-        compression = Math.max(compression, load * (.49 * broad + .45 * near));
+        compression = Math.max(compression, load * ((.29 + .2 * Math.min(1, load * 1.25)) * broad + .45 * near));
+        rim = Math.max(rim, load * .26 * near * (1 - near));
         spread = Math.max(spread, load * (.38 * broad + .23 * (1 - near) * broad));
         const side = near * Math.exp(-((y - f.pos.y) ** 2) / (2 * f.r ** 2)) * (1 - pinch.strength);
-        dx += f.x * side * f.r * .82;
-        dz += f.z * side * f.r * .82;
+        dx += f.x * side * f.r * .82 + f.dragX * near * h;
+        dz += f.z * side * f.r * .82 + f.dragZ * near * h;
       }
       let dy = (rim * h - Math.min(.95, compression)) * s.y * h;
       if (trail) {
@@ -291,11 +342,17 @@ export class SoftBodySculptEngine {
       let tx = 0, ty = 0, tz = 0, weight = 0;
       for (const pull of pulls) {
         const w = pull.weights[k / 3];
-        weight += w;
-        tx += pull.x * w;
-        ty += pull.y * w;
-        tz += pull.z * w;
+        weight += w * pull.fade;
+        // Draw only the transition band toward the pull axis. The pinned
+        // tip (w=1) stays 1:1 and the unstretched body (w=0) stays broad.
+        const u = x - pull.anchor.x, v = y - pull.anchor.y, r = z - pull.anchor.z;
+        const axial = u * pull.nx + v * pull.ny + r * pull.nz;
+        const neck = pull.neck * w * (1 - w);
+        tx += pull.x * w - neck * (u - axial * pull.nx);
+        ty += pull.y * w - neck * (v - axial * pull.ny);
+        tz += pull.z * w - neck * (r - axial * pull.nz);
       }
+      if (this.stretched) this.pullInfluence[k / 3] = Math.min(1, weight);
       const divisor = Math.max(1, weight) * extension;
       this.pos[k] = c.x + clamp(rx + dx + tx / divisor, -2.1 * s.x, 2.1 * s.x);
       this.pos[k + 1] = clamp(y + dy + ty / divisor, FLOOR, c.y + s.y * (pulls.length ? 2.1 : .84));
@@ -344,10 +401,15 @@ export class SoftBodySculptEngine {
     }
     this.releaseAge += dt;
     const { factor, envelope } = this.response(this.releaseAge, this.stamped);
+    // The stretched tip leads the shoulder. Blend two samples of the same
+    // damped curve so slow-rise materials remain monotone at every vertex.
+    const lag = this.stretched ? this.response(Math.max(0, this.releaseAge - .042), this.stamped).factor - factor : 0;
     let motion = 0;
+    let local = factor;
     for (let i = 0; i < this.pos.length; i++) {
+      if (lag && i % 3 === 0) local = factor + lag * (1 - this.pullInfluence[i / 3]);
       const delta = this.release[i] - this.rest[i];
-      const value = this.rest[i] + delta * factor;
+      const value = this.rest[i] + delta * local;
       this.pos[i] = i % 3 === 1 ? Math.max(FLOOR, value) : value;
       motion += delta * delta;
     }
@@ -356,7 +418,7 @@ export class SoftBodySculptEngine {
 
   step(dt: number, fingers: readonly FingerContact[], _timeSec = 0): StepMetrics & { stretchAmount: number } {
     for (const id of this.grabs.keys()) {
-      if (!fingers.some(f => f.mode === 'stretch' && f.id === id)) this.grabs.delete(id);
+      if (!fingers.some(f => f.mode === 'stretch' && f.id === id)) this.endStretchGrab(id);
     }
     const age = this.jiggleAge + dt;
     this.removeJiggle();

@@ -58,12 +58,17 @@ export class BubbleSystem {
       }
       let load = 0;
       for (const f of fingers) {
+        const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
+        // Sustained pressure equilibrates. A new stroke or a moving pad can reload the film.
+        const age = f.holdSec ?? 0;
+        const activity = Math.max(Math.min(1, speed * 1.8), Math.exp(-Math.max(0, age - .58) * 6));
+        if (activity < .01 || f.mode === 'stretch') continue;
         const dx = f.pos.x - pos.x, dz = f.pos.z - pos.z;
         const dy = fluid ? 0 : (f.pos.y - pos.y) * .48;
         const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
         const weight = Math.max(0, 1 - distance / (f.radius + 2 * bubble.radius));
-        const speed = Math.hypot(f.vel.x, f.vel.y, f.vel.z);
-        load += weight * (f.pressure * (.5 + compression) + .22 * Math.min(5, speed));
+        const local = fluid ? Math.max(0, .54 - fluid.sampleHeightWorld(pos.x, pos.z)) : compression;
+        load += activity * weight * (f.pressure * (.5 + local) + .22 * Math.min(5, speed));
       }
       bubble.stress = Math.max(0, bubble.stress + dt * (load * 7 - .56));
       if (bubble.stress < 1) continue;

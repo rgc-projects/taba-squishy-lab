@@ -167,11 +167,12 @@ describe('Three-tier audio', () => {
     expect(ctx.decodeAudioData).toHaveBeenCalledTimes(3);
     expect(bank.pick('pour')).toBeDefined();
     await Promise.all([bank.load(), bank.ensure(['sprinkle', 'tray_set'])]);
-    expect(fetch).toHaveBeenCalledTimes(63);
-    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(63);
+    const total = Object.values(AUDIO_BANK_COUNTS).reduce((n, count) => n + count, 0);
+    expect(fetch).toHaveBeenCalledTimes(total);
+    expect(ctx.decodeAudioData).toHaveBeenCalledTimes(total);
     bank.dispose();
     await bank.ensure(['pour']);
-    expect(fetch).toHaveBeenCalledTimes(63);
+    expect(fetch).toHaveBeenCalledTimes(total);
   });
 
   it('loads only the paw and bag on first gesture, then chocolate and finally the workshop', async () => {

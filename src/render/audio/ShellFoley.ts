@@ -128,12 +128,14 @@ export class ShellFoley {
     const gain = chocolate ? .54 : .48;
     const played = player.play(shell.shatter, now, pos.x, gain, { ...sound.shatter, priority: true });
     if (!played) body.excite(now, pos.x, shell.bands, 6, gain);
-    const count = 2 + Math.floor(Math.random() * (chocolate ? 3 : 2));
-    for (let i = 0; i < count; i++) {
-      const delay = .055 + .185 * (i + Math.random() * .42) / count;
-      const x = pos.x * .75 + (i % 2 ? 1 : -1) * (.2 + Math.random() * .58);
-      const drop = chocolate ? .18 - i * .025 : audioKind === 'icing' ? .13 : .08 - i * .015;
-      player.play(shell.flake, now + delay, x, drop, { ...sound.flake, accent: true });
-    }
+  }
+
+  land({ pos, intensity, audioKind }: Impact, delay = 0) {
+    const out = this.output();
+    if (!out) return;
+    const peak = audioKind === 'choco' ? .19 : audioKind === 'icing' ? .15 : .09;
+    const gain = peak * (.18 + .82 * unit(intensity));
+    out.player.play(shells[audioKind].flake, out.now + delay, pos.x, gain,
+      { ...tuning[audioKind].flake, accent: true });
   }
 }

@@ -16,7 +16,9 @@ export const WORKSHOP: readonly Bank[] = ['pour', 'sprinkle', 'tray_set', 'ceram
 const SPOON: Bank[] = ['ceramic_clink', 'tap_choco', 'tap_sugar'];
 
 function toyBanks(profile: Profile, bag: boolean): Bank[] {
-  const banks: Bank[] = [materials[profile].bank, 'silicone_peel', 'slime_pop', 'foam_exhale'];
+  const { bank, release } = materials[profile];
+  const banks: Bank[] = [bank, 'slime_pop', 'foam_exhale'];
+  banks.push(release === 'custard_wobble' || release === 'slime_strand' ? release : 'silicone_peel');
   if (bag) banks.push('bag_loop', 'bag_snap');
   return banks;
 }

@@ -1,5 +1,7 @@
 # ASMR acoustic audit
 
+This is the historical 63-file baseline. The [material pass](touch-and-asmr.md) adds eight derived files, bringing the live library to 71 files. The CSV below describes the original set only.
+
 All 63 recordings were rebuilt from CC0 sources, encoded at 48 kHz mono and measured again from the shipped MP3s. The 19 banks retain their names and counts. See the [per-file measurements](asmr-measurements.csv) and [source map](../public/audio/asmr/LICENSE.txt).
 
 ## Decoded bank

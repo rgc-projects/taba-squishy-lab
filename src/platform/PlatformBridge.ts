@@ -19,7 +19,8 @@ const PATTERN_TO_LEVEL: Record<HapticPattern, HapticLevel> = {
  */
 export class PlatformBridge {
   hapticsEnabled = true;
-  private lastSquishPulseMs = 0;
+  private nextPulseMs = 0;
+  private lastPriority = 0;
 
   applySafeInsets(): void {
     if (typeof document === 'undefined' || !document.documentElement?.style) return;
@@ -46,11 +47,11 @@ export class PlatformBridge {
 
   vibrate(kind: HapticPattern): void {
     if (!this.hapticsEnabled) return;
-    if (kind === 'squish') {
-      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      if (now - this.lastSquishPulseMs < 95) return;
-      this.lastSquishPulseMs = now;
-    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const priority = kind === 'shatter' ? 3 : kind === 'crack' ? 2 : kind === 'squish' || kind === 'pop' ? 0 : 1;
+    if (now < this.nextPulseMs && priority <= this.lastPriority) return;
+    this.lastPriority = priority;
+    this.nextPulseMs = now + (kind === 'squish' ? 165 : kind === 'shatter' ? 110 : 68);
     sdk.platform.vibrate(PATTERN_TO_LEVEL[kind]);
   }
 }

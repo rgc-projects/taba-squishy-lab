@@ -10,12 +10,14 @@ interface Options {
   filter?: [BiquadFilterType, number];
   accent?: boolean;
   priority?: boolean;
+  recovery?: boolean;
 }
 
 interface Voice {
   bank: Bank;
   level: GainNode;
   accent: boolean;
+  recovery: boolean;
   start: number;
   end: number;
 }
@@ -97,7 +99,7 @@ export class TransientPlayer {
       source.connect(filter).connect(level);
     } else source.connect(level);
     level.connect(path.input);
-    this.voices.set(source, { bank, level, start: when, end, accent: !!options.accent });
+    this.voices.set(source, { bank, level, start: when, end, accent: !!options.accent, recovery: !!options.recovery });
     source.onended = () => {
       this.voices.delete(source);
       source.disconnect();
@@ -135,6 +137,12 @@ export class TransientPlayer {
   fadeShell() {
     for (const [source, voice] of this.voices) {
       if (/^(tap_|choco_|sugar_|icing_|ceramic_clink)/.test(voice.bank)) this.retire(source, voice);
+    }
+  }
+
+  fadeRecovery() {
+    for (const [source, voice] of this.voices) {
+      if (voice.recovery) this.retire(source, voice, .008);
     }
   }
 

@@ -47,6 +47,7 @@ export function launchShard(pool: ShellShardState[], rng: () => number, color: s
 }
 
 export function integrateShards(shards: ShellShardState[], b: Vec3, restitution: number, dt: number) {
+  let strongest: ShellShardState | undefined, impulse = 0;
   for (const s of shards) {
     if (!s.active) continue;
     s.life += dt;
@@ -91,6 +92,11 @@ export function integrateShards(shards: ShellShardState[], b: Vec3, restitution:
     }
     if (s.y <= DISH_Y && s.vy <= 0) {
       s.y = DISH_Y;
+      // Use the incoming speed, not the (material-dependent) rebound speed.
+      if (!s.bounced && !s.crumb && s.vy < -.35 && -s.vy * s.scale > impulse) {
+        strongest = s;
+        impulse = -s.vy * s.scale;
+      }
       const bounce = s.crumb ? Math.min(1, restitution * 1.24) : restitution;
       s.vy = !s.bounced && s.vy < -.35 ? -s.vy * bounce : 0;
       s.bounced = true;
@@ -106,5 +112,9 @@ export function integrateShards(shards: ShellShardState[], b: Vec3, restitution:
         s.vx = s.vz = s.vrx = s.vry = s.vrz = 0;
       }
     }
+  }
+  if (strongest) {
+    const { x, y, z } = strongest;
+    return { pos: { x, y, z }, intensity: Math.min(1, impulse / .86) };
   }
 }

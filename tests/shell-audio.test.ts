@@ -45,10 +45,13 @@ it('retires active and scheduled sounds on mute, recoat and rapid toy replacemen
     const wrapper = ctx.sources.slice(start).find(s => s.loop && s.bank === 'bag_loop');
     expect(wrapper?.stop.mock.calls.at(-1)?.[0]).toBeCloseTo(ctx.currentTime + .14);
     bus.emit('shell:shatter', { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 28 });
-    const flakes = ctx.sources.filter(s => s.when > ctx.currentTime);
-    expect(flakes.length).toBeGreaterThan(0);
+    expect(ctx.sources.slice(start).filter(s => s.bank === 'choco_flake')).toHaveLength(0);
+    bus.emit('shell:land', contact);
+    const flake = ctx.sources.at(-1)!;
+    expect(flake.bank).toBe('choco_flake');
+    expect(flake.when).toBe(ctx.currentTime);
     game.recoatShell();
-    for (const s of flakes) expect(s.stop.mock.calls.at(-1)?.[0]).toBeLessThan(s.when);
+    expect(flake.stop.mock.calls.at(-1)?.[0]).toBeCloseTo(ctx.currentTime + .018);
     bus.emit('craft:sprinkle_fx', { addin: 'star_charms' });
     game.updateSettings({ masterVolume: 0, highQuality: true });
     expect(ctx.sources.slice(start).every(s => s.stop.mock.calls.length > 0)).toBe(true);
@@ -56,6 +59,7 @@ it('retires active and scheduled sounds on mute, recoat and rapid toy replacemen
     ctx.currentTime += .4;
     bus.emit('bubble:pop', pop);
     bus.emit('shell:tap', contact);
+    bus.emit('shell:land', contact);
     bus.emit('craft:pour_fx', { paletteId: 'test' });
     game.stepFixed();
     expect(ctx.sources).toHaveLength(muted);
@@ -88,22 +92,23 @@ it('reports the fastest active finger in 3D on each fixed step, including idle',
   expect(speeds).toEqual([7, 2, 0]);
 });
 
-it('loads the 63 relative URLs once and shuffles full rounds without boundary repeats', async () => {
+it('loads the 71 relative URLs once and shuffles full rounds without boundary repeats', async () => {
   const { ctx, fetch } = mockAudio();
   const bank = new AudioBank(ctx as unknown as AudioContext);
   expect(fetch).not.toHaveBeenCalled();
   expect(bank.pick('bag_snap')).toBeUndefined();
   const loading = bank.load();
-  expect(fetch).toHaveBeenCalledTimes(63);
+  expect(fetch).toHaveBeenCalledTimes(71);
   await Promise.all([loading, bank.load()]);
   const urls = fetch.mock.calls.map(([url]) => url);
-  expect(new Set(urls).size).toBe(63);
-  for (const [name, count] of Object.entries({ tap_choco: 4, tap_sugar: 3, choco_flake: 4 })) {
+  expect(new Set(urls).size).toBe(71);
+  for (const [name, count] of Object.entries({ tap_choco: 4, tap_sugar: 3, choco_flake: 4,
+    custard_loop: 2, custard_wobble: 3, slime_strand: 3 })) {
     expect(urls.filter(url => url.includes('/' + name + '_'))).toEqual(
       Array.from({ length: count }, (_, i) => `./audio/asmr/${name}_${i + 1}.mp3`));
   }
   expect(urls.every(url => /^\.\/audio\/asmr\/[a-z_]+_[1-5]\.mp3$/.test(url))).toBe(true);
-  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(63);
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(71);
   const picks = Array.from({ length: 100 }, () => bank.pick('bag_snap'));
   for (let i = 0; i < picks.length; i += 5) expect(new Set(picks.slice(i, i + 5)).size).toBe(5);
   expect(picks.some((p, i) => i && picks[i - 1] === p)).toBe(false);
@@ -180,12 +185,28 @@ it.each([
   const chocolate = style === 'dark_chocolate', sugar = style === 'amber_tanghulu';
   expect(collapse.map(s => s.bank)).toEqual(chocolate ? [buckle, crack] : [buckle]);
   if (chocolate) expect(collapse[1].when - ctx.currentTime).toBeCloseTo(.042, 5);
-  const [primary, ...scatter] = pressUntil('shattered');
+  const [primary, ...early] = pressUntil('shattered');
   expect(primary.bank).toBe(crack);
   expect(primary.playbackRate.value).toBe(chocolate ? .84 : sugar ? .98 : .94);
   expect(primary.envelope.linearRampToValueAtTime.mock.calls[0][0]).toBe(chocolate ? .54 : .48);
-  expect(scatter.length).toBeGreaterThanOrEqual(2);
-  expect(scatter.length).toBeLessThanOrEqual(chocolate ? 4 : 3);
+  expect(early).toHaveLength(0);
+  game.bus.emit('shell:crack', { ...contact, styleId: style, audioKind: game.shell.audioKind });
+  expect(platform.vibrate).toHaveBeenLastCalledWith('shatter');
+  const start = ctx.samples.length, brokenAt = ctx.currentTime;
+  const hits: { time: number; intensity: number }[] = [];
+  game.bus.on('shell:land', e => {
+    expect(e.pos.y).toBe(.038);
+    expect(e.styleId).toBe(style);
+    hits.push({ time: ctx.currentTime, intensity: e.intensity });
+  });
+  for (let frame = 0; frame < 240; frame++) {
+    ctx.currentTime += 1 / 60;
+    game.shell.step(1 / 60, game.bus);
+  }
+  const scatter = ctx.samples.slice(start);
+  expect(scatter.length).toBeGreaterThan(0);
+  expect(scatter.length).toBeLessThanOrEqual(6);
+  expect(scatter).toHaveLength(hits.length);
   if (!sugar) expect(ctx.samples.map(s => s.bank)).not.toContain('ceramic_clink');
   scatter.forEach((s, i) => {
     expect(s.bank).toBe(sugar ? 'ceramic_clink' : 'choco_flake');
@@ -193,12 +214,11 @@ it.each([
     expect(s.filter?.frequency.value).toBe(chocolate ? 1750 : sugar ? 1600 : 2200);
     if (chocolate) expect(s.playbackRate.value).toBe(.88);
     expect(s.envelope.linearRampToValueAtTime.mock.calls[0][0]).toBeCloseTo(
-      chocolate ? .18 - i * .025 : sugar ? .08 - i * .015 : .13, 5);
-    expect(s.when).toBeGreaterThanOrEqual(ctx.currentTime + .055);
-    expect(s.when).toBeLessThanOrEqual(ctx.currentTime + .24);
-    if (i) expect(s.when).toBeGreaterThan(scatter[i - 1].when);
+      (chocolate ? .19 : sugar ? .09 : .15) * (.18 + .82 * hits[i].intensity), 5);
+    expect(s.when).toBe(hits[i].time);
+    expect(s.when).toBeGreaterThan(brokenAt + .4);
+    if (i) expect(s.when - scatter[i - 1].when).toBeGreaterThanOrEqual(.065);
   });
-  game.bus.emit('shell:crack', { ...contact, styleId: style, audioKind: game.shell.audioKind });
   expect(platform.vibrate).toHaveBeenLastCalledWith('shatter');
   audio.dispose();
 });
@@ -337,7 +357,9 @@ it('fades a stolen voice before its delayed stop and keeps eight active transien
   expect(last.bank).toBe('slime_pop');
   const end = last.when + last.buffer.duration / last.playbackRate.value;
   const env = ctx.gains.at(-1)!;
-  expect(env.linearRampToValueAtTime.mock.calls[0]).toEqual([.5, last.when + .004]);
+  expect(stolen.envelope.linearRampToValueAtTime.mock.calls[0][0]).toBe(.5);
+  expect(env.linearRampToValueAtTime.mock.calls[0][0]).toBeCloseTo(.3236, 4);
+  expect(env.linearRampToValueAtTime.mock.calls[0][1]).toBe(last.when + .004);
   expect(env.setValueAtTime.mock.calls[1][1]).toBeCloseTo(end - .026, 5);
   expect(env.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, end);
   last.onended?.();
@@ -375,7 +397,7 @@ it('uses one short material stroke on a bare press and reserves the snap for lat
     const start = ctx.samples.length;
     for (let id = 0; id < 5; id++) game.beginFingerContact(id, pos, down);
     bus.emit('bag:crinkle', { pos, intensity: 1 });
-    const bank = { silicone: 'silicone_loop', crispy: 'silicone_loop', custard: 'slime_loop',
+    const bank = { silicone: 'silicone_loop', crispy: 'silicone_loop', custard: 'custard_loop',
       slime: 'slime_loop', foam: 'foam_loop', biscuit: 'foam_loop' }[toy.audioProfile];
     const hits = ctx.samples.slice(start);
     expect(hits.map(s => s.bank)).toEqual([bank]);

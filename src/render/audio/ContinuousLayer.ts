@@ -1,5 +1,5 @@
 import type { AudioBank } from './AudioBank';
-import { bag, materials, unit, type BedProfile, type Profile } from './MaterialProfiles';
+import { bag, materials, touchMix, unit, type BedProfile, type Profile } from './MaterialProfiles';
 import type { SpatialMixer, SpatialPath } from './SpatialMixer';
 
 interface Movement {
@@ -10,6 +10,7 @@ interface Movement {
   profile: Profile;
   bagEnabled: boolean;
   shellIntact: number;
+  tension?: number;
 }
 
 const overlap = .18;
@@ -63,14 +64,16 @@ class Bed {
     source.stop(this.next + overlap);
   }
 
-  update(activity: number, compression: number, x: number, gain: number) {
+  update(activity: number, compression: number, x: number, gain: number, tension = 0) {
     const now = this.ctx.currentTime;
     const { baseRate, velocityPitch, minHz, maxHz } = this.profile;
-    const rate = Math.min(1.08, Math.max(.92, baseRate + velocityPitch * activity));
+    const pull = (this.profile.tensionPitch ?? -.12) * tension;
+    const load = (this.profile.compressionPitch ?? 0) * compression;
+    const rate = Math.min(1.08, Math.max(.76, baseRate + velocityPitch * activity + pull + load));
     // Schedule both sides against the audio clock, ahead of the render frame.
     if (!this.decks.size || now + .24 >= this.next) this.startDeck(Math.max(now, this.next), rate);
     for (const source of this.decks) source.playbackRate.setTargetAtTime(rate, now, .065);
-    const brightness = unit(activity * .84 + compression * .16);
+    const brightness = unit(activity * .84 + compression * .16 + 1.55 * pull + load);
     this.filter.frequency.setTargetAtTime(minHz + (maxHz - minHz) * brightness, now, .042);
     this.path.move(x);
     const target = gain * activity ** .62 * (.64 + .36 * compression);
@@ -109,7 +112,7 @@ export class ContinuousLayer {
   constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank,
     private readonly mixer: SpatialMixer) {}
 
-  update({ active, activity, compression, x, profile, bagEnabled, shellIntact }: Movement) {
+  update({ active, activity, compression, x, profile, bagEnabled, shellIntact, tension }: Movement) {
     if (!active || activity < (this.toy ? .018 : .04) || this.ctx.state !== 'running') {
       this.stop();
       return;
@@ -119,8 +122,8 @@ export class ContinuousLayer {
       this.toy?.fade();
       this.toy = new Bed(this.ctx, this.bank, this.mixer, material, x);
     }
-    const gain = (bagEnabled ? .31 : .39) * (1 - .65 * unit(shellIntact));
-    this.toy.update(unit(activity), unit(compression), x, gain);
+    const gain = (bagEnabled ? .31 : .39) * touchMix[profile].bed * (1 - .76 * unit(shellIntact));
+    this.toy.update(unit(activity), unit(compression), x, gain, tension);
     if (bagEnabled) {
       if (!this.wrapper || this.wrapper.retiring) this.wrapper = new Bed(this.ctx, this.bank, this.mixer, bag, x);
       this.wrapper.update(unit(activity), unit(compression), x, .17 * (1 - .4 * unit(shellIntact)));

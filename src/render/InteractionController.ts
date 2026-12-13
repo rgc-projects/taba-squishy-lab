@@ -20,6 +20,8 @@ interface Drag {
   y: number;
   pressure: number;
   holdSec?: number;
+  touchRamp: boolean;
+  initialRadius: number;
 }
 
 function halo() {
@@ -38,8 +40,8 @@ function halo() {
       uniform float pressure;
       void main() {
         float d = abs(length(vCenter) - .72);
-        float a = .65 * exp(-55. * d) + .28 * exp(-11. * d);
-        gl_FragColor = vec4(1.,.88,.79,a * (.41 + .59 * pressure));
+        float a = .48 * exp(-58. * d) + .13 * exp(-14. * d);
+        gl_FragColor = vec4(1.,.86,.76,a * (.51 + .39 * pressure));
       }`,
   });
   const mesh = new T.Mesh(new T.PlaneGeometry(2,2), material);
@@ -62,7 +64,6 @@ export class InteractionController {
   private targetPitch = .95;
   private targetDistance = 6.6;
   private focus = .73;
-  private time = 0;
 
   constructor(private canvas: HTMLCanvasElement, private camera: T.PerspectiveCamera, scene: T.Scene,
     private engine: GameEngine, private surface: () => T.Mesh, private unlock: () => void) {
@@ -110,7 +111,9 @@ export class InteractionController {
   }
 
   private pressure(e: PointerEvent) {
-    return e.pointerType === 'mouse' ? .86 : Math.min(1, .38 + .78 * (e.pressure || .5));
+    if (e.pointerType === 'mouse') return .86;
+    if (e.pointerType === 'pen') return .12 + .88 * T.MathUtils.clamp(e.pressure, 0, 1);
+    return Math.min(1, .38 + .78 * (e.pressure || .5));
   }
 
   private get macro() { return this.engine.tool === 'spoon' || this.engine.tool === 'stamp'; }
@@ -141,7 +144,8 @@ export class InteractionController {
     const point = hit?.point ?? new T.Vector3();
     const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
     const pinch = tool === 'pinch' || (tool === 'knead' && e.shiftKey);
-    const ramp = e.pointerType === 'mouse' && mode === 'knead' && (tool === 'knead' || tool === 'pinch');
+    const touchRamp = e.pointerType === 'touch' && (!e.pressure || e.pressure === .5);
+    const ramp = (e.pointerType === 'mouse' || touchRamp) && mode === 'knead' && !this.macro;
     const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
       ? this.camera.getWorldDirection(new T.Vector3()) : up;
     const normal = hit?.normal ?? up.clone();
@@ -149,6 +153,7 @@ export class InteractionController {
       id: e.pointerId, mode, pinch, point, target: point.clone(), normal,
       plane: new T.Plane().setFromNormalAndCoplanarPoint(planeAxis,point),
       x: e.clientX, y: e.clientY, pressure: ramp ? .46 : this.pressure(e), holdSec: ramp ? 0 : undefined,
+      touchRamp, initialRadius: Math.hypot(point.x, point.z),
     };
     this.canvas.setPointerCapture(e.pointerId);
     this.drags.set(e.pointerId, drag);
@@ -181,6 +186,7 @@ export class InteractionController {
           point.z /= k;
         }
         drag.target.copy(point);
+        if (drag.touchRamp && e.pressure > 0 && e.pressure !== .5) drag.holdSec = undefined;
         if (drag.holdSec === undefined) drag.pressure = this.pressure(e);
       }
     }
@@ -191,16 +197,19 @@ export class InteractionController {
   private contact(d: Drag, velocity: T.Vector3, start: boolean) {
     if (d.mode === 'orbit') return;
     const p = d.point.clone(), dir = d.normal.clone().lerp(up,.54).normalize().negate();
+    let pressure = d.pressure;
     if (d.pinch) {
-      if (Math.hypot(p.x,p.z) < .08) p.x = .08;
+      const radius = Math.hypot(p.x,p.z);
+      pressure = T.MathUtils.clamp(pressure + .48 * (d.initialRadius - radius), .12, 1);
+      if (radius < .08) p.x = .08;
       dir.set(-p.x,0,-p.z).normalize();
     }
     for (let i = 0; i < (d.pinch ? 2 : 1); i++) {
       // Pointer IDs can be hundreds apart. Keep the mirror in its own range.
       const id = i ? -d.id - 1 : d.id;
       if (i) { p.multiply(mirror); dir.multiply(mirror); velocity.multiply(mirror); }
-      if (start) this.engine.beginFingerContact(id,p,dir,d.mode,d.pressure);
-      else this.engine.moveFingerContact(id,p,dir,velocity,d.pressure);
+      if (start) this.engine.beginFingerContact(id,p,dir,d.mode,pressure);
+      else this.engine.moveFingerContact(id,p,dir,velocity,pressure);
     }
   }
 
@@ -225,13 +234,14 @@ export class InteractionController {
   };
 
   update(dt: number) {
-    this.time += dt;
     this.updateCamera(1 - Math.exp(-13 * dt));
     for (const d of this.drags.values()) {
       if (d.mode === 'orbit') continue;
       if (d.holdSec !== undefined) {
-        d.holdSec = Math.min(.30, d.holdSec + dt);
-        d.pressure = .46 + .46 * T.MathUtils.smoothstep(d.holdSec, 0, .30);
+        d.holdSec = Math.min(.65, d.holdSec + dt);
+        const load = T.MathUtils.smoothstep(d.holdSec, 0, .30);
+        d.pressure = d.touchRamp ? .46 + .31 * load + .15 * T.MathUtils.smoothstep(d.holdSec, .30, .65)
+          : .46 + .46 * load;
       }
       const old = d.point.clone();
       d.point.lerp(d.target, this.macro || d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
@@ -249,7 +259,7 @@ export class InteractionController {
       ring.position.copy(f.pos).addScaledVector(normal,.026);
       ring.quaternion.setFromUnitVectors(front, normal);
       ring.material.uniforms.pressure.value = f.pressure;
-      ring.scale.setScalar(.24 + f.pressure * .115 + .021 * Math.sin(this.time * 7 + i));
+      ring.scale.setScalar(.17 + f.pressure * .115);
     });
   }
 

@@ -112,7 +112,7 @@ it('auditions every sample and layered cue on demand with independent haptics an
     if (!cue.includes(':')) expect(samples[0].bank).toBe(cue);
     expect(samples.every(s => !s.loop)).toBe(true);
   }
-  expect(fetch).toHaveBeenCalledTimes(63);
+  expect(fetch).toHaveBeenCalledTimes(Object.values(AUDIO_BANK_COUNTS).reduce((n, count) => n + count, 0));
   expect(platform.vibrate).not.toHaveBeenCalled();
   await audio.suspend();
   expect(await audio.audition('sprinkle')).toBe(false);
@@ -319,7 +319,7 @@ it('draws a curling wafer through the peel, exposes impact uniforms and stays in
   data.geometry.dispose();
 });
 
-it('ramps only mouse knead and pinch, even across pointer movement', () => {
+it('ramps mouse and constant-pressure touch pads while preserving direct pen pressure', () => {
   vi.stubGlobal('window', new EventTarget());
   const canvas = Object.assign(new EventTarget(), {
     style: {}, setPointerCapture() {}, hasPointerCapture: () => false,
@@ -346,8 +346,15 @@ it('ramps only mouse knead and pinch, even across pointer movement', () => {
   }
   game.setTool('knead');
   pointer('pointerdown', 'touch');
+  expect(pressure()).toBe(.46);
   controller.update(.3);
   expect(pressure()).toBe(.77);
+  controller.update(.35);
+  expect(pressure()).toBeCloseTo(.92);
+  pointer('pointerup', 'touch');
+  pointer('pointerdown', 'pen');
+  controller.update(.7);
+  expect(pressure()).toBeCloseTo(.56);
   controller.dispose();
   mesh.geometry.dispose();
   mesh.material.dispose();

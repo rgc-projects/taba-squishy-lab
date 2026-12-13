@@ -25,7 +25,11 @@ export class WorkshopFoley {
     } else {
       player.play('ceramic_clink', now, pos.x, gain * .74, { filter: ['lowpass', 2600] });
       if (audioProfile === 'custard') {
-        player.play('slime_pop', now + .045, pos.x, .13, { rate: .8, filter: ['lowpass', 1450], accent: true });
+        player.whenReady(['custard_wobble'], start => {
+          if (start - now > .09) return;
+          player.play('custard_wobble', Math.max(start, now + .045), pos.x, .17,
+            { rate: 1.12, filter: ['lowpass', 1650], accent: true, recovery: true });
+        });
       }
     }
   }

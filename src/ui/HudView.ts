@@ -241,7 +241,7 @@ export class HudView {
     const preset = this.engine.settings.ambientPreset;
     const [, label] = ambientPresets.find(([id]) => id === preset)!;
     const [icon, name] = label.split(' ');
-    this.ambient.textContent = icon;
+    this.ambient.textContent = preset === 'off' ? '☁️' : icon;
     this.ambient.title = '切换环境白噪音 · 当前' + name;
     this.ambient.setAttribute('aria-label', this.ambient.title);
     pressed(this.ambient, preset !== 'off');

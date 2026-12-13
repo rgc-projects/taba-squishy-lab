@@ -195,7 +195,9 @@ it('plays distinct spoon strokes for a shell, custard and slime and a muted pres
     return ctx.samples.slice(start).map(s => s.bank);
   }
   expect(press('crystal_berry')).toEqual(['tap_sugar', 'ceramic_clink']);
-  expect(press('custard_pudding')).toEqual(['ceramic_clink', 'slime_pop']);
+  expect(press('custard_pudding')).toEqual(['ceramic_clink']);
+  await vi.waitFor(() => expect(ctx.samples.at(-1)?.bank).toBe('custard_wobble'));
+  expect(ctx.samples.at(-1)?.when).toBeCloseTo(ctx.currentTime + .045);
   expect(ctx.samples.at(-2)?.filter?.frequency.value).toBe(2600);
   expect(press('galaxy_slime')).toEqual(['slime_pop']);
   game.setTool('stamp');

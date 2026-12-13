@@ -36,12 +36,16 @@ export interface GameEventMap {
   'diy:updated': { recipe: DiyRecipe };
   'showcase:updated': { showcase: ShowcaseCreation[] };
   'squish:impulse': TouchSound & { intensity: number; shellContact?: boolean };
-  'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind };
-  'squish:release_wobble': TouchSound & { stretchAmount: number; wobbleEnergy: number; slowRise?: boolean };
-  'bag:crinkle': { pos: Vec3; intensity: number };
+  'squish:strain': TouchSound & EngineTelemetry & { addin: AddinKind; tension?: number };
+  'squish:release_wobble': TouchSound & {
+    stretchAmount: number; wobbleEnergy: number; slowRise?: boolean; partial?: boolean;
+    compression?: number; holdSec?: number;
+  };
+  'bag:crinkle': { pos: Vec3; intensity: number; gesture?: 'contact' | 'drag' | 'turn' };
   'shell:tap': ShellContact;
   'shell:crack': ShellContact;
   'shell:buckle': ShellContact;
+  'shell:land': ShellEvent & { pos: Vec3; intensity: number };
   'shell:shatter': ShellEvent & {
     plateId: number;
     pos: Vec3;

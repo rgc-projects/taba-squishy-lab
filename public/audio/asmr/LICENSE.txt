@@ -1,4 +1,4 @@
-All 63 MP3s are derived from CC0 1.0 Universal recordings.
+All 71 MP3s are derived from CC0 1.0 Universal recordings.
 https://creativecommons.org/publicdomain/zero/1.0/
 Edits include cutting, playback-rate changes, layering, filtering, envelope
 and peak control, fades and loop crossfades. Encoded at 48 kHz mono.
@@ -14,7 +14,10 @@ icing_crack          415640, 422623
 ceramic_clink        214193, 390342
 silicone_loop        575333, 594753
 silicone_peel        575333, 369915
+custard_loop         200349, 680447, 575333, 594753 (pour, slime_loop, silicone_loop edits)
+custard_wobble       200349, 680447, 575333, 594753 (pour, silicone_loop edits)
 slime_loop           680447, 575333
+slime_strand         680447, 575333 (slime_loop edits)
 slime_pop            680447
 foam_loop, foam_exhale   594753
 pour                 200349, 680447
