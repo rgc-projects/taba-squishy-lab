@@ -249,6 +249,9 @@ export interface ShellShardState {
   rx: number; ry: number; rz: number;
   vrx: number; vry: number; vrz: number;
   scale: number;
+  sx: number; sz: number;
+  tint: number;
+  crumb: boolean;
   life: number;
   maxLife: number;
   color: string;

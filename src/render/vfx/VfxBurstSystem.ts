@@ -140,16 +140,18 @@ export class AddinInstancedLayer {
   }
 }
 
-const counts = { sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54, frost: 84, shimmer: 48, glint: 7 };
+const counts = { cocoa: 12, powder: 14, sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54, frost: 84, shimmer: 48, glint: 7 };
 const batchFor = {
+  cocoa: 'cocoa', powder: 'powder',
   sugar: 'sugar', pop: 'drops', pour: 'drops', sprinkle: 'sugar', celebrate: 'stars',
   frost: 'sparkle', shimmer: 'sparkle', glint: 'sparkle',
 } as const;
 type Burst = keyof typeof counts | 'gold_leaf' | 'dried_petals';
 
 // Rotate each quad in camera space so the halo stays soft at every orbit angle.
-function sparkles() {
+function sparkles(powder = false) {
   const mesh = new T.InstancedMesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+    defines: powder ? { POWDER: 1 } : {},
     transparent: true, depthWrite: false, toneMapped: false,
     vertexShader: `
       varying vec3 tint;
@@ -167,8 +169,12 @@ function sparkles() {
       void main() {
         float radius = length(point);
         float mist = 1. - smoothstep(.04, 1., radius);
-        float rays = 1. - smoothstep(.04, .16, abs(point.x * point.y) + .13 * radius);
-        gl_FragColor = vec4(mix(tint, vec3(1.), .46 * rays), .37 * mist + .58 * rays);
+        #ifdef POWDER
+          gl_FragColor = vec4(tint, .43 * mist * mist);
+        #else
+          float rays = 1. - smoothstep(.04, .16, abs(point.x * point.y) + .13 * radius);
+          gl_FragColor = vec4(mix(tint, vec3(1.), .46 * rays), .37 * mist + .58 * rays);
+        #endif
         #include <colorspace_fragment>
       }`,
   }), capacity);
@@ -191,6 +197,10 @@ export class BurstPool {
   private cursor = 0;
   private readonly batches = {
     sparkle: sparkles(),
+    powder: sparkles(true),
+    cocoa: instances(new T.TetrahedronGeometry().scale(1.25, .47, .8), new T.MeshPhysicalMaterial({
+      roughness: .84, flatShading: true,
+    }), capacity),
     gold_leaf: luxuryBatch('gold_leaf', capacity),
     dried_petals: luxuryBatch('dried_petals', capacity),
     stars: instances(resinCharm('star'), new T.MeshPhysicalMaterial({
@@ -245,6 +255,11 @@ export class BurstPool {
         s.vel.set(dx * .79, 1.08 + random() * .96, dz * .79);
         s.life = .31;
         s.size *= 1.37;
+      } else if (type === 'powder' || type === 'cocoa') {
+        const soft = type === 'powder', drift = speed * (soft ? .25 : .37);
+        s.vel.set(dx * drift, .65 + random() * (soft ? .46 : 1.07), dz * drift);
+        s.size *= soft ? 1.95 : .33;
+        s.life = (soft ? .37 : .24) + random() * .16;
       } else if (type === 'sugar') {
         s.vel.set(dx * .54, .55 + random() * .58, dz * .54);
         s.size *= .58;
@@ -289,15 +304,16 @@ export class BurstPool {
         s.pos.x *= shrink;
         s.pos.z *= shrink;
       } else {
-        s.vel.y -= (s.type === 'pour' || s.type === 'shimmer' ? 2.8 : 9.4) * dt;
+        s.vel.y -= (s.type === 'pour' || s.type === 'shimmer' || s.type === 'powder' ? 2.8 : 9.4) * dt;
       }
       s.pos.addScaledVector(s.vel, dt);
       if (s.pos.y < 0 || t >= 1) { s.life = 0; continue; }
       const mesh = this.batches[isLuxury(s.type) ? s.type : batchFor[s.type]];
       tmp.position.copy(s.pos);
-      if (mesh === sparkle) tmp.rotation.set(0, 0, s.spin * t);
+      if (mesh === sparkle || s.type === 'powder') tmp.rotation.set(0, 0, s.spin * t);
       else tmp.rotation.set(s.spin * t, t * 4, s.spin);
-      const size = s.size * Math.min(1, (1 - t) * 4) * (.96 + .17 * Math.cos(t * 26 + s.spin));
+      const pulse = s.type === 'powder' ? .52 + t * .91 : .96 + .17 * Math.cos(t * 26 + s.spin);
+      const size = s.size * Math.min(1, (1 - t) * 4) * pulse;
       tmp.scale.set(1, s.type === 'sprinkle' ? 1.84 : 1, mesh === sugar ? .49 : 1).multiplyScalar(size);
       tmp.updateMatrix();
       mesh.setMatrixAt(mesh.count, tmp.matrix);
@@ -331,7 +347,14 @@ export class VfxBurstSystem {
       bus.on('toy:changed', () => this.bursts.reset()),
       bus.on('shell:shatter', e => {
         const style = SHELL_BY_ID[e.styleId];
-        this.bursts.emit('sugar', e.pos, [style.crackColor, style.color]);
+        if (e.audioKind === 'choco') {
+          this.bursts.emit('cocoa', e.pos, [style.color, '#b27852', style.rimColor, '#84442b']);
+        } else if (e.audioKind === 'icing') {
+          this.bursts.emit('powder', e.pos, ['#fffdf8', '#fff4dc', '#ffe9cc']);
+        } else {
+          this.bursts.emit('sugar', e.pos, [style.crackColor, style.color]);
+          this.bursts.emit('glint', e.pos, [style.rimColor, '#ffffff', style.crackColor]);
+        }
       }),
       bus.on('bubble:pop', e => this.bursts.emit('pop', e.pos, ['#e1fbff','#fff2fa'])),
       bus.on('tool:freeze_spray', () => this.bursts.emit('frost', top(), frost)),

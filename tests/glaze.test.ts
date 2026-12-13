@@ -104,6 +104,8 @@ describe('CrispyGlazeLayer', () => {
       expect(plate.stage).toBe('shattered');
       expect(pieces.count).toBeGreaterThanOrEqual(7);
       expect(visibleIndices().some(isWall)).toBe(true);
+      expect(visibleIndices().some(i => aLayer.getX(i) === 0)).toBe(true);
+      press(5);
       expect(visibleIndices().some(i => aLayer.getX(i) === 0)).toBe(false);
       game.shell.shatterAll(center, game.bus);
       layer.update(game.sculpt);
@@ -114,7 +116,7 @@ describe('CrispyGlazeLayer', () => {
       shard.life = shard.maxLife - .85;
       layer.update(game.sculpt);
       expect(scale()).toBeCloseTo(full, 6);
-      shard.life += .425;
+      shard.life = shard.maxLife - .35;
       layer.update(game.sculpt);
       expect(scale()).toBeCloseTo(full / 2, 6);
     }

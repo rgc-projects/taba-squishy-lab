@@ -12,6 +12,7 @@ import { CrispyGlazeLayer } from '../src/render/meshes/CrispyGlazeLayer';
 import { IridescentBagMesh } from '../src/render/meshes/IridescentBagMesh';
 import { createSculptedToy } from '../src/render/meshes/SculptedToyFactory';
 import { down, dt, play, point } from './engine-fixture';
+import { filmViolations } from './film-violations';
 import { MockAudio, pos, setup, touch } from './mock-audio';
 
 afterEach(() => {
@@ -219,7 +220,7 @@ it('applies threshold changes live and restores the calibrated 60 Hz pressure se
   expect(frames).toEqual([0, 20, 41, 63]);
 });
 
-it('advances a single plate without propagating and completes a 140 ms peel after gameplay shatter', () => {
+it('advances a single plate without propagating and completes a 220 ms peel after gameplay shatter', () => {
   const { shell, bus } = play('crystal_berry'), plate = shell.plates[0];
   const fired: string[] = [];
   for (const stage of ['tap', 'crack', 'buckle', 'shatter'] as const) {
@@ -237,10 +238,10 @@ it('advances a single plate without propagating and completes a 140 ms peel afte
   expect(plate.peel).toBe(.01);
   expect(shell.impactStrength).toBe(1);
   expect(shell.lastImpactPos.y).toBeGreaterThan(shell.bounds.y);
-  shell.step(.07);
+  shell.step(.11);
   expect(plate.peel).toBeCloseTo(.505);
   expect(shell.impactStrength).toBeLessThan(1);
-  shell.step(.07);
+  shell.step(.11);
   expect(plate.peel).toBe(1);
   shell.debugAdvancePlate('shatter');
   expect(shell.plates[1].peel).toBe(.01);
@@ -271,22 +272,6 @@ it('reflects the integrated impact speed once, dampens tumble and settles even a
   expect(shard).toMatchObject({ y: DISH_Y, vy: 0, vx: 0, vz: 0 });
 });
 
-// All four support nodes enclosing a vertex must clear it, which also bounds
-// the two triangles regardless of the diagonal used by the PVC mesh.
-function filmViolations(bag: IridescentBagMesh, vertices: ArrayLike<number>) {
-  const p = bag.mesh.geometry.attributes.position, stride = 49, rows = 37;
-  const left = p.getX(18 * stride), back = p.getZ(24);
-  const sx = 48 / (p.getX(18 * stride + 48) - left), sz = 36 / (p.getZ(36 * stride + 24) - back);
-  let failed = 0;
-  for (let i = 0; i < vertices.length; i += 3) {
-    const k = Math.floor((vertices[i] - left) * sx) + stride * Math.floor((vertices[i + 2] - back) * sz);
-    for (const v of [k, k + 1, k + stride, k + stride + 1]) {
-      if (!(p.getY(v) > vertices[i + 1] && p.getY(v + stride * rows) < vertices[i + 1])) failed++;
-    }
-  }
-  return failed;
-}
-
 it('draws a curling wafer through the peel, exposes impact uniforms and stays inside the PVC', () => {
   const game = play('crystal_berry'), { shell, sculpt } = game;
   const data = createSculptedToy(game.getCurrentToy());
@@ -309,7 +294,7 @@ it('draws a curling wafer through the peel, exposes impact uniforms and stays in
   glaze.update(sculpt);
   const base = top.map(i => position.getY(i));
   shell.debugAdvancePlate('shatter');
-  for (let frame = 0; frame < 9; frame++) {
+  for (let frame = 0; frame < 14; frame++) {
     glaze.update(sculpt, dt);
     expect(visible()).toBe(true);
     expect(uImpactPoint.value).toMatchObject(shell.lastImpactPos);
