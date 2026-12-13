@@ -126,6 +126,69 @@ export class CraftWorkshopDrawer {
       chip.prepend(bead);
       this.fields.push(shopLock(chip, this.engine, 'palette', id, this.actions.onLocked));
     }
+    this.buildPourBar();
+  }
+
+  private buildPourBar() {
+    const { engine } = this;
+    const bar = this.group('color', 'ritual-bar');
+    const hold = document.createElement('button');
+    hold.type = 'button';
+    hold.className = 'pour-hold primary';
+    hold.textContent = '🫧 长按灌胶成形';
+    const meter = document.createElement('div');
+    meter.className = 'pour-meter';
+    meter.setAttribute('role', 'progressbar');
+    meter.setAttribute('aria-label', '灌胶进度');
+    const fill = document.createElement('i');
+    fill.className = 'pour-fill';
+    const status = document.createElement('span');
+    status.className = 'pour-status';
+    meter.append(fill, status);
+    bar.append(hold, meter);
+
+    // Only the initiating pointer or key can release the hold.
+    let owner: number | string | null = null;
+    const begin = (id: number | string) => {
+      if (owner !== null || engine.mode !== 'craft' || engine.craftStep !== 'color') return;
+      owner = id;
+      engine.beginCraftPour();
+    };
+    const stop = () => {
+      if (owner !== null) engine.endCraftPour();
+      owner = null;
+    };
+    hold.addEventListener('pointerdown', e => {
+      if (e.button > 0) return;
+      begin(e.pointerId);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture'] as const) {
+      hold.addEventListener(type, e => { if (owner === e.pointerId) stop(); });
+    }
+    hold.addEventListener('keydown', e => {
+      if (e.key !== ' ' && e.key !== 'Enter') return;
+      e.preventDefault();
+      if (!e.repeat) begin(e.key);
+    });
+    hold.addEventListener('keyup', e => { if (owner === e.key) stop(); });
+    hold.addEventListener('blur', stop);
+    window.addEventListener('blur', stop);
+    engine.bus.on('craft:step_changed', ({ step }) => { if (step !== 'color') stop(); });
+    engine.bus.on('cinema:changed', ({ enabled }) => { if (enabled) stop(); });
+
+    const sync = (progress: number, active = false, completed = false) => {
+      if (!active) owner = null;
+      const percent = Math.round(progress * 100);
+      fill.style.width = percent + '%';
+      meter.setAttribute('aria-valuenow', String(percent));
+      status.textContent = completed ? '✨ 灌胶脱模完成！ 100%' : active ? `灌胶中 ${percent}%...`
+        : percent ? `已暂停 ${percent}%` : '0%';
+      pressed(hold, active);
+    };
+    engine.bus.on('craft:pour_state', e => sync(e.progress, e.active, e.completed));
+    engine.bus.on('mode:changed', () => sync(0));
+    engine.bus.on('toy:changed', () => sync(0));
+    sync(0);
   }
 
   private buildAddins() {
@@ -201,18 +264,53 @@ export class CraftWorkshopDrawer {
     for (const [key, label] of [
       ['bagEnabled', 'Taba PVC 密封袋'], ['shellEnabled', '薄脆糖壳'], ['holdShape', '永久保形'],
     ] as const) {
-      this.choice(group, label, () => this.engine.updateRecipe({ [key]: !this.engine.recipe[key] }),
-        () => this.engine.recipe[key]);
+      this.choice(group, label, () => {
+        const enabled = !this.engine.recipe[key];
+        this.engine.updateRecipe({ [key]: enabled });
+        if (key === 'bagEnabled' && enabled) this.engine.setCraftBagSeal(0);
+      }, () => this.engine.recipe[key]);
     }
     const flavors = shellPicker(this.engine, false);
     group.append(flavors.row);
     this.fields.push(flavors.sync);
+    this.buildSealStrip(group);
+    const preview = button('❄️ 急冻淋面预览', () => this.engine.triggerFreezeSpray(), 'freeze-preview');
+    group.append(preview);
+    this.fields.push(() => { preview.hidden = this.engine.isSlimeFluidMode(); });
     const label = document.createElement('label');
     label.textContent = '作品名称';
     this.name.maxLength = 24;
     label.append(this.name);
     group.append(label);
     this.fields.push(() => { this.name.placeholder = this.engine.getCurrentToy().name; });
+  }
+
+  private buildSealStrip(group: HTMLElement) {
+    const strip = document.createElement('div');
+    strip.className = 'seal-ritual';
+    const label = document.createElement('span');
+    label.textContent = '🔥 横划热封 Taba 袋口';
+    const slider = document.createElement('input');
+    Object.assign(slider, { type: 'range', min: '0', max: '1', step: '0.01' });
+    slider.setAttribute('aria-label', label.textContent);
+    slider.addEventListener('input', () => this.engine.setCraftBagSeal(slider.valueAsNumber));
+    const status = document.createElement('output');
+    strip.append(label, slider, status);
+    group.append(strip);
+    const sync = (progress: number, sealed: boolean) => {
+      const percent = Math.round(progress * 100) + '%';
+      slider.valueAsNumber = progress;
+      slider.style.setProperty('--seal', percent);
+      strip.classList.toggle('is-sealed', sealed);
+      status.textContent = sealed ? '✓ 已热封锁鲜' : percent;
+      slider.setAttribute('aria-valuetext', status.textContent);
+    };
+    this.engine.bus.on('craft:bag_seal', e => sync(e.progress, e.sealed));
+    this.fields.push(() => {
+      strip.hidden = !this.engine.recipe.bagEnabled;
+      const progress = this.engine.workshop.bagSealProgress;
+      sync(progress, progress >= .98);
+    });
   }
 
   private move(offset: number) {

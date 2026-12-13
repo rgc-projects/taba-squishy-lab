@@ -1,6 +1,7 @@
 import type { EventBus, GameEventMap } from '../../core/EventBus';
-import type { GameSettings } from '../../core/types';
+import type { AmbientPresetId, GameSettings } from '../../core/types';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
+import { AmbientBedLayer } from './AmbientBedLayer';
 import { AudioBank } from './AudioBank';
 import { ContinuousLayer } from './ContinuousLayer';
 import { MasterChain } from './MasterChain';
@@ -18,7 +19,8 @@ function createGraph(ctx: AudioContext, volume: number, highQuality: boolean) {
   const beds = new ContinuousLayer(ctx, bank, mixer);
   const player = new TransientPlayer(ctx, bank, mixer);
   const body = new PhysicalFoley(ctx, mixer);
-  return { ctx, bank, master, mixer, beds, player, body, get now() { return ctx.currentTime; } };
+  const ambient = new AmbientBedLayer(ctx);
+  return { ctx, bank, master, mixer, beds, player, body, ambient, get now() { return ctx.currentTime; } };
 }
 
 type Graph = ReturnType<typeof createGraph>;
@@ -29,6 +31,7 @@ export class AsmrAudioEngine {
   private readonly off: (() => void)[];
   private readonly shell: ShellFoley;
   private volume = .72;
+  private ambience: [AmbientPresetId, number, number] = ['off', 1, .36];
   private highQuality = true;
   private disposed = false;
   private nextContact = 0;
@@ -45,11 +48,12 @@ export class AsmrAudioEngine {
     const shell = this.shell = new ShellFoley(platform, output);
     const workshop = new WorkshopFoley(platform, output);
     let cinema = false;
+    let coat = 0;
     const complete = () => { if (!cinema) workshop.complete(); };
     this.off = [
       bus.on('cinema:changed', ({ enabled }) => { cinema = enabled; }),
       bus.on('settings:changed', e => this.applySettings(e.settings)),
-      bus.on('toy:changed', () => this.silence()),
+      bus.on('toy:changed', () => { coat++; this.silence(); }),
       bus.on('squish:impulse', e => this.impulse(e)),
       bus.on('squish:strain', e => this.strain(e)),
       bus.on('squish:release_wobble', e => this.release(e)),
@@ -68,32 +72,62 @@ export class AsmrAudioEngine {
         graph.player.play('slime_pop', graph.now, e.pos.x, .28 + .22 * unit(e.intensity));
       }),
       bus.on('shell:reset', () => {
+        coat++;
         shell.reset();
         this.graph?.player.fadeShell();
       }),
-      bus.on('shell:tap', e => shell.tap(e)),
+      bus.on('shell:tap', e => { coat++; shell.tap(e); }),
       bus.on('shell:crack', e => shell.crack(e)),
       bus.on('shell:buckle', e => shell.buckle(e)),
       bus.on('shell:shatter', e => shell.shatter(e)),
+      bus.on('tool:spoon_hit', e => {
+        this.contact();
+        workshop.spoon(e, !!this.graph && shell.busy(this.graph.now));
+      }),
+      bus.on('tool:stamp_press', e => { this.contact(); workshop.stamp(e); }),
+      bus.on('tool:freeze_spray', () => workshop.freeze()),
+      bus.on('craft:glaze_coat', ({ freezeSpray }) => {
+        const id = ++coat;
+        if (freezeSpray) return workshop.glaze(true);
+        // Coalesce synchronous recipe changes. A fresh freeze or immediate
+        // shell impact takes precedence over the ordinary drizzle.
+        queueMicrotask(() => { if (id === coat) workshop.glaze(false); });
+      }),
+      bus.on('craft:bag_seal', e => workshop.seal(e)),
+      bus.on('craft:pour_state', e => workshop.pourState(e)),
       bus.on('craft:pour_fx', () => workshop.pour()),
       bus.on('craft:sprinkle_fx', () => workshop.sprinkle()),
       bus.on('craft:completed', complete),
       bus.on('order:completed', complete),
       bus.on('customer:delivered', complete),
     ];
+    if (typeof document !== 'undefined') {
+      const doc = document;
+      const visibility = () => {
+        const ctx = this.graph?.ctx;
+        if (!ctx || ctx.state === 'closed') return;
+        const hidden = doc.hidden || doc.visibilityState === 'hidden';
+        void (hidden ? ctx.suspend() : ctx.resume()).catch(() => {});
+      };
+      doc.addEventListener('visibilitychange', visibility);
+      this.off.push(() => doc.removeEventListener('visibilitychange', visibility));
+    }
   }
 
   applySettings(settings: GameSettings) {
     this.volume = unit(settings.masterVolume) * unit(settings.asmrVolume);
+    this.ambience = [settings.ambientPreset, settings.masterVolume, settings.ambientVolume];
     this.highQuality = settings.highQuality;
     this.platform.hapticsEnabled = settings.hapticsEnabled;
     this.graph?.master.configure(this.volume);
     this.graph?.mixer.configure(this.highQuality);
+    this.graph?.ambient.configure(...this.ambience);
     if (!this.volume) this.silence();
   }
 
   async unlock(): Promise<void> {
     if (this.disposed || typeof window === 'undefined') return;
+    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
     if (!this.graph) {
       const Context = window.AudioContext ??
         (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -101,6 +135,7 @@ export class AsmrAudioEngine {
       let ctx: AudioContext;
       try { ctx = new Context(); } catch { return; }
       this.graph = createGraph(ctx, this.volume, this.highQuality);
+      this.graph.ambient.configure(...this.ambience);
     }
     const { ctx, bank } = this.graph;
     if (ctx.state !== 'running') {
@@ -116,15 +151,21 @@ export class AsmrAudioEngine {
     player.play('bag_snap', now, x, .06 + .13 * unit(intensity), { accent: true });
   }
 
+  private contact() {
+    if (!this.volume || !this.graph) return;
+    const { now } = this.graph;
+    this.pressUntil = now + .12;
+    this.nextAccent = now + .22;
+    this.nextSnap = Math.max(this.nextSnap, now + .16);
+  }
+
   private impulse(e: GameEventMap['squish:impulse']) {
     if (!e.shellContact) this.platform.vibrate('poke');
     if (!this.volume || !this.graph) return;
+    this.contact();
     const { now, player, body } = this.graph;
     const x = e.pos.x;
-    this.pressUntil = now + .12;
-    this.nextAccent = now + .22;
     // The shell already emitted its own tap/crack. A bag snaps only after motion.
-    this.nextSnap = Math.max(this.nextSnap, now + .16);
     if (e.shellContact || now < this.nextContact) return;
     this.nextContact = now + .034;
     // A short stroke from the toy's own recording leaves room for its release.
@@ -200,9 +241,10 @@ export class AsmrAudioEngine {
     this.disposed = true;
     for (const off of this.off) off();
     if (!this.graph) return;
-    const { ctx, bank, beds, player, body, mixer, master } = this.graph;
+    const { ctx, bank, beds, player, body, mixer, master, ambient } = this.graph;
     this.graph = undefined;
     bank.dispose();
+    ambient.dispose();
     beds.stop();
     player.dispose();
     body.dispose();

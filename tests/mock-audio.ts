@@ -1,4 +1,7 @@
 import { vi } from 'vitest';
+import { GameEngine } from '../src/core/GameEngine';
+import type { PlatformBridge } from '../src/platform/PlatformBridge';
+import { AsmrAudioEngine } from '../src/render/audio/AsmrAudioEngine';
 
 class Param {
   value = 0;
@@ -57,6 +60,8 @@ export class MockAudio {
   sampleRate = 48000;
   destination = new Node();
   sources: Source[] = [];
+  suspend = vi.fn(async () => { this.state = 'suspended'; });
+  resume = vi.fn(async () => { this.state = 'running'; });
   close = vi.fn(async () => { this.state = 'closed'; });
   createOscillator = vi.fn(() => { throw new Error('Unexpected synthesized audio'); });
   createBufferSource = () => {
@@ -101,4 +106,18 @@ export function mockAudio(available = true) {
   vi.stubGlobal('window', { AudioContext: class { constructor() { return ctx; } } });
   vi.stubGlobal('fetch', fetch);
   return { ctx, fetch };
+}
+
+export const pos = { x: 0, y: 1.68, z: 0 }, down = { x: 0, y: -1, z: 0 };
+export const touch = { pos, audioProfile: 'silicone', bagEnabled: true, shellIntact: 0 } as const;
+export const pop = { pos, intensity: .9, bubbleId: 0, remaining: 0 };
+
+export function setup(available = true) {
+  const { ctx, fetch } = mockAudio(available);
+  const game = new GameEngine({ sandboxMode: true });
+  const platform = { vibrate: vi.fn(), hapticsEnabled: true };
+  const audio = new AsmrAudioEngine(game.bus, platform as unknown as PlatformBridge);
+  const strain = { ...game.telemetry, ...touch, isInteracting: true, fingerSpeed: .25,
+    activeFingerCount: 1, peakCompression: .8, strainEnergy: .6, addin: 'none' as const };
+  return { ctx, fetch, game, bus: game.bus, platform, audio, strain };
 }

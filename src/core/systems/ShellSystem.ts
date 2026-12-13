@@ -97,6 +97,10 @@ export class ShellSystem {
     this.rng = rng;
   }
 
+  reset(style: ShellStyleDef, bus?: EventBus): void {
+    this.configure(true, style, bus);
+  }
+
   configure(enabled: boolean, style: ShellStyleDef, bus?: EventBus): void {
     this.enabled = enabled;
     this.styleId = style.id;
@@ -168,6 +172,16 @@ export class ShellSystem {
     return { shellContact, intensity };
   }
 
+  // A spoon can reach the exposed dessert through a gap. Unlike a fingertip,
+  // it should never redirect its impact onto an adjacent unbroken plate.
+  tapIntact(pos: Vec3, intensity: number, bus: EventBus): boolean {
+    if (!this.enabled) return false;
+    const plate = closest(direction(pos, this.center()), this.plates);
+    if (plate?.stage !== 'intact') return false;
+    this.tapPlate(plate, pos, intensity, bus);
+    return true;
+  }
+
   // Load all plates before resolving the pressure transmitted to the soft body.
   stepContacts(fingers: FingerContact[], fluid: boolean, dt: number, bus: EventBus) {
     let fingerSpeed = 0;
@@ -191,7 +205,10 @@ export class ShellSystem {
   applyTap(contactPos: Vec3, toyCenter: Vec3, intensity: number, bus: EventBus): void {
     if (!this.enabled) return;
     const plate = closest(direction(contactPos, toyCenter), this.plates, true);
-    if (!plate) return;
+    if (plate) this.tapPlate(plate, contactPos, intensity, bus);
+  }
+
+  private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus: EventBus): void {
     if (!plate.cracked) {
       // Do not erase pressure already accumulated above the tap ceiling.
       if (plate.stress < .38) plate.stress = Math.min(.38, plate.stress + .07 * intensity);

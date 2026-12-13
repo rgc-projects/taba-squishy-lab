@@ -93,6 +93,7 @@ ${import.meta.env.DEV ? `if (uStressHeatmap > .5) {
 export class SquishyMaterialLibrary {
   readonly material = new T.MeshPhysicalMaterial({ vertexColors: true });
   readonly uniforms = uniforms();
+  private pourLocked: number | null = null;
 
   constructor() {
     const mat = this.material;
@@ -119,11 +120,21 @@ export class SquishyMaterialLibrary {
     mat.userData.studio = this.uniforms;
   }
 
+  setPourTarget(progress: number | null) {
+    this.pourLocked = progress === null ? null : T.MathUtils.clamp(progress, 0, 1);
+    this.uniforms.uPourProgress.value = this.pourLocked ?? 1;
+  }
+
+  startAutoPour() {
+    // A manual hold also emits pour_fx for the particles and foley.
+    if (this.pourLocked === null) this.uniforms.uPourProgress.value = 0;
+  }
+
   update(time: number, dt: number, height: number) {
     const u = this.uniforms;
     u.uTime.value = time;
     u.uPourHeight.value = height;
-    u.uPourProgress.value = Math.min(1, u.uPourProgress.value + dt / 1.06);
+    u.uPourProgress.value = this.pourLocked ?? Math.min(1, u.uPourProgress.value + dt / 1.06);
   }
 
   dispose() { this.material.dispose(); }

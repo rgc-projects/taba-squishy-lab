@@ -5,7 +5,9 @@ export type ToyShapeKind = 'cat_paw' | 'pudding' | 'berry' | 'slime_pool' | 'clo
 export type MaterialFinishId = 'translucent_jelly' | 'milky_cream' | 'velvet_flocking' | 'memory_foam';
 export type AddinKind = 'none' | 'holo_glitter' | 'boba_pearls' | 'sugar_sprinkles' | 'star_charms'
   | 'gold_leaf' | 'dried_petals';
-export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'orbit';
+export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'spoon' | 'stamp' | 'orbit';
+export type StampPatternId = 'heart' | 'paw' | 'star';
+export type AmbientPresetId = 'off' | 'rain' | 'cafe_hearth';
 export type VisualProfileId = 'cream_atelier' | 'sakura_patisserie' | 'midnight_lofi';
 export type StudioMode = 'play' | 'craft';
 export type CraftStep = 'mold' | 'color' | 'addins' | 'package';
@@ -36,6 +38,8 @@ export interface Vec3 { x: number; y: number; z: number }
 export interface FingerContact {
   id: number;
   mode: 'knead' | 'stretch';
+  tool?: 'knead' | 'stretch' | 'spoon' | 'stamp';
+  stampPattern?: StampPatternId;
   pos: Vec3;
   pushDir: Vec3;
   vel: Vec3;
@@ -260,6 +264,8 @@ export interface FloatingCharmState {
 export interface GameSettings {
   masterVolume: number;
   asmrVolume: number;
+  ambientPreset: AmbientPresetId;
+  ambientVolume: number; // 0..1
   hapticsEnabled: boolean;
   visualProfile: VisualProfileId;
   highQuality: boolean;
@@ -294,11 +300,12 @@ export interface LegacySaveDataV2 {
   activeOrderIndex: number;
   activeRecipe: SavedRecipe;
   showcase: ShowcaseCreation[];
-  settings: GameSettings;
+  settings: Omit<GameSettings, 'ambientPreset' | 'ambientVolume'> & Partial<GameSettings>;
 }
 
 export interface SaveDataV3 extends Omit<LegacySaveDataV2, 'schemaVersion'> {
   schemaVersion: 3;
+  settings: GameSettings;
   unlockedKeys: UnlockKey[];
   daily: Omit<DailyCheckInState, 'canClaimToday'>;
   customerCompletedCount: number;

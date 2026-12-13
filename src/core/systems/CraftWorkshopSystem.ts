@@ -11,6 +11,9 @@ function clone(item: ShowcaseCreation): ShowcaseCreation {
 export class CraftWorkshopSystem {
   mode: StudioMode = 'play';
   step: CraftStep = 'mold';
+  pourProgress = 1;
+  pouring = false;
+  bagSealProgress = 1;
   private creations: ShowcaseCreation[] = [];
   private lastCreatedAt = 0;
   private currentId: string | null = null;
@@ -30,12 +33,15 @@ export class CraftWorkshopSystem {
   }
 
   enterCraftMode(): void {
+    this.resetPourVisual();
+    this.bagSealProgress = 1;
     this.mode = 'craft';
     this.bus.emit('mode:changed', { mode: this.mode });
     this.setCraftStep('mold');
   }
 
   exitCraftMode(): void {
+    this.resetPourVisual();
     if (this.mode === 'play') return;
     this.mode = 'play';
     this.bus.emit('mode:changed', { mode: this.mode });
@@ -47,8 +53,49 @@ export class CraftWorkshopSystem {
     this.bus.emit('craft:step_changed', { step });
   }
 
+  private publishPour(paletteId: string, completed = false): void {
+    this.bus.emit('craft:pour_state', {
+      active: this.pouring, progress: this.pourProgress, completed, paletteId,
+    });
+  }
+
+  beginPour(paletteId: string): void {
+    if (this.pourProgress >= .99) this.pourProgress = .04;
+    this.pouring = true;
+    this.publishPour(paletteId);
+    this.bus.emit('craft:pour_fx', { paletteId });
+  }
+
+  stepPour(dt: number, paletteId: string): boolean {
+    if (!this.pouring || !Number.isFinite(dt) || dt <= 0) return false;
+    this.pourProgress = Math.min(1, this.pourProgress + dt / 1.12);
+    const completed = this.pourProgress === 1;
+    if (completed) this.pouring = false;
+    this.publishPour(paletteId, completed);
+    return completed;
+  }
+
+  endPour(paletteId: string): void {
+    this.pouring = false;
+    this.publishPour(paletteId);
+  }
+
+  resetPourVisual(): void {
+    this.pourProgress = 1;
+    this.pouring = false;
+  }
+
+  setBagSealProgress(progress: number): void {
+    if (Number.isNaN(progress)) return;
+    this.bagSealProgress = Math.min(1, Math.max(0, progress));
+    this.bus.emit('craft:bag_seal', { progress: this.bagSealProgress, sealed: this.bagSealProgress >= .98 });
+  }
+
   recipeChanged(before: DiyRecipe, after: DiyRecipe): void {
     this.detach();
+    if (after.shellEnabled && (!before.shellEnabled || before.shellStyle !== after.shellStyle)) {
+      this.bus.emit('craft:glaze_coat', { styleId: after.shellStyle, freezeSpray: false });
+    }
     if (this.mode !== 'craft') return;
     if (before.paletteId !== after.paletteId || before.finish !== after.finish) {
       this.bus.emit('craft:pour_fx', { paletteId: after.paletteId });

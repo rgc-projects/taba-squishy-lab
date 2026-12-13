@@ -1,25 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SHELL_STYLES, TOY_CATALOG } from '../src/core/data/toys';
 import { GameEngine } from '../src/core/GameEngine';
-import type { PlatformBridge } from '../src/platform/PlatformBridge';
-import { AsmrAudioEngine } from '../src/render/audio/AsmrAudioEngine';
 import { AudioBank } from '../src/render/audio/AudioBank';
-import { mockAudio } from './mock-audio';
+import { down, mockAudio, pop, pos, setup, touch } from './mock-audio';
 
-const pos = { x: 0, y: 1.68, z: 0 }, down = { x: 0, y: -1, z: 0 };
-const touch = { pos, audioProfile: 'silicone', bagEnabled: true, shellIntact: 0 } as const;
 const contact = { pos, intensity: .9, styleId: 'dark_chocolate', audioKind: 'choco', plateId: 0 } as const;
-const pop = { pos, intensity: .9, bubbleId: 0, remaining: 0 };
-
-function setup(available = true) {
-  const { ctx, fetch } = mockAudio(available);
-  const game = new GameEngine({ sandboxMode: true });
-  const platform = { vibrate: vi.fn(), hapticsEnabled: true };
-  const audio = new AsmrAudioEngine(game.bus, platform as unknown as PlatformBridge);
-  const strain = { ...game.telemetry, ...touch, isInteracting: true, fingerSpeed: .25,
-    activeFingerCount: 1, peakCompression: .8, strainEnergy: .6, addin: 'none' as const };
-  return { ctx, fetch, game, bus: game.bus, platform, audio, strain };
-}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -359,106 +344,6 @@ it('fades a stolen voice before its delayed stop and keeps eight active transien
   expect(last.disconnect).toHaveBeenCalled();
   audio.dispose();
   expect(last.stop).not.toHaveBeenCalled();
-});
-
-it('keeps the compressor and oversampled peak ceiling connected at both quality levels', async () => {
-  const { ctx, game, audio } = setup();
-  game.updateSettings({ highQuality: true, masterVolume: 1, asmrVolume: 1 });
-  await audio.unlock();
-  const comp = ctx.createDynamicsCompressor.mock.results[0].value;
-  const limiter = ctx.createWaveShaper.mock.results[0].value;
-  const master = ctx.createGain.mock.results[0].value;
-  expect(ctx.filters[3].outputs).toEqual([comp]);
-  expect([comp.threshold.value, comp.knee.value, comp.ratio.value, comp.attack.value, comp.release.value])
-    .toEqual([-14, 16, 5, .0015, .09]);
-  expect(comp.outputs).toEqual([limiter]);
-  expect(limiter.oversample).toBe('2x');
-  expect(limiter.curve.at(-1)).toBeCloseTo(Math.tanh(1), 6);
-  expect(limiter.outputs).toEqual([master]);
-  expect(master.gain.value).toBe(.78);
-  expect(master.outputs).toEqual([ctx.destination]);
-  game.updateSettings({ highQuality: false });
-  expect(comp.outputs).toEqual([limiter]);
-  expect(limiter.outputs).toEqual([master]);
-  audio.dispose();
-});
-
-it('ramps ITD and room sends without disconnecting active routes when quality changes', async () => {
-  const { ctx, game, bus, platform, audio, strain } = setup();
-  game.updateSettings({ highQuality: false, hapticsEnabled: false });
-  await audio.unlock();
-  bus.emit('squish:strain', { ...strain, contactPos: { ...pos, x: 4 }, bagEnabled: false });
-  expect(platform.hapticsEnabled).toBe(false);
-  expect(ctx.createConvolver).not.toHaveBeenCalled();
-  expect(ctx.createWaveShaper).toHaveBeenCalledOnce();
-  expect(ctx.delays.map(d => d.value)).toEqual([0, 0]);
-  expect(ctx.pans[0].value).toBe(.55);
-  expect(ctx.filters.slice(0, 4).map(f => [f.type, f.frequency.value, f.gain.value])).toEqual([
-    ['highpass', 35, 0], ['lowshelf', 210, 1.2], ['peaking', 3700, -1], ['highshelf', 7600, -1.5],
-  ]);
-  game.updateSettings({ highQuality: true, masterVolume: .8, asmrVolume: .5 });
-  expect(ctx.gains[0].setTargetAtTime).toHaveBeenLastCalledWith(.4 * .78, 0, .018);
-  expect(ctx.createConvolver).toHaveBeenCalledTimes(1);
-  expect(ctx.createBuffer).toHaveBeenCalledWith(2, 3264, 48000);
-  expect(ctx.createWaveShaper).toHaveBeenCalledTimes(1);
-  expect(ctx.delays[0].setTargetAtTime.mock.calls[0][0]).toBeCloseTo(.0004, 7);
-  expect(ctx.gains[1].setTargetAtTime).toHaveBeenLastCalledWith(.04, 0, .012);
-  ctx.currentTime = .1;
-  bus.emit('squish:strain', { ...strain, contactPos: { ...pos, x: -4 }, bagEnabled: false });
-  expect(ctx.pans[0].setTargetAtTime).toHaveBeenLastCalledWith(-.55, .1, .024);
-  expect(ctx.delays[1].setTargetAtTime.mock.calls.at(-1)?.[0]).toBeCloseTo(.0004, 7);
-  game.updateSettings({ highQuality: false });
-  expect(ctx.delays[1].setTargetAtTime).toHaveBeenLastCalledWith(0, .1, .032);
-  expect(ctx.gains[1].setTargetAtTime).toHaveBeenLastCalledWith(0, .1, .012);
-  expect(ctx.createStereoPanner.mock.results[0].value.disconnect).not.toHaveBeenCalled();
-  audio.dispose();
-  bus.emit('bubble:pop', pop);
-  expect(platform.vibrate).not.toHaveBeenCalled();
-  expect(ctx.close).toHaveBeenCalledOnce();
-});
-
-it('keeps the dry stereo path and sample-rate-matched room without delay nodes', async () => {
-  const { ctx, audio, bus } = setup();
-  ctx.sampleRate = 44100;
-  Object.assign(ctx, { createDelay: undefined });
-  await audio.unlock();
-  bus.emit('bubble:pop', { ...pop, pos: { ...pos, x: -2 } });
-  expect(ctx.createChannelSplitter).not.toHaveBeenCalled();
-  expect(ctx.pans[0].value).toBe(-.55);
-  expect(ctx.createBuffer).toHaveBeenCalledWith(2, Math.round(.068 * 44100), 44100);
-  expect(ctx.createStereoPanner.mock.results[0].value.outputs).toHaveLength(2);
-  audio.dispose();
-});
-
-it('aborts in-flight loads on dispose and never reopens a closed graph', async () => {
-  const { ctx, audio, fetch } = setup();
-  const pending = audio.unlock();
-  audio.dispose();
-  audio.dispose();
-  await pending;
-  await audio.unlock();
-  expect(fetch.mock.calls.every(([, options]) => options.signal.aborted)).toBe(true);
-  expect(ctx.decodeAudioData).not.toHaveBeenCalled();
-  expect(ctx.close).toHaveBeenCalledOnce();
-});
-
-it('keeps the tabletop diffuse, DC-free and progressively darker in each ear', async () => {
-  const { ctx, audio } = setup();
-  await audio.unlock();
-  const room = ctx.createConvolver.mock.results[0].value;
-  expect(room.normalize).toBe(false);
-  const ir = room.buffer as AudioBuffer;
-  const brightness = (x: Float32Array) => x.reduce((v, y, i) => v + (y - (x[i - 1] ?? 0)) ** 2, 0)
-    / x.reduce((v, y) => v + y * y, 0);
-  for (let ear = 0; ear < 2; ear++) {
-    const data = ir.getChannelData(ear);
-    expect(data.filter(v => v !== 0).length).toBeGreaterThan(.9 * data.length);
-    expect(data.slice(0, 120).every(v => !v)).toBe(true);
-    expect(data.reduce((v, y) => v + y, 0)).toBeCloseTo(0, 5);
-    expect(Math.sqrt(data.reduce((v, y) => v + y * y, 0))).toBeCloseTo(.85, 5);
-    expect(brightness(data.slice(1800))).toBeLessThan(brightness(data.slice(180, 800)));
-  }
-  audio.dispose();
 });
 
 it('coalesces five concurrent presses across every toy, shell and wrapper combination', async () => {

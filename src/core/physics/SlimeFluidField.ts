@@ -120,17 +120,20 @@ export class SlimeFluidField {
     this.updateNormals();
   }
 
-  private stir(pos: Vec3, radius: number, pressure: number, vx: number, vz: number, blend: number): void {
-    const r = Math.max(.08, radius * (1 + this.softnessBias * .45));
+  private stir(pos: Vec3, radius: number, pressure: number, vx: number, vz: number,
+    blend: number, spoon = false): void {
+    const r = Math.max(.08, radius * (1 + this.softnessBias * .45)) * (spoon ? 1.22 : 1);
     const p = clamp(pressure, 0, 1);
+    // A larger bowl displaces more fluid into a smooth crest around the scoop.
+    const depth = spoon ? .63 : .53, crest = spoon ? .18 : .115;
     for (const i of this.cells) {
       const x = this.xs[i] - pos.x, z = this.zs[i] - pos.z;
-      const q = (x * x + z * z) / (r * r);
+      const q = (x * x + z * z * (spoon ? .77 : 1)) / (r * r);
       if (q > 4) continue;
       const brush = Math.exp(-1.3 * q) * p;
       const core = Math.exp(-2.6 * q);
       const rim = Math.exp(-5 * (q - 1) ** 2);
-      const target = Math.max(this.floor[i], this.restHeight[i] + p * (.115 * rim - .53 * core));
+      const target = Math.max(this.floor[i], this.restHeight[i] + p * (crest * rim - depth * core));
       const gain = blend * brush;
       // The trailing edge slips over the groove instead of filling it back in.
       const trailing = x * vx + z * vz < 0 && target > this.height[i];
@@ -212,7 +215,10 @@ export class SlimeFluidField {
     const h = dt / substeps;
     if (fingers.length || !this.holdShape) {
       for (let n = 0; n < substeps; n++) {
-        for (const f of fingers) this.stir(f.pos, f.radius, f.pressure, f.vel.x, f.vel.z, 1 - Math.exp(-32 * h));
+        for (const f of fingers) {
+          const spoon = f.tool === 'spoon';
+          this.stir(f.pos, f.radius, f.pressure, f.vel.x, f.vel.z, 1 - Math.exp(-(spoon ? 40 : 32) * h), spoon);
+        }
         this.advect(h);
         if (!this.holdShape) this.relax(h);
         this.drift(h);

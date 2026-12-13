@@ -6,7 +6,9 @@ import type { SculptedToyMeshData } from '../meshes/SculptedToyFactory';
 import { instances, luxuryBatch, release, resinCharm, upload } from '../meshes/ResinCharms';
 
 const up = new T.Vector3(0,0,1);
+const vertical = new T.Vector3(0,1,0);
 const pastel = ['#ffd280','#ff85a8','#85fff0','#f8c1ff','#fff5cc'];
+const frost = ['#d6f4ff','#eefbff','#a8e4ff'];
 const random = Math.random;
 const capacity = 96;
 
@@ -138,7 +140,45 @@ export class AddinInstancedLayer {
   }
 }
 
-type Burst = 'pop' | 'sugar' | 'sprinkle' | 'pour' | 'celebrate' | 'gold_leaf' | 'dried_petals';
+const counts = { sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54, frost: 84, shimmer: 48, glint: 7 };
+const batchFor = {
+  sugar: 'sugar', pop: 'drops', pour: 'drops', sprinkle: 'sugar', celebrate: 'stars',
+  frost: 'sparkle', shimmer: 'sparkle', glint: 'sparkle',
+} as const;
+type Burst = keyof typeof counts | 'gold_leaf' | 'dried_petals';
+
+// Rotate each quad in camera space so the halo stays soft at every orbit angle.
+function sparkles() {
+  const mesh = new T.InstancedMesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+    transparent: true, depthWrite: false, toneMapped: false,
+    vertexShader: `
+      varying vec3 tint;
+      varying vec2 point;
+      void main() {
+        tint = instanceColor;
+        point = position.xy;
+        vec4 center = modelViewMatrix * instanceMatrix[3];
+        center.xy += mat2(instanceMatrix) * point;
+        gl_Position = projectionMatrix * center;
+      }`,
+    fragmentShader: `
+      varying vec3 tint;
+      varying vec2 point;
+      void main() {
+        float radius = length(point);
+        float mist = 1. - smoothstep(.04, 1., radius);
+        float rays = 1. - smoothstep(.04, .16, abs(point.x * point.y) + .13 * radius);
+        gl_FragColor = vec4(mix(tint, vec3(1.), .46 * rays), .37 * mist + .58 * rays);
+        #include <colorspace_fragment>
+      }`,
+  }), capacity);
+  mesh.setColorAt(0, new T.Color());
+  mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  mesh.frustumCulled = false;
+  mesh.count = 0;
+  return mesh;
+}
 
 function particle() {
   return { pos: new T.Vector3(), vel: new T.Vector3(), color: new T.Color(),
@@ -150,6 +190,7 @@ export class BurstPool {
   private readonly slots = Array.from({ length: capacity }, particle);
   private cursor = 0;
   private readonly batches = {
+    sparkle: sparkles(),
     gold_leaf: luxuryBatch('gold_leaf', capacity),
     dried_petals: luxuryBatch('dried_petals', capacity),
     stars: instances(resinCharm('star'), new T.MeshPhysicalMaterial({
@@ -174,8 +215,7 @@ export class BurstPool {
   }
 
   emit(type: Burst, origin: Vec3, colors: readonly string[]) {
-    const count = isLuxury(type) ? ADDIN_BY_ID[type].count
-      : { sugar: 4, pop: 14, pour: 28, sprinkle: 42, celebrate: 54 }[type];
+    const count = isLuxury(type) ? ADDIN_BY_ID[type].count : counts[type];
     for (let i = 0; i < count; i++) {
       const s = this.slots[this.cursor];
       this.cursor = (this.cursor + 1) % capacity;
@@ -190,7 +230,22 @@ export class BurstPool {
       s.type = type;
       s.pos.copy(origin);
       s.vel.set(dx * speed, speed + .5, dz * speed);
-      if (type === 'sugar') {
+      if (type === 'frost') {
+        const r = 1.52 + random() * .58;
+        s.pos.set(dx * r, .14 + random() * origin.y * .69, dz * r);
+        s.vel.set(0, 1.4 + random() * 1.32, 0);
+        s.size *= 2.7;
+        s.life += .18;
+      } else if (type === 'shimmer') {
+        const r = .81 + random() * .81;
+        s.pos.set(dx * r, origin.y * (.44 + random() * .51), dz * r);
+        s.vel.set(dx * .66, 1.76 + random() * 1.29, dz * .66);
+        s.size *= 2;
+      } else if (type === 'glint') {
+        s.vel.set(dx * .79, 1.08 + random() * .96, dz * .79);
+        s.life = .31;
+        s.size *= 1.37;
+      } else if (type === 'sugar') {
         s.vel.set(dx * .54, .55 + random() * .58, dz * .54);
         s.size *= .58;
         s.life = .32;
@@ -222,19 +277,26 @@ export class BurstPool {
   }
 
   update(dt: number) {
-    const tmp = this.tmp, { stars, drops, sugar } = this.batches;
+    const tmp = this.tmp, { sugar, sparkle } = this.batches;
+    const shrink = Math.exp(-1.05 * dt);
     for (const mesh of this.batchList) mesh.count = 0;
     for (const s of this.slots) {
       if (s.age >= s.life) continue;
       s.age += dt;
       const t = s.age / s.life;
-      s.vel.y -= (s.type === 'pour' ? 2.8 : 9.4) * dt;
+      if (s.type === 'frost') {
+        s.pos.applyAxisAngle(vertical, (2.4 + s.spin * .15) * dt);
+        s.pos.x *= shrink;
+        s.pos.z *= shrink;
+      } else {
+        s.vel.y -= (s.type === 'pour' || s.type === 'shimmer' ? 2.8 : 9.4) * dt;
+      }
       s.pos.addScaledVector(s.vel, dt);
       if (s.pos.y < 0 || t >= 1) { s.life = 0; continue; }
-      const mesh = isLuxury(s.type) ? this.batches[s.type]
-        : s.type === 'celebrate' ? stars : s.type === 'pop' || s.type === 'pour' ? drops : sugar;
+      const mesh = this.batches[isLuxury(s.type) ? s.type : batchFor[s.type]];
       tmp.position.copy(s.pos);
-      tmp.rotation.set(s.spin * t, t * 4, s.spin);
+      if (mesh === sparkle) tmp.rotation.set(0, 0, s.spin * t);
+      else tmp.rotation.set(s.spin * t, t * 4, s.spin);
       const size = s.size * Math.min(1, (1 - t) * 4) * (.96 + .17 * Math.cos(t * 26 + s.spin));
       tmp.scale.set(1, s.type === 'sprinkle' ? 1.84 : 1, mesh === sugar ? .49 : 1).multiplyScalar(size);
       tmp.updateMatrix();
@@ -272,6 +334,13 @@ export class VfxBurstSystem {
         this.bursts.emit('sugar', e.pos, [style.crackColor, style.color]);
       }),
       bus.on('bubble:pop', e => this.bursts.emit('pop', e.pos, ['#e1fbff','#fff2fa'])),
+      bus.on('tool:freeze_spray', () => this.bursts.emit('frost', top(), frost)),
+      bus.on('tool:spoon_hit', e => {
+        if (e.onShell || e.intensity >= .75) this.bursts.emit('glint', e.pos, ['#fff6d8','#ffe2cb','#ffffff']);
+      }),
+      bus.on('craft:pour_state', e => {
+        if (e.completed && !cinema) this.bursts.emit('shimmer', top(), pastel);
+      }),
       bus.on('craft:pour_fx', () => {
         const p = engine.getMaterialPreset();
         this.bursts.emit('pour', top(), [p.baseColor,p.sssColor]);

@@ -10,7 +10,7 @@ import { createSculptedToy } from '../src/render/meshes/SculptedToyFactory';
 const down = { x: 0, y: -1, z: 0 };
 const point = (x: number, y: number, z = 0) => ({ x, y, z });
 const flags = [false, true];
-const tools = ['orbit', 'knead', 'stretch', 'pinch'] as const;
+const tools = ['orbit', 'knead', 'stretch', 'pinch', 'spoon', 'stamp'] as const;
 
 it.each(TOY_CATALOG)('exercises the recipe, tool and studio matrix for $id', toy => {
   const g = new GameEngine({ sandboxMode: true });
@@ -51,7 +51,7 @@ it.each(TOY_CATALOG)('exercises the recipe, tool and studio matrix for $id', toy
       }
     }
   }
-  expect(cases).toBe(2304);
+  expect(cases).toBe(3456);
   g.setCraftStep('package');
   const creation = g.completeCraftToShowcase()!;
   expect(g.loadShowcaseCreation(creation.id)).toBe(true);

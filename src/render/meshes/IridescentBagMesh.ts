@@ -6,15 +6,20 @@ const W = 48, H = 36, stride = W + 1, count = stride * (H + 1);
 const smooth = T.MathUtils.smoothstep;
 
 function film() {
+  const uniforms = { uSealSweep: { value: 1 }, uSealGlow: { value: 0 } };
   const mat = new T.MeshPhysicalMaterial({
     transparent: true, opacity: .3, depthWrite: false, roughness: .05, clearcoat: 1,
     clearcoatRoughness: .043, ior: 1.48, iridescence: .63, iridescenceIOR: 1.34,
     specularIntensity: 1, envMapIntensity: 1.24,
   });
   mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = 'varying vec2 vFilm;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>', '#include <begin_vertex>\nvFilm = uv;');
-    shader.fragmentShader = 'varying vec2 vFilm;\n' + shader.fragmentShader.replace('#include <opaque_fragment>', `
+    shader.fragmentShader = `
+      varying vec2 vFilm;
+      uniform float uSealSweep, uSealGlow;
+    ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
       float angleFilm = 1. - saturate(dot(normal, normalize(vViewPosition)));
       float fresnelFilm = pow(angleFilm, 2.12);
       float endBand = abs(vFilm.y * 2. - 1.);
@@ -31,10 +36,20 @@ function film() {
       vec3 pearl = mix(spectrum * (.68 + edgeFilm), vec3(.17,.26,.48), shadow * .83);
       outgoingLight = min(gleam * 2.1, vec3(3.)) + pearl + vec3(.74,.9,1.) * line;
       diffuseColor.a *= clamp(.09 + 1.08 * edgeFilm + .69 * shadow + dot(gleam, vec3(.65)), .09, 2.65);
+      if (uSealGlow > .005 && seal > .2) {
+        float dist = abs(vFilm.x - uSealSweep);
+        float bar = 1. - smoothstep(.004, .014, dist);
+        float halo = exp(-dist * 33.);
+        float sheen = step(vFilm.x, uSealSweep) * (.16 + .2 * ribs + .12 * line);
+        float heat = uSealGlow * seal;
+        outgoingLight += heat * (vec3(.15, 1.2, 1.85) * halo + vec3(2.2) * bar
+          + mix(spectrum, vec3(.53, .92, 1.), .62) * sheen);
+        diffuseColor.a = mix(diffuseColor.a, .96, heat * (.6 * bar + .4 * halo));
+      }
       #include <opaque_fragment>
     `);
   };
-  return mat;
+  return { mat, uniforms };
 }
 
 function pouch() {
@@ -62,7 +77,9 @@ function pouch() {
 }
 
 export class IridescentBagMesh {
-  readonly mesh = new T.Mesh(pouch(), film());
+  private readonly film = film();
+  readonly mesh = new T.Mesh(pouch(), this.film.mat);
+  private sealed = true;
   private readonly roof = new Float32Array(count);
   private readonly envelope = new Float32Array(count);
   private folds = new Map<number, { x: number; z: number; energy: number }>();
@@ -73,7 +90,21 @@ export class IridescentBagMesh {
     this.mesh.renderOrder = 5;
   }
 
+  setSealSweep(progress: number, sealed: boolean) {
+    const u = this.film.uniforms;
+    u.uSealSweep.value = T.MathUtils.clamp(progress, 0, 1);
+    u.uSealGlow.value = 1;
+    this.sealed = sealed;
+  }
+
+  resetSealSweep() {
+    this.sealed = true;
+    this.film.uniforms.uSealSweep.value = 1;
+    this.film.uniforms.uSealGlow.value = 0;
+  }
+
   reset() {
+    this.resetSealSweep();
     this.lastTime = 0;
     this.folds.clear();
     this.envelope.fill(0);
@@ -84,6 +115,11 @@ export class IridescentBagMesh {
     inclusions?: ArrayLike<number>) {
     const dt = Math.min(.1, Math.max(0, timeSec - this.lastTime));
     this.lastTime = timeSec;
+    const glow = this.film.uniforms.uSealGlow;
+    if (this.sealed && glow.value > 0) {
+      glow.value *= Math.exp(-4.8 * dt);
+      if (glow.value < .005) glow.value = 0;
+    }
     const cx = (b.maxX + b.minX) / 2, cz = (b.maxZ + b.minZ) / 2;
     // Keep all four support nodes inside the fully open panel (columns 2..46,
     // rows 4..32), even at maximum stretch with the thickest coating or

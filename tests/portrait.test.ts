@@ -60,16 +60,102 @@ vi.mock('three', async importOriginal => {
 
 afterEach(() => {
   captures.length = 0;
+  drawImage.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-it('centers the studio in Zen, then restores the dock offset for all nine toys', () => {
+function portraitStudio() {
   vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
   vi.stubGlobal('document', { createElement: () => new Canvas() });
   const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
   const g = new GameEngine({ sandboxMode: true });
   const r = new SquishyRenderer(host as unknown as HTMLElement, g);
+  return { g, r, host };
+}
+
+it('locks both liquid levels until completion, toy replacement or exit, and drives the coat and seal shaders', () => {
+  const { g, r } = portraitStudio();
+  const shader = (order: number) => {
+    const mesh = r.scene.getObjectByProperty('renderOrder', order) as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>;
+    const params = { ...T.ShaderLib.physical, uniforms: {} as Record<string, T.IUniform> };
+    mesh.material.onBeforeCompile(params as T.WebGLProgramParametersWithUniforms, r.renderer);
+    return params.uniforms;
+  };
+  const levels: T.IUniform<number>[] = [];
+  r.scene.traverse(o => {
+    if (o instanceof T.Mesh && o.material.userData.studio) levels.push(o.material.userData.studio.uPourProgress);
+  });
+  const read = () => levels.map(u => u.value);
+  g.enterCraftMode();
+  g.setCraftStep('color');
+  g.beginCraftPour();
+  expect(read()).toEqual([.04, .04]);
+  g.stepFixed(.28);
+  g.endCraftPour();
+  g.updateRecipe({ paletteId: 'matcha_cream' });
+  r.render(.4);
+  expect(read()).toEqual([g.workshop.pourProgress, g.workshop.pourProgress]);
+  g.beginCraftPour();
+  g.stepFixed(1);
+  expect(read()).toEqual([1, 1]);
+  g.beginCraftPour();
+  g.selectToy('galaxy_slime');
+  expect(read()).toEqual([1, 1]);
+  g.beginCraftPour();
+  r.render(.2);
+  expect(read()).toEqual([.04, .04]);
+  g.exitCraftMode();
+  expect(read()).toEqual([1, 1]);
+  g.selectToy('taba_paw');
+  g.updateRecipe({ shellEnabled: true, bagEnabled: true });
+  const glaze = shader(3), bag = shader(5);
+  expect(glaze.uFrostRim.value).toBe(0);
+  r.render(.1);
+  expect(glaze.uCoatProgress.value).toBeGreaterThan(0);
+  g.triggerFreezeSpray();
+  expect([glaze.uFrostRim.value, glaze.uCoatProgress.value]).toEqual([1, 0]);
+  g.setCraftBagSeal(.5);
+  expect([bag.uSealSweep.value, bag.uSealGlow.value]).toEqual([.5, 1]);
+  g.enterCraftMode();
+  expect([bag.uSealSweep.value, bag.uSealGlow.value]).toEqual([1, 0]);
+  r.dispose();
+});
+
+it('tracks a real hover hit and omits the prop from successful and failed thumbnails', () => {
+  const { g, r } = portraitStudio();
+  g.setTool('stamp');
+  g.setStampPattern('heart');
+  const stamp = r.scene.getObjectByName('stamp')!, prop = stamp.parent!;
+  const cap = stamp.getObjectByName('cap') as T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>;
+  expect(cap.material.color.getHexString()).toBe('ff8fab');
+  r.renderer.domElement.dispatchEvent(Object.assign(new Event('pointermove'), {
+    pointerId: 1, pointerType: 'mouse', clientX: 195, clientY: 346,
+  }));
+  r.render(1 / 60);
+  expect(prop.visible && stamp.visible).toBe(true);
+  for (const fail of [false, true]) {
+    let visibleDuringCapture: boolean | undefined;
+    drawImage.mockImplementationOnce(() => {
+      visibleDuringCapture = prop.visible;
+      if (fail) throw Error('simulated canvas failure');
+    });
+    const preview = r.captureThumbnail();
+    expect(preview === null).toBe(fail);
+    expect(visibleDuringCapture).toBe(false);
+    expect(prop.visible).toBe(true);
+  }
+  r.renderer.domElement.dispatchEvent(new Event('pointerleave'));
+  r.render(1 / 60);
+  expect(prop.visible).toBe(false);
+  r.captureThumbnail();
+  expect(prop.visible).toBe(false);
+  r.dispose();
+  expect(r.scene.children).toHaveLength(0);
+});
+
+it('centers the studio in Zen, then restores the dock offset for all nine toys', () => {
+  const { g, r, host } = portraitStudio();
   const film = (r.scene.children.find(o => o.renderOrder === 5) as T.Mesh).geometry.attributes.position;
   const p = new T.Vector3();
   for (const toy of TOY_CATALOG) {
@@ -97,11 +183,7 @@ it('centers the studio in Zen, then restores the dock offset for all nine toys',
 });
 
 it('uses a separate bunny decal, lets photos replace it and releases all three maps', () => {
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
-  vi.stubGlobal('document', { createElement: () => new Canvas() });
-  const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
-  const g = new GameEngine({ sandboxMode: true });
-  const r = new SquishyRenderer(host as unknown as HTMLElement, g);
+  const { g, r } = portraitStudio();
   const decal = () => (r.scene.children.find(o => o instanceof T.Mesh && o.geometry.attributes.aDetail) as
     T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>).material.map!;
   g.selectToy('cloud_bear');
@@ -129,11 +211,7 @@ it('uses a separate bunny decal, lets photos replace it and releases all three m
 });
 
 it('keeps packaging in portrait and showcase framing across profiles, coatings and toy switches', () => {
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
-  vi.stubGlobal('document', { createElement: () => new Canvas() });
-  const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
-  const g = new GameEngine({ sandboxMode: true });
-  const r = new SquishyRenderer(host as unknown as HTMLElement, g);
+  const { g, r } = portraitStudio();
   const film = r.scene.children.find(o => o.renderOrder === 5) as T.Mesh;
   const projected = (camera: T.Camera) => {
     const p = film.geometry.attributes.position, v = new T.Vector3();

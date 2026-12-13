@@ -1,7 +1,7 @@
 import type {
   ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DiyRecipe, EngineTelemetry,
   GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
-  CustomerOrder, GachaResult, OrderDeliveryResult, ShellAudioKind, ShellStyleId, ShopItemDef, TutorialFlags,
+  CustomerOrder, GachaResult, OrderDeliveryResult, ShellAudioKind, ShellStyleId, ShopItemDef, StampPatternId, TutorialFlags,
 } from './types';
 
 interface ShellEvent {
@@ -28,6 +28,9 @@ export interface GameEventMap {
   'cinema:changed': { enabled: boolean };
   'craft:step_changed': { step: CraftStep };
   'craft:pour_fx': { paletteId: string };
+  'craft:pour_state': { active: boolean; progress: number; completed: boolean; paletteId: string };
+  'craft:glaze_coat': { styleId: ShellStyleId; freezeSpray: boolean };
+  'craft:bag_seal': { progress: number; sealed: boolean };
   'craft:sprinkle_fx': { addin: AddinKind };
   'craft:completed': { creation: ShowcaseCreation };
   'diy:updated': { recipe: DiyRecipe };
@@ -65,6 +68,14 @@ export interface GameEventMap {
   'settings:changed': { settings: GameSettings };
   'profile:changed': { profile: VisualProfileId };
   'tool:changed': { tool: InteractionTool };
+  'stamp:changed': { pattern: StampPatternId };
+  'tool:spoon_hit': {
+    pos: Vec3; intensity: number; onShell: boolean; onSlime: boolean; audioProfile: ToyDefinition['audioProfile'];
+  };
+  'tool:stamp_press': {
+    pos: Vec3; pattern: StampPatternId; intensity: number; audioProfile: ToyDefinition['audioProfile'];
+  };
+  'tool:freeze_spray': { styleId: ShellStyleId; color: string };
 }
 
 type Listener<T> = (payload: T) => void;

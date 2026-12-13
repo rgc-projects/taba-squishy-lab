@@ -1,7 +1,9 @@
 import type { GameEngine } from '../core/GameEngine';
 import { TOY_CATALOG } from '../core/data/toys';
 import { BLIND_BOX_COST } from '../core/systems/EconomySystem';
-import { button, pressed, shellPicker, shopLock, tools, toyLabel } from './controls';
+import {
+  ambientPresets, button, pressed, segmentedPicker, shellPicker, shopLock, stampPatterns, tools, toyLabel,
+} from './controls';
 import { deliveryBanner, OrderCard } from './OrderCard';
 
 interface Actions {
@@ -30,6 +32,7 @@ export class HudView {
   private readonly updates: (() => void)[] = [];
   private readonly order: OrderCard;
   private readonly shop: HTMLButtonElement;
+  private readonly ambient = button('', () => this.cycleAmbient(), 'glass ambient-toggle');
   private readonly cinema = button('👁️', () => this.setZen(true), 'glass cinema');
   private readonly exit = button('👁️ 退出纯享', () => this.setZen(false), 'glass zen-exit');
   private readonly hint = document.createElement('div');
@@ -69,7 +72,7 @@ export class HudView {
     this.cinema.title = '纯享模式';
     this.cinema.setAttribute('aria-label', this.cinema.title);
     nav.append(this.craft, this.shop, actionButton('📸', '收藏', actions.onQuickSnapshot),
-      showcase, reset, this.cinema, settings);
+      showcase, reset, this.ambient, this.cinema, settings);
     top.append(status, nav);
 
     this.bottom.className = 'hud-bottom';
@@ -87,7 +90,11 @@ export class HudView {
     const bar = document.createElement('div');
     bar.className = 'tool-bar glass';
     for (const [id, name] of tools) {
-      const tool = button(name, () => engine.setTool(id));
+      const [icon, label] = name.split(' ');
+      const tool = button(icon, () => engine.setTool(id));
+      const caption = document.createElement('span');
+      caption.textContent = ' ' + label;
+      tool.append(caption);
       bar.append(tool);
       this.updates.push(() => pressed(tool, engine.tool === id));
     }
@@ -109,7 +116,10 @@ export class HudView {
         }
       });
     }
-    this.recoat = button('🍯 补糖壳', () => engine.recoatShell());
+    this.recoat = button('❄️ 急冻厚壳', () => {
+      if (engine.triggerFreezeSpray()) this.showToast('❄️ 急冻凝结 · 全新脆皮已就绪');
+    }, 'freeze-spray');
+    this.recoat.title = '急冻厚壳：瞬间凝结全新脆皮';
     toggles.append(this.recoat);
     row.append(bar, toggles);
     const shelf = document.createElement('div');
@@ -129,14 +139,26 @@ export class HudView {
       });
     }
     const flavors = shellPicker(engine, true);
-    this.updates.push(flavors.sync);
-    this.bottom.append(this.hint, flavors.row, row, shelf);
+    const stamp = segmentedPicker('印章图案', 'stamp-picker glass', stampPatterns,
+      () => engine.stampPattern, id => engine.setStampPattern(id));
+    const options = document.createElement('div');
+    options.className = 'tool-options';
+    options.append(flavors.row, stamp.row);
+    this.updates.push(() => {
+      flavors.sync();
+      stamp.sync();
+      stamp.row.hidden = engine.tool !== 'stamp' || engine.isSlimeFluidMode();
+      options.hidden = flavors.row.hidden && stamp.row.hidden;
+    });
+    this.bottom.append(this.hint, options, row, shelf);
 
     const { bus } = engine;
     bus.on('mode:changed', this.syncMode);
     bus.on('toy:changed', this.syncTools);
     bus.on('diy:updated', this.syncTools);
     bus.on('tool:changed', this.syncTools);
+    bus.on('stamp:changed', stamp.sync);
+    bus.on('settings:changed', this.syncAmbient);
     bus.on('progress:coins', this.syncWallet);
     bus.on('progress:coins', this.syncBadge);
     bus.on('shop:unlocked', this.syncCollection);
@@ -144,6 +166,8 @@ export class HudView {
     bus.on('daily:claimed', this.syncBadge);
     bus.on('tutorial:updated', this.syncHint);
     bus.on('squish:impulse', this.dismissHint);
+    bus.on('tool:spoon_hit', this.dismissHint);
+    bus.on('tool:stamp_press', this.dismissHint);
     bus.on('shell:crack', this.dismissHint);
     bus.on('progress:zen', this.syncWallet);
     bus.on('progress:level_up', ({ zenLevel, bonusCoins }) =>
@@ -195,11 +219,31 @@ export class HudView {
     this.bottom.classList.toggle('is-hidden', craft);
     pressed(this.craft, craft);
     this.syncHint();
-    if (!craft) this.syncTools();
+    this.syncTools();
   };
 
   private syncShell = () => {
-    this.recoat.hidden = !this.engine.recipe.shellEnabled || this.engine.shell.getShatteredRatio() <= 0;
+    this.recoat.hidden = this.engine.isSlimeFluidMode();
+    this.recoat.classList.toggle('is-ready', this.engine.recipe.shellEnabled && this.engine.shell.getShatteredRatio() > 0);
+  };
+
+  private cycleAmbient() {
+    const current = ambientPresets.findIndex(([id]) => id === this.engine.settings.ambientPreset);
+    const [next] = ambientPresets[(current + 1) % ambientPresets.length];
+    this.engine.updateSettings({ ambientPreset: next });
+    this.showToast({
+      rain: '🌧️ 环境白噪音：窗外细雨', cafe_hearth: '🔥 环境白噪音：温暖壁炉', off: '🔇 已关闭环境白噪音',
+    }[next]);
+  }
+
+  private syncAmbient = () => {
+    const preset = this.engine.settings.ambientPreset;
+    const [, label] = ambientPresets.find(([id]) => id === preset)!;
+    const [icon, name] = label.split(' ');
+    this.ambient.textContent = icon;
+    this.ambient.title = '切换环境白噪音 · 当前' + name;
+    this.ambient.setAttribute('aria-label', this.ambient.title);
+    pressed(this.ambient, preset !== 'off');
   };
 
   private syncTools = () => {
@@ -233,6 +277,7 @@ export class HudView {
 
   syncAll(): void {
     this.syncMode();
+    this.syncAmbient();
     this.syncWallet();
     this.syncBadge();
     this.order.reset();

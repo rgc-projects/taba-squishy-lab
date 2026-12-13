@@ -8,7 +8,7 @@ import { FixedStepAccumulator } from './FixedStepAccumulator';
 import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
 import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
-import { migrateSaveData } from './SaveData';
+import { migrateSaveData, normalizeAmbientVolume } from './SaveData';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
 import { CustomerOrderSystem } from './systems/CustomerOrderSystem';
@@ -17,7 +17,7 @@ import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
   CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
-  SaveDataV3, ShowcaseCreation, ToyId, TutorialFlags, UnlockCategory, Vec3,
+  SaveDataV3, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, Vec3,
 } from './types';
 
 export { DEFAULT_SETTINGS };
@@ -49,6 +49,7 @@ export class GameEngine {
   recipe = defaultRecipe('taba_paw');
   settings = { ...DEFAULT_SETTINGS };
   tool: InteractionTool = this.settings.defaultTool;
+  stampPattern: StampPatternId = 'paw';
   telemetry = idleTelemetry();
   paused = false;
   private sandbox: boolean;
@@ -116,6 +117,7 @@ export class GameEngine {
 
   private replaceRecipe(recipe: DiyRecipe): void {
     this.currentToySquishSec = 0;
+    this.workshop.resetPourVisual();
     this.recipe = recipe;
     this.shell.bounds = this.getCurrentToy().bounds;
     const mesh = ellipsoid(this.getCurrentToy().bounds);
@@ -190,8 +192,18 @@ export class GameEngine {
 
   recoatShell(): void {
     this.recipe = { ...this.recipe, shellEnabled: true };
-    this.shell.configure(true, SHELL_BY_ID[this.recipe.shellStyle], this.bus);
+    this.shell.reset(SHELL_BY_ID[this.recipe.shellStyle], this.bus);
     this.publishRecipe();
+  }
+
+  triggerFreezeSpray(): boolean {
+    if (this.isSlimeFluidMode()) return false;
+    if (!this.recipe.shellEnabled) this.workshop.detach();
+    this.recoatShell();
+    const { styleId, color } = this.shell;
+    this.bus.emit('tool:freeze_spray', { styleId, color });
+    this.bus.emit('craft:glaze_coat', { styleId, freezeSpray: true });
+    return true;
   }
 
   enterCraftMode(): void {
@@ -205,6 +217,9 @@ export class GameEngine {
   }
 
   setCraftStep(step: CraftStep): void { this.workshop.setCraftStep(step); }
+  beginCraftPour(): void { this.workshop.beginPour(this.recipe.paletteId); }
+  endCraftPour(): void { this.workshop.endPour(this.recipe.paletteId); }
+  setCraftBagSeal(progress: number): void { this.workshop.setBagSealProgress(progress); }
 
   completeCraftToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation | null {
     return this.workshop.complete(this.recipe, name, thumbnail);
@@ -231,9 +246,15 @@ export class GameEngine {
     this.bus.emit('tool:changed', { tool });
   }
 
+  setStampPattern(pattern: StampPatternId): void {
+    this.stampPattern = pattern;
+    this.bus.emit('stamp:changed', { pattern });
+  }
+
   updateSettings(patch: Partial<GameSettings>): void {
     const previous = this.settings.visualProfile;
     this.settings = { ...this.settings, ...patch };
+    this.settings.ambientVolume = normalizeAmbientVolume(this.settings.ambientVolume);
     if (!this.economy.canUse('theme', this.settings.visualProfile, this.sandboxMode)) {
       this.settings.visualProfile = this.economy.isUnlocked('theme', previous) ? previous : DEFAULT_SETTINGS.visualProfile;
     }
@@ -249,7 +270,24 @@ export class GameEngine {
       audioProfile: this.getCurrentToy().audioProfile, shellIntact: this.shell.getIntactRatio() };
   }
 
-  private tap(pos: Vec3, pressure: number) {
+  private tagContact(f: FingerContact): void {
+    f.tool = this.tool === 'spoon' || this.tool === 'stamp' ? this.tool : f.mode;
+    f.stampPattern = this.stampPattern;
+  }
+
+  private tap(pos: Vec3, pressure: number, tool?: FingerContact['tool']) {
+    const audioProfile = this.getCurrentToy().audioProfile;
+    if (tool === 'spoon') {
+      const onShell = this.shell.tapIntact(pos, pressure * 1.35, this.bus);
+      const onSlime = !onShell && this.isSlimeFluidMode();
+      if (!onShell && !onSlime) this.sculpt.jiggleImpulse(pos, Math.min(1, .55 + pressure * .4));
+      this.bus.emit('tool:spoon_hit', { pos: { ...pos }, intensity: pressure, onShell, onSlime, audioProfile });
+      return;
+    }
+    if (tool === 'stamp' && !this.isSlimeFluidMode()) {
+      this.bus.emit('tool:stamp_press', { pos: { ...pos }, pattern: this.stampPattern, intensity: pressure, audioProfile });
+      return;
+    }
     const tap = this.shell.tapSurface(pos, pressure, this.bus);
     this.bus.emit('squish:impulse', { ...this.sound(pos), ...tap });
   }
@@ -264,13 +302,14 @@ export class GameEngine {
     pressure = .9, radius = .62): void {
     if (this.tool === 'orbit' || this.contacts.size >= 5 || this.contacts.has(id)) return;
     if (!finite(pos) || !finite(pushDir) || !Number.isFinite(pressure) || !Number.isFinite(radius)) return;
-    const f = { id, mode, pos: { ...pos }, pushDir: { ...pushDir }, vel: { x: 0, y: 0, z: 0 },
+    const f: FingerContact = { id, mode, pos: { ...pos }, pushDir: { ...pushDir }, vel: { x: 0, y: 0, z: 0 },
       radius: limit(radius, .04, 2), pressure: limit(pressure) };
+    this.tagContact(f);
     this.contacts.set(id, f);
     this.fingers = Array.from(this.contacts.values());
     if (mode === 'stretch') this.startPull(f);
     if (this.contacts.size === 1 && !this.sandboxMode) this.workshop.recordSquish();
-    this.tap(pos, f.pressure);
+    this.tap(pos, f.pressure, f.tool);
   }
 
   moveFingerContact(id: number, pos: Vec3, pushDir: Vec3, vel: Vec3, pressure = .9,
@@ -286,6 +325,7 @@ export class GameEngine {
         this.pulls.delete(id);
       }
     }
+    this.tagContact(f);
     f.pos = { ...pos };
     f.pushDir = { ...pushDir };
     f.vel = { ...vel };
@@ -334,7 +374,14 @@ export class GameEngine {
   }
 
   stepFixed(dt = this.accumulator.fixedDt): void {
+    this.step(dt);
+  }
+
+  step(dt: number): void {
     this.timeSec += dt;
+    if (this.workshop.stepPour(dt, this.recipe.paletteId)) {
+      this.sculpt.jiggleImpulse({ x: 0, y: .7, z: 0 }, .42);
+    }
     const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
     const fingers = this.fingers;
     this.shell.stepShards(dt);

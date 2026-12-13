@@ -22,6 +22,10 @@ function num(value: unknown, fallback = 0, min = 0, max = 1e9): number {
     ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
+export function normalizeAmbientVolume(value: unknown): number {
+  return num(value, DEFAULT_SETTINGS.ambientVolume, 0, 1);
+}
+
 function bool(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
@@ -124,10 +128,13 @@ function sanitize(raw: Fields): SaveDataV3 {
     settings: {
       masterVolume: num(settings.masterVolume, defaults.masterVolume, 0, 1),
       asmrVolume: num(settings.asmrVolume, defaults.asmrVolume, 0, 1),
+      ambientPreset: choice(settings.ambientPreset, ['off', 'rain', 'cafe_hearth'] as const, defaults.ambientPreset),
+      ambientVolume: normalizeAmbientVolume(settings.ambientVolume),
       hapticsEnabled: bool(settings.hapticsEnabled, defaults.hapticsEnabled),
       visualProfile,
       highQuality: bool(settings.highQuality, defaults.highQuality),
-      defaultTool: choice(settings.defaultTool, ['knead', 'pinch', 'stretch', 'orbit'] as const, defaults.defaultTool),
+      defaultTool: choice(settings.defaultTool,
+        ['knead', 'pinch', 'stretch', 'spoon', 'stamp', 'orbit'] as const, defaults.defaultTool),
     },
   };
 }

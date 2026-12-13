@@ -97,8 +97,30 @@
     linear-gradient(170deg, var(--back) 38%, var(--table) 39%);
 }
 .preferences { padding: 8px 16px; }
-.preferences label { display: flex; gap: 12px; align-items: center; min-height: 42px; }
-.preferences label + label { border-top: 1px solid var(--line); }
+.preferences > * { display: flex; gap: 12px; align-items: center; min-height: 42px; }
+.preferences > * + * { border-top: 1px solid var(--line); }
+.ambient-setting { flex-wrap: wrap; padding-block: 6px; }
+.ambient-presets {
+  display: flex;
+  margin-left: auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+}
+.ambient-presets button {
+  min-height: 32px;
+  padding: 4px 10px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-sub);
+}
+.ambient-presets [aria-pressed=true] {
+  color: var(--accent);
+  background: var(--bg-glass-strong);
+  border-color: var(--border-glass);
+  box-shadow: 0 2px 5px #86476824;
+}
 .preferences output { min-width: 40px; text-align: right; color: var(--accent); }
 .preferences input, .preferences select { margin-left: auto; }
 .preferences select { padding: 4px 10px; }
@@ -134,7 +156,8 @@
   .creation-grid, .catalog-grid, .metrics, .themes { gap: 7px; }
   .modal-body article { padding: 8px; }
   .recipe-tags { gap: 3px; }
-  .preferences label { font-size: 13px; gap: 5px; }
+  .preferences > * { font-size: 13px; gap: 5px; }
+  .ambient-presets button { padding-inline: 6px; font-size: 12px; }
   .preferences input[type=range] { width: 44%; }
   .themes button, .save-tools button { font-size: 12px; padding-inline: 5px; }
   .orders li { gap: 8px; }

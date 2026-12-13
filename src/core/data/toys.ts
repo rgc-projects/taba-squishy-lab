@@ -187,6 +187,7 @@ export function resolveShellStyle(toyId: ToyId, value: unknown) {
 
 export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: .82, asmrVolume: .9, hapticsEnabled: true,
+  ambientPreset: 'off', ambientVolume: .36,
   visualProfile: 'cream_atelier', highQuality: true, defaultTool: 'knead',
 };
 

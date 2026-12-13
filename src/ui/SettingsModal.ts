@@ -2,7 +2,7 @@ import type { GameEngine } from '../core/GameEngine';
 import type { InteractionTool } from '../core/types';
 import { encodeSaveCode } from '../platform/ProgressStore';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
-import { button, pressed, sheet, shopLock, tools } from './controls';
+import { ambientPresets, button, pressed, segmentedPicker, sheet, shopLock, tools } from './controls';
 
 interface Actions {
   onLocked(): void;
@@ -74,24 +74,30 @@ export class SettingsModal {
     }
   }
 
+  private volumeControl(key: 'masterVolume' | 'asmrVolume' | 'ambientVolume', name: string) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'range', name: key, min: '0', max: '1', step: '0.01' });
+    const value = document.createElement('output');
+    input.oninput = () => this.engine.updateSettings({ [key]: input.valueAsNumber });
+    this.fields.push(() => {
+      input.valueAsNumber = this.engine.settings[key];
+      value.value = Math.round(input.valueAsNumber * 100) + '%';
+    });
+    label.append(name, input, value);
+    return label;
+  }
+
   private buildControls() {
     const controls = this.section('声音与操作', 'preferences');
-    for (const [key, name] of [['masterVolume', '主音量'], ['asmrVolume', 'ASMR 音量']] as const) {
-      const label = document.createElement('label');
-      label.textContent = name;
-      const input = document.createElement('input');
-      input.type = 'range';
-      input.max = '1';
-      input.step = '0.01';
-      const value = document.createElement('output');
-      input.oninput = () => this.engine.updateSettings({ [key]: input.valueAsNumber });
-      this.fields.push(() => {
-        input.valueAsNumber = this.engine.settings[key];
-        value.value = Math.round(input.valueAsNumber * 100) + '%';
-      });
-      label.append(input, value);
-      controls.append(label);
-    }
+    const ambient = segmentedPicker('环境白噪音', 'ambient-presets', ambientPresets,
+      () => this.engine.settings.ambientPreset, ambientPreset => this.engine.updateSettings({ ambientPreset }));
+    const group = document.createElement('div');
+    group.className = 'ambient-setting';
+    group.append('环境白噪音', ambient.row);
+    this.fields.push(ambient.sync);
+    controls.append(this.volumeControl('masterVolume', '主音量'), this.volumeControl('asmrVolume', 'ASMR 音量'),
+      group, this.volumeControl('ambientVolume', '氛围音量'));
     for (const [key, name] of [['hapticsEnabled', '触感反馈'], ['highQuality', '高画质 WebGL']] as const) {
       const label = document.createElement('label');
       label.textContent = name;

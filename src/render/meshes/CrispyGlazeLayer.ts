@@ -17,6 +17,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
   const sources: number[] = [], rest: number[] = [], layer: number[] = [];
   const vertices = new Map<number, number>(), edges = new Map<number, number>();
   const point = new T.Vector3(), center = new T.Vector3(0, centerY, 0), dir = new T.Vector3();
+  let heightMax = 0;
 
   function vertex(source: number, id: number, wall = false, height = 1) {
     const key = (id * 3 + (wall ? 1 + height : 0)) * vertexCount + source;
@@ -28,6 +29,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
     point.fromArray(restPositions, 3 * source);
     rest.push(point.x, point.y, point.z);
     if (!wall) {
+      heightMax = Math.max(heightMax, point.y);
       plates[id].x += point.x;
       plates[id].z += point.z;
       plates[id].count++;
@@ -91,7 +93,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
   }
   const Index = sources.length > 65535 ? Uint32Array : Uint16Array;
   geometry.setIndex(new T.BufferAttribute(new Index(capacity), 1).setUsage(T.DynamicDrawUsage));
-  return { geometry, sources, plates };
+  return { geometry, sources, plates, heightMax };
 }
 
 const varyings = `
@@ -116,6 +118,7 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
     shader.fragmentShader = varyings + `
       uniform vec3 uRimColor, uCrackColor, uCreviceColor, uFleckColor;
       uniform float uHasFlecks, uTranslucent;
+      uniform float uCoatProgress, uCoatHeight, uFrostRim;
       float shellFlecks(vec3 p) {
         vec3 cell = fract(floor(p) * vec3(.1031, .11369, .13787));
         cell += dot(cell, cell.yzx + 19.19);
@@ -158,6 +161,14 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         vec3 cut = mix(diffuse * .48 + uRimColor * .33, uCreviceColor, vPlate.z);
         outgoingLight = mix(outgoingLight, cut, vPlate.y * .9);
         diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, shadow), max(rim, vPlate.y * .85)));
+        if (uCoatProgress < .999) {
+          float drip = .055 * sin(vRest.x * 11. + vRest.z * 3.) + .042 * cos(vRest.z * 9.5 - vRest.x * 4.);
+          float frontier = mix(uCoatHeight + .18, -.16, uCoatProgress) + drip;
+          if (vRest.y < frontier) discard;
+          float rimBand = exp(-max(0., vRest.y - frontier) * 28.);
+          vec3 coatGlow = mix(uRimColor * 1.45 + vec3(.35), vec3(.66, .92, 1.15), uFrostRim);
+          outgoingLight += coatGlow * rimBand * (1. - uCoatProgress * .45);
+        }
         #include <opaque_fragment>
       `);
   };
@@ -171,6 +182,7 @@ export class CrispyGlazeLayer {
     uCreviceColor: { value: new T.Color() },
     uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
     uTranslucent: { value: 0 },
+    uCoatProgress: { value: 1 }, uCoatHeight: { value: 1.5 }, uFrostRim: { value: 0 },
     uSink: { value: new Float32Array(PLATE_DIRS.length) },
     uStress: { value: new Float32Array(PLATE_DIRS.length) },
   };
@@ -181,9 +193,11 @@ export class CrispyGlazeLayer {
   private mask = -1;
   private buckledMask = -1;
   private style?: ShellStyleDef;
+  private coatTime = 1;
 
   constructor(private data: Coatable, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
     this.surface = buildPlates(data, centerY);
+    this.uniforms.uCoatHeight.value = this.surface.heightMax;
     this.shell = new T.Mesh(this.surface.geometry, coatingMaterial(this.uniforms));
     this.shell.renderOrder = 3;
     this.shell.frustumCulled = false;
@@ -258,7 +272,17 @@ export class CrispyGlazeLayer {
     return this.group.visible && g.drawRange.count ? g.attributes.position.array : undefined;
   }
 
-  update(sculpt: { pos: ArrayLike<number> }) {
+  startCoatAnimation(freezeSpray: boolean) {
+    this.coatTime = 0;
+    this.uniforms.uCoatProgress.value = 0;
+    this.uniforms.uFrostRim.value = Number(freezeSpray);
+  }
+
+  update(sculpt: { pos: ArrayLike<number> }, dt = 0) {
+    if (this.coatTime < 1) {
+      this.coatTime = Math.min(1, this.coatTime + dt / .72);
+      this.uniforms.uCoatProgress.value = 1 - (1 - this.coatTime) ** 3;
+    }
     this.group.visible = this.system.enabled;
     if (!this.group.visible) return;
     this.updatePlates();

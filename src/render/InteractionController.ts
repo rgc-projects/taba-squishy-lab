@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { GameEngine } from '../core/GameEngine';
 import type { FingerContact } from '../core/types';
+import type { ToolPose } from './meshes/MacroToolProp';
 
 export const MAX_TOUCH_RINGS = 6;
 const up = new T.Vector3(0,1,0);
@@ -48,6 +49,7 @@ function halo() {
 
 export class InteractionController {
   private readonly drags = new Map<number, Drag>();
+  private hoverHit: { point: T.Vector3; normal: T.Vector3 } | null = null;
   private readonly ray = new T.Raycaster();
   private readonly ndc = new T.Vector2();
   private readonly rings = Array.from({ length: MAX_TOUCH_RINGS }, halo);
@@ -68,6 +70,7 @@ export class InteractionController {
     const options = { signal: this.abort.signal };
     canvas.addEventListener('pointerdown', this.down, options);
     canvas.addEventListener('pointermove', this.move, options);
+    canvas.addEventListener('pointerleave', () => { this.hoverHit = null; }, options);
     canvas.addEventListener('pointerup', this.end, options);
     canvas.addEventListener('pointercancel', this.end, options);
     canvas.addEventListener('lostpointercapture', this.end, options);
@@ -109,18 +112,37 @@ export class InteractionController {
     return e.pointerType === 'mouse' ? .86 : Math.min(1, .38 + .78 * (e.pressure || .5));
   }
 
+  private get macro() { return this.engine.tool === 'spoon' || this.engine.tool === 'stamp'; }
+
+  private pick(e: PointerEvent) {
+    this.aim(e);
+    const hit = this.ray.intersectObject(this.surface(),false)[0];
+    if (!hit) return null;
+    const normal = (hit.normal ?? hit.face?.normal ?? up).clone().transformDirection(hit.object.matrixWorld);
+    return { point: hit.point, normal };
+  }
+
+  getToolPose(): ToolPose | null {
+    if (!this.macro) return null;
+    for (const d of this.drags.values()) {
+      if (d.mode !== 'orbit') return { pos: d.target, normal: d.normal, active: true, pressing: true, pressure: d.pressure };
+    }
+    const hit = this.hoverHit;
+    return hit && { pos: hit.point, normal: hit.normal, active: true, pressing: false, pressure: 0 };
+  }
+
   private down = (e: PointerEvent) => {
     if (this.drags.size >= 5 || this.drags.has(e.pointerId)) return;
     this.unlock();
-    this.aim(e);
     const tool = this.engine.tool;
-    const hit = tool === 'orbit' || e.button === 2 ? undefined : this.ray.intersectObject(this.surface(),false)[0];
+    const hit = tool === 'orbit' || e.button === 2 ? null : this.pick(e);
+    if (this.macro) this.hoverHit = hit;
     const point = hit?.point ?? new T.Vector3();
     const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
     const pinch = tool === 'pinch' || (tool === 'knead' && e.shiftKey);
     const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
       ? this.camera.getWorldDirection(new T.Vector3()) : up;
-    const normal = (hit?.normal ?? hit?.face?.normal ?? up).clone().normalize();
+    const normal = hit?.normal ?? up.clone();
     const drag: Drag = {
       id: e.pointerId, mode, pinch, point, target: point.clone(), normal,
       plane: new T.Plane().setFromNormalAndCoplanarPoint(planeAxis,point),
@@ -133,6 +155,15 @@ export class InteractionController {
 
   private move = (e: PointerEvent) => {
     const drag = this.drags.get(e.pointerId);
+    if (this.macro && drag?.mode !== 'orbit') {
+      const hit = this.hoverHit = this.pick(e);
+      if (drag && hit) {
+        drag.target.copy(hit.point);
+        drag.normal.copy(hit.normal);
+        drag.pressure = this.pressure(e);
+        return;
+      }
+    }
     if (!drag) return;
     if (drag.mode === 'orbit') {
       this.targetYaw -= (e.clientX - drag.x) * .008;
@@ -172,6 +203,7 @@ export class InteractionController {
   }
 
   private end = (e: PointerEvent) => {
+    if (e.type === 'pointercancel' || e.pointerType === 'touch') this.hoverHit = null;
     const drag = this.drags.get(e.pointerId);
     if (!drag) return;
     this.drags.delete(e.pointerId);
@@ -181,6 +213,7 @@ export class InteractionController {
   };
 
   cancel = () => {
+    this.hoverHit = null;
     for (const id of this.drags.keys()) {
       if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
     }
@@ -195,7 +228,7 @@ export class InteractionController {
     for (const d of this.drags.values()) {
       if (d.mode === 'orbit') continue;
       const old = d.point.clone();
-      d.point.lerp(d.target, d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
+      d.point.lerp(d.target, this.macro || d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
       const velocity = d.point.clone().sub(old).divideScalar(Math.max(.001,dt)).clampLength(0,8);
       this.contact(d, velocity, false);
     }

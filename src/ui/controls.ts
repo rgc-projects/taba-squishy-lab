@@ -3,8 +3,12 @@ import type { GameEngine } from '../core/GameEngine';
 import type { ToyDefinition, UnlockCategory } from '../core/types';
 
 export const tools = [
-  ['knead', '👆 揉捏'], ['pinch', '🤏 双指捏'], ['stretch', '🧲 拉扯'], ['orbit', '🔄 环视'],
+  ['knead', '👆 揉捏'], ['pinch', '🤏 双指捏'], ['stretch', '🧲 拉扯'],
+  ['spoon', '🥄 甜品勺'], ['stamp', '🐾 压印章'], ['orbit', '🔄 环视'],
 ] as const;
+
+export const stampPatterns = [['paw', '🐾 猫爪'], ['heart', '💗 爱心'], ['star', '⭐ 星星']] as const;
+export const ambientPresets = [['off', '🔇 关闭'], ['rain', '🌧️ 细雨'], ['cafe_hearth', '🔥 壁炉']] as const;
 
 export function button(label: string, action: () => void, className = '') {
   const element = document.createElement('button');
@@ -18,6 +22,21 @@ export function button(label: string, action: () => void, className = '') {
 export function pressed(element: HTMLElement, active: boolean) {
   const value = String(active);
   if (element.getAttribute('aria-pressed') !== value) element.setAttribute('aria-pressed', value);
+}
+
+export function segmentedPicker<Id extends string>(label: string, className: string,
+  options: readonly (readonly [Id, string])[], selected: () => Id, choose: (id: Id) => void) {
+  const row = document.createElement('div');
+  row.className = className;
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', label);
+  const chips = options.map(([id, name]) => {
+    const chip = button(name, () => choose(id));
+    row.append(chip);
+    return { id, chip };
+  });
+  const sync = () => chips.forEach(({ id, chip }) => pressed(chip, selected() === id));
+  return { row, sync };
 }
 
 // Keep the control focusable while locked so keyboard and touch take the same shop route.

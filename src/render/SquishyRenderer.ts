@@ -6,6 +6,7 @@ import { StudioStage } from './StudioStage';
 import { SquishyMaterialLibrary, applyToyMaterial } from './materials/SquishyMaterialLibrary';
 import { CrispyGlazeLayer } from './meshes/CrispyGlazeLayer';
 import { IridescentBagMesh } from './meshes/IridescentBagMesh';
+import { MacroToolProp } from './meshes/MacroToolProp';
 import { SlimePoolRenderer } from './meshes/SlimePoolRenderer';
 import {
   createDefaultBearFaceTexture, createDefaultBunnyFaceTexture, createSculptedToy, type SculptedToyMeshData,
@@ -49,6 +50,7 @@ export class SquishyRenderer {
   private readonly stage: StudioStage;
   private readonly library = new SquishyMaterialLibrary();
   private readonly bag = new IridescentBagMesh();
+  private readonly toolProp = new MacroToolProp();
   private readonly pool: SlimePoolRenderer;
   private readonly vfx: VfxBurstSystem;
   private readonly input: InteractionController;
@@ -76,7 +78,8 @@ export class SquishyRenderer {
     host.appendChild(renderer.domElement);
     this.stage = new StudioStage(this.scene, renderer, VISUAL_PROFILES[engine.settings.visualProfile]);
     this.pool = new SlimePoolRenderer(engine);
-    this.scene.add(this.pool.group, this.pool.bubbles, this.bag.mesh);
+    this.toolProp.setPattern(engine.stampPattern);
+    this.scene.add(this.pool.group, this.pool.bubbles, this.bag.mesh, this.toolProp.group);
     // The burst system owns shatter, pop, sprinkle and completion subscriptions.
     this.vfx = new VfxBurstSystem(this.scene, engine);
     this.input = new InteractionController(renderer.domElement, this.camera, this.scene, engine,
@@ -88,15 +91,27 @@ export class SquishyRenderer {
       bus.on('profile:changed', e => this.stage.applyProfile(VISUAL_PROFILES[e.profile])),
       bus.on('settings:changed', () => this.resize()),
       bus.on('tool:changed', this.input.cancel),
-      bus.on('mode:changed', this.input.cancel),
+      bus.on('stamp:changed', e => this.toolProp.setPattern(e.pattern)),
+      bus.on('mode:changed', () => {
+        this.input.cancel();
+        this.setPourTarget(null);
+        this.bag.resetSealSweep();
+      }),
       bus.on('bag:crinkle', e => { this.crinkle = Math.max(this.crinkle, e.intensity); }),
-      bus.on('craft:pour_fx', () => {
-        const lib = this.toy ? this.library : this.pool.library;
-        lib.uniforms.uPourProgress.value = 0;
+      bus.on('craft:bag_seal', e => this.bag.setSealSweep(e.progress, e.sealed)),
+      bus.on('craft:glaze_coat', e => this.ensureGlaze().startCoatAnimation(e.freezeSpray)),
+      bus.on('craft:pour_fx', () => (this.toy ? this.library : this.pool.library).startAutoPour()),
+      bus.on('craft:pour_state', ({ active, completed, progress }) => {
+        this.setPourTarget(!completed && (active || progress < .999) ? progress : null);
       }),
     ];
     this.rebuild();
     this.resize();
+  }
+
+  private setPourTarget(progress: number | null) {
+    this.library.setPourTarget(progress);
+    this.pool.library.setPourTarget(progress);
   }
 
   private releaseToy() {
@@ -114,7 +129,7 @@ export class SquishyRenderer {
     this.bag.reset();
     this.crinkle = 0;
     this.palette = '';
-    this.library.uniforms.uPourProgress.value = this.pool.library.uniforms.uPourProgress.value = 1;
+    this.setPourTarget(null);
     const toy = this.engine.getCurrentToy();
     if (!this.engine.isSlimeFluidMode()) {
       const data = this.data = createSculptedToy(toy, this.engine.getMaterialPreset());
@@ -150,15 +165,20 @@ export class SquishyRenderer {
       this.applySurface();
       this.vfx.addins.configure(recipe.addin, this.data, recipe.toyId);
     }
-    const style = SHELL_BY_ID[recipe.shellStyle];
-    if (recipe.shellEnabled && !this.glaze) {
+    if (recipe.shellEnabled) this.ensureGlaze();
+    if (this.glaze) this.glaze.group.visible = recipe.shellEnabled;
+  }
+
+  private ensureGlaze() {
+    const style = SHELL_BY_ID[this.engine.recipe.shellStyle];
+    if (!this.glaze) {
       this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
         this.engine.getCurrentToy().bounds.y + .03, style);
       this.scene.add(this.glaze.group);
     } else {
       this.glaze?.setStyle(style);
     }
-    if (this.glaze) this.glaze.group.visible = recipe.shellEnabled;
+    return this.glaze;
   }
 
   private applySurface() {
@@ -224,7 +244,8 @@ export class SquishyRenderer {
       this.library.update(this.time,dt,bounds.maxY);
     }
     const surface = this.data ? sculpt : this.pool.sheet;
-    this.glaze?.update(surface);
+    this.glaze?.update(surface, dt);
+    this.toolProp.update(this.engine.tool, this.input.getToolPose(), dt);
     this.vfx.update(this.time,dt);
     if (this.bag.mesh.visible) {
       this.bag.update(surface,bounds,this.engine.getActiveFingers(),this.crinkle,this.time,
@@ -280,10 +301,10 @@ export class SquishyRenderer {
     camera.position.set(0,0,distance).applyQuaternion(camera.quaternion).add(center);
     camera.fov = 39;
     camera.updateProjectionMatrix();
-    const hidden = this.scene.children.filter(obj => obj.visible && obj.renderOrder === 12);
+    const hidden = this.scene.children.filter(obj => obj.visible &&
+      (obj.renderOrder === 12 || obj === this.toolProp.group || obj === this.vfx.bursts.group));
     try {
-      this.vfx.bursts.group.visible = false;
-      for (const ring of hidden) ring.visible = false;
+      for (const obj of hidden) obj.visible = false;
       renderer.setViewport(0,0,side,side);
       renderer.render(this.scene,camera);
       const src = renderer.domElement, size = Math.min(src.width,src.height);
@@ -291,8 +312,7 @@ export class SquishyRenderer {
       return canvas.toDataURL('image/jpeg',.81);
     } catch { return null; }
     finally {
-      for (const ring of hidden) ring.visible = true;
-      this.vfx.bursts.group.visible = true;
+      for (const obj of hidden) obj.visible = true;
       renderer.setViewport(view);
       renderer.render(this.scene,this.camera);
     }
@@ -303,6 +323,7 @@ export class SquishyRenderer {
     this.disposed = true;
     for (const off of this.off) off();
     this.input.dispose();
+    this.toolProp.dispose();
     this.releaseToy();
     this.stage.dispose();
     this.bag.dispose();
