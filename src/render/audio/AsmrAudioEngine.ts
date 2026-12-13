@@ -3,6 +3,7 @@ import type { AmbientPresetId, GameSettings } from '../../core/types';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
 import { AmbientBedLayer } from './AmbientBedLayer';
 import { AudioBank } from './AudioBank';
+import { bindAudioTiers, initialBanks, type AudioSelection } from './AudioTiers';
 import { ContinuousLayer } from './ContinuousLayer';
 import { MasterChain } from './MasterChain';
 import { materials, unit } from './MaterialProfiles';
@@ -34,6 +35,7 @@ export class AsmrAudioEngine {
   private ambience: [AmbientPresetId, number, number] = ['off', 1, .36];
   private highQuality = true;
   private disposed = false;
+  private suspended = false;
   private nextContact = 0;
   private nextRelease = 0;
   private nextPop = 0;
@@ -43,7 +45,7 @@ export class AsmrAudioEngine {
   private motion = 0;
   private lastCrinkle = 0;
 
-  constructor(bus: EventBus, private readonly platform: PlatformBridge) {
+  constructor(bus: EventBus, private readonly platform: PlatformBridge, { observeVisibility = true } = {}) {
     const output = () => this.volume ? this.graph : undefined;
     const shell = this.shell = new ShellFoley(platform, output);
     const workshop = new WorkshopFoley(platform, output);
@@ -51,6 +53,7 @@ export class AsmrAudioEngine {
     let coat = 0;
     const complete = () => { if (!cinema) workshop.complete(); };
     this.off = [
+      ...bindAudioTiers(bus, () => this.graph?.bank),
       bus.on('cinema:changed', ({ enabled }) => { cinema = enabled; }),
       bus.on('settings:changed', e => this.applySettings(e.settings)),
       bus.on('toy:changed', () => { coat++; this.silence(); }),
@@ -101,13 +104,11 @@ export class AsmrAudioEngine {
       bus.on('order:completed', complete),
       bus.on('customer:delivered', complete),
     ];
-    if (typeof document !== 'undefined') {
+    if (observeVisibility && typeof document !== 'undefined') {
       const doc = document;
       const visibility = () => {
-        const ctx = this.graph?.ctx;
-        if (!ctx || ctx.state === 'closed') return;
-        const hidden = doc.hidden || doc.visibilityState === 'hidden';
-        void (hidden ? ctx.suspend() : ctx.resume()).catch(() => {});
+        if (doc.hidden || doc.visibilityState === 'hidden') void this.suspend();
+        else void this.resume();
       };
       doc.addEventListener('visibilitychange', visibility);
       this.off.push(() => doc.removeEventListener('visibilitychange', visibility));
@@ -125,8 +126,21 @@ export class AsmrAudioEngine {
     if (!this.volume) this.silence();
   }
 
-  async unlock(): Promise<void> {
-    if (this.disposed || typeof window === 'undefined') return;
+  async suspend(): Promise<void> {
+    this.suspended = true;
+    this.silence();
+    const ctx = this.graph?.ctx;
+    if (ctx && ctx.state !== 'closed') await ctx.suspend().catch(() => {});
+  }
+
+  async resume(): Promise<void> {
+    this.suspended = false;
+    const ctx = this.graph?.ctx;
+    if (ctx && ctx.state !== 'closed') await ctx.resume().catch(() => {});
+  }
+
+  async unlock(initial: AudioSelection = {}): Promise<void> {
+    if (this.disposed || this.suspended || typeof window === 'undefined') return;
     if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
     if (!this.graph) {
       const Context = window.AudioContext ??
@@ -141,7 +155,7 @@ export class AsmrAudioEngine {
     if (ctx.state !== 'running') {
       try { await ctx.resume(); } catch { return; }
     }
-    if (!this.disposed) await bank.load();
+    if (!this.disposed && !this.suspended) await bank.ensure(initialBanks(initial));
   }
 
   private snap(x: number, intensity: number) {

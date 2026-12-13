@@ -23,7 +23,7 @@ function studio() {
     onLocked: vi.fn(), onSaveNow: vi.fn(), onResetSave: vi.fn(), onImportSave: vi.fn(),
   });
   const hud = new HudView(host, game, {
-    onToggleCraft: () => game.enterCraftMode(), onQuickSnapshot: vi.fn(), onOpenShowcase: vi.fn(),
+    onToggleCraft: () => game.enterCraftMode(), onQuickSnapshot: vi.fn(), onOpenShowcase: vi.fn(), onOpenShare: vi.fn(),
     onOpenSettings: () => settings.open(), onOpenShop: vi.fn(), onLocked: vi.fn(), onUserGesture: vi.fn(),
   });
   const drawer = new CraftWorkshopDrawer(host, game, {

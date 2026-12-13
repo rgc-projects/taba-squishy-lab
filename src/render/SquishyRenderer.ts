@@ -275,10 +275,18 @@ export class SquishyRenderer {
   }
 
   captureThumbnail(): string | null {
-    if (this.disposed) return null;
+    return this.captureSquare(240, 'image/jpeg');
+  }
+
+  captureStudioPhoto(size = 640): string | null {
+    return this.captureSquare(size, 'image/png');
+  }
+
+  private captureSquare(size: number, format: 'image/jpeg' | 'image/png'): string | null {
+    if (this.disposed || !Number.isInteger(size) || size <= 0) return null;
     const renderer = this.renderer, view = renderer.getViewport(new T.Vector4());
     const side = Math.min(view.z,view.w), canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 240;
+    canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx || !side) return null;
     const camera = this.camera.clone();
@@ -303,16 +311,24 @@ export class SquishyRenderer {
     camera.updateProjectionMatrix();
     const hidden = this.scene.children.filter(obj => obj.visible &&
       (obj.renderOrder === 12 || obj === this.toolProp.group || obj === this.vfx.bursts.group));
+    const src = renderer.domElement;
+    // Small displays need a larger drawing buffer for a true full-resolution photo.
+    const grow = format === 'image/png' && Math.min(src.width, src.height) < size;
+    const original = grow ? renderer.getSize(new T.Vector2()) : null;
+    const ratio = grow ? renderer.getPixelRatio() : 1;
     try {
       for (const obj of hidden) obj.visible = false;
-      renderer.setViewport(0,0,side,side);
+      if (grow) renderer.setDrawingBufferSize(size, size, 1);
+      else renderer.setViewport(0,0,side,side);
       renderer.render(this.scene,camera);
-      const src = renderer.domElement, size = Math.min(src.width,src.height);
-      ctx.drawImage(src,0,src.height-size,size,size,0,0,240,240);
-      return canvas.toDataURL('image/jpeg',.81);
+      const crop = Math.min(src.width,src.height);
+      if (format === 'image/png') ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src,0,src.height-crop,crop,crop,0,0,size,size);
+      return format === 'image/png' ? canvas.toDataURL(format) : canvas.toDataURL(format,.81);
     } catch { return null; }
     finally {
       for (const obj of hidden) obj.visible = true;
+      if (original) renderer.setDrawingBufferSize(original.x, original.y, ratio);
       renderer.setViewport(view);
       renderer.render(this.scene,this.camera);
     }

@@ -14,7 +14,8 @@ export class ShowcaseModal {
   private readonly codex = button('工坊图鉴', () => this.select('codex'));
   private tab: Tab = 'showcase';
 
-  constructor(parent: HTMLElement, private engine: GameEngine, private onLocked: () => void) {
+  constructor(parent: HTMLElement, private engine: GameEngine, private onLocked: () => void,
+    private onShare?: (item: ShowcaseCreation) => void, private onOpenRedeem?: () => void) {
     const { dialog, header, content } = sheet(parent, '作品展示架与工坊图鉴', 'showcase-sheet');
     this.dialog = dialog;
     this.content = content;
@@ -43,17 +44,22 @@ export class ShowcaseModal {
 
   private renderGallery() {
     const creations = this.engine.showcase;
+    const redeem = button('🎁 兑换好友口令', () => {
+      this.close();
+      this.onOpenRedeem?.();
+    }, 'gallery-redeem');
+    redeem.hidden = !this.onOpenRedeem;
     if (!creations.length) {
-      this.content.innerHTML = `
-        <section class="empty-shelf">
-          ${toyArt(this.engine.getCurrentToy())}
-          <h2>展示架还空着</h2>
-          <p>试试「收藏」手中的捏捏，或去工坊做一件新作品。</p>
-        </section>`;
-      this.content.querySelector('section')!.append(button('🧪 进入 DIY工坊', () => {
+      const shelf = document.createElement('section');
+      shelf.className = 'empty-shelf';
+      shelf.innerHTML = `${toyArt(this.engine.getCurrentToy())}
+        <h2>展示架还空着</h2>
+        <p>试试「收藏」手中的捏捏，或去工坊做一件新作品。</p>`;
+      shelf.append(button('🧪 进入 DIY工坊', () => {
         this.close();
         if (this.engine.mode !== 'craft') this.engine.enterCraftMode();
-      }, 'primary'));
+      }, 'primary'), redeem);
+      this.content.replaceChildren(shelf);
       return;
     }
     const grid = document.createElement('div');
@@ -61,7 +67,10 @@ export class ShowcaseModal {
     for (const creation of creations) grid.append(this.card(creation));
     const count = document.createElement('p');
     count.textContent = `已收藏 ${creations.length} / ${SHOWCASE_LIMIT} 件 · 满架后将替换最早的作品`;
-    this.content.replaceChildren(count, grid);
+    const bar = document.createElement('div');
+    bar.className = 'gallery-bar';
+    bar.append(count, redeem);
+    this.content.replaceChildren(bar, grid);
   }
 
   private card(item: ShowcaseCreation) {
@@ -125,13 +134,21 @@ export class ShowcaseModal {
       title.replaceWith(form);
       input.select();
     });
+    const postcard = button('💌 明信片', () => {
+      this.close();
+      this.onShare?.(item);
+    }, 'gallery-postcard');
     const remove = button('删除', () => {
       actions.replaceChildren(
         button('确认删除', () => this.engine.deleteShowcaseCreation(id), 'danger'),
-        button('取消', () => actions.replaceChildren(rename, remove)),
+        button('取消', restoreActions),
       );
     }, 'danger');
-    actions.append(rename, remove);
+    const restoreActions = () => {
+      actions.replaceChildren(rename, remove);
+      if (this.onShare) actions.prepend(postcard);
+    };
+    restoreActions();
     card.append(preview, title, tags, load, actions);
     return card;
   }

@@ -1,6 +1,6 @@
 import { SeededRng } from '@rgc/game-kit/core';
 import {
-  DEFAULT_SETTINGS, defaultRecipe, FINISH_BY_ID, GLAZE_BY_ID, resolveMaterial, resolvePhysics,
+  DEFAULT_SETTINGS, defaultRecipe, GLAZE_BY_ID, resolveMaterial, resolvePhysics,
   savedRecipe, SHELL_BY_ID, TOY_BY_ID,
 } from './data/toys';
 import { EventBus } from './EventBus';
@@ -12,12 +12,12 @@ import { migrateSaveData, normalizeAmbientVolume } from './SaveData';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
 import { CustomerOrderSystem } from './systems/CustomerOrderSystem';
-import { EconomySystem } from './systems/EconomySystem';
+import { EconomySystem, recipeKeys } from './systems/EconomySystem';
 import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
   CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
-  SaveDataV3, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, Vec3,
+  SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, Vec3,
 } from './types';
 
 export { DEFAULT_SETTINGS };
@@ -124,7 +124,7 @@ export class GameEngine {
     this.bindSculptMesh(mesh.positions, mesh.indices);
     this.configureMaterial();
     this.resetShape();
-    this.bus.emit('toy:changed', { toyId: recipe.toyId });
+    this.bus.emit('toy:changed', { toyId: recipe.toyId, bagEnabled: recipe.bagEnabled });
     this.publishRecipe();
   }
 
@@ -138,8 +138,17 @@ export class GameEngine {
     this.bus.emit('diy:updated', { recipe: { ...this.recipe } });
   }
 
+  applySharedRecipe(recipe: SavedRecipe): { isTrial: boolean; lockedNames: string[] } {
+    this.exitCraftMode();
+    this.workshop.detach();
+    const lockedNames = this.economy.setTrialKeys(recipeKeys(recipe));
+    this.replaceRecipe({ ...recipe, customImageDataUrl: null });
+    return { isTrial: lockedNames.length > 0, lockedNames };
+  }
+
   selectToy(toyId: ToyId): boolean {
     if (!this.economy.canUse('toy', toyId, this.sandboxMode)) return false;
+    if (toyId !== this.selectedToyId) this.economy.clearTrial();
     this.workshop.detach();
     this.replaceRecipe(defaultRecipe(toyId));
     return true;
@@ -147,17 +156,9 @@ export class GameEngine {
 
   updateRecipe(patch: Partial<DiyRecipe>): void {
     const before = this.recipe;
-    const toyId = patch.toyId && this.economy.canUse('toy', patch.toyId, this.sandboxMode) ? patch.toyId : before.toyId;
-    const changingToy = toyId !== before.toyId;
-    const base = changingToy ? defaultRecipe(toyId) : before;
-    const after = { ...base, ...patch, toyId };
-    if (!this.economy.canUse('palette', after.paletteId, this.sandboxMode)) after.paletteId = base.paletteId;
-    if (!this.economy.canUse('addin', after.addin, this.sandboxMode)) after.addin = base.addin;
-    if (!Object.hasOwn(FINISH_BY_ID, after.finish)) after.finish = base.finish;
-    if (!Object.hasOwn(SHELL_BY_ID, after.shellStyle)) after.shellStyle = base.shellStyle;
-    after.softnessBias = Number.isFinite(after.softnessBias) ? limit(after.softnessBias, -.5, .5) : 0;
+    const after = this.economy.resolveRecipePatch(before, patch, this.sandboxMode);
     if ((Object.keys(patch) as (keyof DiyRecipe)[]).every(key => before[key] === after[key])) return;
-    if (changingToy) {
+    if (before.toyId !== after.toyId) {
       this.replaceRecipe(after);
     } else {
       this.recipe = after;
@@ -230,8 +231,10 @@ export class GameEngine {
   }
 
   loadShowcaseCreation(id: string): boolean {
-    const recipe = this.workshop.load(id, r => this.economy.canUseRecipe(r, this.sandboxMode));
+    const recipe = this.workshop.load(id, r => r.toyId === this.selectedToyId || this.sandboxMode
+      ? this.economy.canUseRecipe(r, this.sandboxMode) : this.economy.ownsRecipe(r));
     if (!recipe) return false;
+    if (recipe.toyId !== this.selectedToyId) this.economy.clearTrial();
     this.exitCraftMode();
     this.replaceRecipe(recipe);
     return true;
@@ -452,10 +455,11 @@ export class GameEngine {
 
   exportSave(): SaveDataV3 {
     const p = this.progress;
+    const activeRecipe = savedRecipe(this.economy.ownsRecipe(this.recipe) ? this.recipe : defaultRecipe('taba_paw'));
     return { schemaVersion: 3, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
       unlockedKeys: [...this.economy.unlockedKeys], daily: { ...this.economy.daily },
       customerCompletedCount: this.customerOrders.completedCount, tutorial: { ...this.tutorial },
       stats: { ...p.stats }, completedOrderIds: [...p.completedOrderIds], activeOrderIndex: p.activeOrderIndex,
-      activeRecipe: savedRecipe(this.recipe), showcase: this.showcase, settings: { ...this.settings } };
+      activeRecipe, showcase: this.showcase, settings: { ...this.settings } };
   }
 }

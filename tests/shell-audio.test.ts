@@ -14,7 +14,7 @@ afterEach(() => {
 
 it('leaves ASMR contact sounds on while silencing order fanfare in cinema mode', async () => {
   const { ctx, audio, game, bus, platform } = setup();
-  await audio.unlock();
+  await audio.unlock({ mode: 'craft' });
   bus.emit('cinema:changed', { enabled: true });
   bus.emit('order:completed', { def: game.progress.getCurrentOrderDef(), coins: 35 });
   expect(ctx.samples).toHaveLength(0);
@@ -29,7 +29,7 @@ it('leaves ASMR contact sounds on while silencing order fanfare in cinema mode',
 
 it('retires active and scheduled sounds on mute, recoat and rapid toy replacement', async () => {
   const { ctx, audio, game, bus } = setup();
-  await audio.unlock();
+  await audio.unlock({ shellEnabled: true, mode: 'craft' });
   for (const toy of TOY_CATALOG) {
     ctx.currentTime += .5;
     game.selectToy(toy.id);
@@ -114,7 +114,7 @@ it('loads the 63 relative URLs once and shuffles full rounds without boundary re
 
 it.each([true, false])('uses only samples or physical noise across every event (loaded %s)', async available => {
   const { ctx, audio, game, bus, strain } = setup(available);
-  await audio.unlock();
+  await audio.unlock({ shellEnabled: true, mode: 'craft' });
   bus.emit('shell:tap', contact);
   ctx.currentTime = .15;
   bus.emit('shell:crack', contact);
@@ -159,7 +159,7 @@ it.each([
   ['frosted_icing', 'tap_choco', 'icing_crack', 'icing_crack'],
 ] as const)('plays the four pressure stages with material-specific scatter for %s', async (style, tap, crack, buckle) => {
   const { ctx, game, audio, platform } = setup();
-  await audio.unlock();
+  await audio.unlock({ shellEnabled: true, shellAudioKind: SHELL_STYLES.find(s => s.id === style)!.audioKind });
   game.updateRecipe({ shellStyle: style, shellEnabled: true, bagEnabled: false });
   game.beginFingerContact(1, pos, down);
   expect(ctx.samples.map(s => s.bank)).toEqual([tap]);
@@ -305,7 +305,7 @@ it('uses a single recorded breath after a sticky release on slow-rise finishes',
 
 it('pours with rising pitch, separates sprinkles and coalesces order and tray completions', async () => {
   const { ctx, game, bus, platform, audio } = setup();
-  await audio.unlock();
+  await audio.unlock({ mode: 'craft' });
   bus.emit('craft:pour_fx', { paletteId: 'peach_sakura' });
   bus.emit('craft:sprinkle_fx', { addin: 'star_charms' });
   bus.emit('craft:completed', { creation: game.saveCurrentToShowcase() });
@@ -348,7 +348,7 @@ it('fades a stolen voice before its delayed stop and keeps eight active transien
 
 it('coalesces five concurrent presses across every toy, shell and wrapper combination', async () => {
   const { ctx, audio, bus, game } = setup();
-  await audio.unlock();
+  for (const shell of SHELL_STYLES) await audio.unlock({ shellEnabled: true, shellAudioKind: shell.audioKind });
   for (const toy of TOY_CATALOG) for (const shell of SHELL_STYLES) for (const bagEnabled of [true, false]) {
     ctx.currentTime += 1;
     game.selectToy(toy.id);
@@ -367,8 +367,8 @@ it('coalesces five concurrent presses across every toy, shell and wrapper combin
 
 it('uses one short material stroke on a bare press and reserves the snap for later motion', async () => {
   const { ctx, audio, bus, game } = setup();
-  await audio.unlock();
   for (const toy of TOY_CATALOG) {
+    await audio.unlock({ audioProfile: toy.audioProfile, bagEnabled: true });
     ctx.currentTime += 1;
     game.selectToy(toy.id);
     game.updateRecipe({ shellEnabled: false, bagEnabled: true });
@@ -392,7 +392,7 @@ it('uses one short material stroke on a bare press and reserves the snap for lat
 
 it('fades an adjacent crack when a shatter needs the same bank in the same frame', async () => {
   const { ctx, audio, bus } = setup();
-  await audio.unlock();
+  await audio.unlock({ shellEnabled: true });
   bus.emit('shell:crack', contact);
   const shatter = { ...contact, normal: down, color: '#fff', shatteredCount: 1, totalPlates: 12 };
   for (let i = 0; i < 5; i++) bus.emit('shell:shatter', shatter);

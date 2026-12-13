@@ -6,7 +6,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: calc(22px + var(--safe-top)) 26px calc(24px + var(--safe-bottom));
+  padding: 22px 26px 24px;
 }
 .hud-layer[inert] { opacity: 0; }
 .hud-layer, .workshop-drawer, .toast-host { transition: opacity .26s ease; }
@@ -15,8 +15,8 @@
 .zen-exit {
   position: fixed;
   z-index: 30;
-  right: max(16px, env(safe-area-inset-right));
-  top: calc(16px + var(--safe-top));
+  right: max(16px, env(safe-area-inset-right), var(--safe-capsule-right, 0px));
+  top: calc(16px + var(--safe-top, 0px));
   opacity: .34;
   font-size: 13px;
   transition: opacity .2s;
@@ -28,7 +28,13 @@
   align-items: center;
   gap: 10px;
 }
-.hud-top { align-items: flex-start; justify-content: space-between; }
+.hud-top {
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-top: var(--safe-top, 0px);
+  padding-right: var(--safe-capsule-right, 0px);
+}
+.hud-actions { flex-wrap: wrap; justify-content: flex-end; }
 .hud-status { align-items: flex-start; flex-direction: column; }
 .wallet, .hud-actions button {
   border-radius: var(--radius-pill);
@@ -146,6 +152,7 @@
 
 .hud-bottom {
   position: relative;
+  padding-bottom: var(--safe-bottom, 0px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: center;
@@ -264,7 +271,7 @@
   background: linear-gradient(145deg, var(--surface), var(--tint));
 }
 @media (max-width: 1110px) {
-  .hud-layer { padding: calc(14px + var(--safe-top)) 14px calc(22px + var(--safe-bottom)); }
+  .hud-layer { padding: 14px 14px 22px; }
   .hud-actions { gap: 6px; }
   .hud-actions button { padding-inline: 11px; }
   .tool-row button { padding-inline: 8px; }
@@ -277,7 +284,7 @@
   .order-card { width: 276px; }
 }
 @media (max-width: 760px) {
-  .hud-layer { padding: calc(12px + var(--safe-top)) 10px calc(22px + var(--safe-bottom)); font-size: 13px; }
+  .hud-layer { padding: 12px 10px 22px; font-size: 13px; }
   .hud-top { flex-direction: column; gap: 9px; }
   .hud-status, .hud-actions { flex-direction: row; width: 100%; gap: 5px; }
   .hud-status { align-items: stretch; }
@@ -292,7 +299,7 @@
   .hud-actions {
     display: grid;
     gap: 4px;
-    grid-template-columns: auto auto repeat(6, minmax(0, 1fr));
+    grid-template-columns: auto auto repeat(7, minmax(0, 1fr));
   }
   .hud-actions button { min-height: 39px; min-width: 0; padding: 6px 4px; }
   .hud-actions :is(button:last-child, .cinema, .ambient-toggle) { font-size: 16px; width: 100%; }
@@ -324,6 +331,23 @@
   .toy-dock .toy-art { width: 36px; height: 36px; }
   .gesture-hint { font-size: 11px; text-align: center; text-wrap: balance; }
 }
+@media (max-width: 760px) and (orientation: portrait) {
+  .toast-host { grid-template-columns: minmax(0, 1fr); }
+  .toast:not(.rating-banner) { white-space: normal; text-align: center; overflow-wrap: anywhere; }
+  /* Keep both rows full-width below the mini-game capsule. */
+  .hud-top {
+    padding-right: 0;
+    padding-top: calc(var(--safe-top, 0px) + min(44px, var(--safe-capsule-right, 0px)));
+  }
+}
+@media (max-width: 480px), (min-width: 761px) and (max-width: 860px) {
+  .hud-actions { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  .hud-actions :is(.primary, .shop-link) { font-size: 16px; padding-inline: 0; min-width: 0; }
+  .hud-actions :is(.primary, .shop-link) span { display: none; }
+}
+@media (min-width: 761px) and (max-width: 860px) {
+  .hud-actions :is(.primary, .shop-link) { width: 40px; }
+}
 @media (max-width: 380px) {
   .hud-layer { font-size: 11px; padding-inline: 6px; }
   .hud-actions { gap: 3px; }
@@ -349,7 +373,7 @@
   .tool-bar span { display: inline; font-size: inherit; }
   .tool-bar button { font-size: inherit; }
   .hud-bottom { font-size: 11px; gap: 4px; }
-  .hud-layer { padding-block: calc(5px + var(--safe-top)) calc(5px + var(--safe-bottom)); }
+  .hud-layer { padding-block: 5px; }
   .hud-layer button, .wallet { min-height: 28px; padding: 4px 6px; }
   .shell-flavor-row { padding-block: 3px; }
   .gesture-hint { bottom: calc(100% + 4px); font-size: 10px; }

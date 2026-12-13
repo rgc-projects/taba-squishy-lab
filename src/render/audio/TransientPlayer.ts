@@ -22,9 +22,22 @@ interface Voice {
 
 export class TransientPlayer {
   private readonly voices = new Map<AudioBufferSourceNode, Voice>();
+  private generation = 0;
 
   constructor(private readonly ctx: AudioContext, private readonly bank: AudioBank,
     private readonly mixer: SpatialMixer) {}
+
+  // A first workshop action can trigger its own downloads. Keep the relative
+  // timing of its voices, but drop stale cues on slow networks or a toy switch.
+  whenReady(banks: readonly Bank[], play: (start: number) => void): void {
+    const now = this.ctx.currentTime;
+    if (banks.every(id => this.bank.isReady(id))) return play(now);
+    const generation = this.generation;
+    void this.bank.ensure(banks).then(() => {
+      if (generation !== this.generation || this.ctx.state !== 'running') return;
+      if (this.ctx.currentTime - now < .35) play(this.ctx.currentTime);
+    });
+  }
 
   play(bank: Bank, when: number, x: number, gain: number, options: Options = {}): boolean {
     if (this.ctx.state !== 'running' || gain <= 0) return false;
@@ -115,6 +128,7 @@ export class TransientPlayer {
   }
 
   fadeAll() {
+    this.generation++;
     for (const [source, voice] of this.voices) this.retire(source, voice);
   }
 
@@ -125,6 +139,7 @@ export class TransientPlayer {
   }
 
   dispose() {
+    this.generation++;
     for (const source of this.voices.keys()) source.stop();
     this.voices.clear();
   }

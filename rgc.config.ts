@@ -17,6 +17,19 @@ export default defineRgcConfig({
         extraForbiddenTokens: ['mountDevVfxLab', 'src/dev/'],
       },
     },
+    wechat: {
+      shell: 'web',
+      platform: 'wechat',
+      cloud: 'wechat-cloud',
+      appId: 'REPLACE_WITH_WECHAT_APPID',
+      defaultRemoteConfig: { adsEnabled: false },
+      gate: {
+        maxBundleMB: 2.0,
+        requireRelativeBase: true,
+        extraForbiddenTokens: ['mountDevVfxLab', 'src/dev/'],
+        excludeDirs: ['official'],
+      },
+    },
     taptap: {
       shell: 'web',
       platform: 'taptap',

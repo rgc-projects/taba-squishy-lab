@@ -33,6 +33,10 @@
 .empty-shelf { text-align: center; padding: 36px 0; }
 .empty-shelf .toy-art { width: 90px; height: 90px; margin: 0 auto 12px; transform: rotate(-9deg); }
 .empty-shelf p { margin: 6px 0 22px; }
+.empty-shelf .gallery-redeem { display: block; margin: 16px auto 0; }
+.gallery-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gallery-redeem, .gallery-postcard { color: var(--accent); }
+.gallery-postcard { background: var(--tint); }
 .creation-grid, .catalog-grid, .metrics, .themes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -76,6 +80,11 @@
   overflow-wrap: anywhere;
 }
 .card-actions button, .creation-card form button { padding: 5px 1px; font-size: 12px; }
+.card-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.card-actions button { flex: auto; }
+@media (max-width: 380px) {
+  .card-actions .gallery-postcard { flex-basis: 100%; }
+}
 .catalog-grid article { align-items: center; text-align: center; }
 .catalog-grid button { margin-top: auto; width: 100%; color: var(--accent); }
 .metrics div { color: var(--text-sub); font-size: 12px; text-align: center; }

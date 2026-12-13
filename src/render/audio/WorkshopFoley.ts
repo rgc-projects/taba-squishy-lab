@@ -52,7 +52,10 @@ export class WorkshopFoley {
     const out = this.output();
     if (!out) return;
     const { player, now } = out;
-    if (!freezeSpray) player.play('pour', now, .1, .2, { rate: .94, rise: .065 });
+    if (!freezeSpray && !player.play('pour', now, .1, .2, { rate: .94, rise: .065 })) {
+      // In play mode a coating can precede the first visit to the workshop.
+      player.play('silicone_peel', now, .1, .12, { rate: .94, rise: .065 });
+    }
     player.play('icing_crack', now + .55, -.08, .09, { filter: ['lowpass', 3300], accent: true });
   }
 
@@ -76,7 +79,7 @@ export class WorkshopFoley {
     this.platform.vibrate('pour');
     if (!out) return;
     this.nextPour = out.now + .5;
-    out.player.play('pour', out.now, -.12, gain, { rate: .96, rise: .09 });
+    out.player.whenReady(['pour'], start => out.player.play('pour', start, -.12, gain, { rate: .96, rise: .09 }));
   }
 
   sprinkle() {
@@ -85,9 +88,11 @@ export class WorkshopFoley {
     this.platform.vibrate('ui');
     if (!out) return;
     this.nextSprinkle = out.now + .32;
-    const { player, now } = out;
-    player.play('sprinkle', now, -.44, .27);
-    player.play('sprinkle', now + .135, .44, .17, { accent: true });
+    const { player } = out;
+    player.whenReady(['sprinkle'], start => {
+      player.play('sprinkle', start, -.44, .27);
+      player.play('sprinkle', start + .135, .44, .17, { accent: true });
+    });
   }
 
   complete() {
@@ -98,8 +103,10 @@ export class WorkshopFoley {
     if (!out) return;
     const { player, now } = out;
     this.nextComplete = now + .22;
-    player.play('tray_set', now, 0, .39, { rate: .94 });
-    player.play('ceramic_clink', now + .07, -.32, .12, { filter: ['lowpass', 3900], accent: true });
-    player.play('ceramic_clink', now + .155, .32, .09, { filter: ['lowpass', 3400], accent: true });
+    player.whenReady(['tray_set', 'ceramic_clink'], start => {
+      player.play('tray_set', start, 0, .39, { rate: .94 });
+      player.play('ceramic_clink', start + .07, -.32, .12, { filter: ['lowpass', 3900], accent: true });
+      player.play('ceramic_clink', start + .155, .32, .09, { filter: ['lowpass', 3400], accent: true });
+    });
   }
 }

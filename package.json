@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "rgc dev --target web",
     "build": "tsc --noEmit && rgc build --target web",
+    "build:wechat": "tsc --noEmit && rgc build --target wechat",
     "build:taptap": "tsc --noEmit && rgc build --target taptap",
     "pack:taptap": "tsc --noEmit && rgc pack --target taptap",
     "pack:android": "tsc --noEmit && rgc pack --target android",

@@ -9,21 +9,43 @@ interface Variations {
 export class AudioBank {
   private readonly banks = new Map<Bank, Variations>();
   private readonly abort = new AbortController();
-  private loading?: Promise<void>;
+  private readonly requests = new Map<string, Promise<void>>();
 
   constructor(private readonly ctx: AudioContext) {}
 
   load(): Promise<void> {
-    if (this.abort.signal.aborted) return Promise.resolve();
-    return this.loading ??= Promise.all((Object.keys(AUDIO_BANK_COUNTS) as Bank[]).flatMap(bank =>
-      Array.from({ length: AUDIO_BANK_COUNTS[bank] }, (_, i) => this.decode(bank, i + 1))
-    )).then(() => {});
+    return this.ensure(Object.keys(AUDIO_BANK_COUNTS) as Bank[]);
   }
 
-  private async decode(bank: Bank, i: number) {
+  hasRequested(bank: Bank): boolean {
+    return this.requests.has(`${bank}_1`);
+  }
+
+  isReady(bank: Bank): boolean {
+    return this.banks.has(bank);
+  }
+
+  ensure(banks: readonly Bank[]): Promise<void> {
+    if (this.abort.signal.aborted) return Promise.resolve();
+    const pending: Promise<void>[] = [];
+    for (const bank of new Set(banks)) {
+      for (let i = 1; i <= AUDIO_BANK_COUNTS[bank]; i++) {
+        const key = `${bank}_${i}`;
+        let request = this.requests.get(key);
+        if (!request) {
+          request = this.decode(bank, key);
+          this.requests.set(key, request);
+        }
+        pending.push(request);
+      }
+    }
+    return Promise.all(pending).then(() => {});
+  }
+
+  private async decode(bank: Bank, key: string) {
     const { signal } = this.abort;
     try {
-      const res = await fetch(`./audio/asmr/${bank}_${i}.mp3`, { signal });
+      const res = await fetch(`./audio/asmr/${key}.mp3`, { signal });
       if (!res.ok || signal.aborted) return;
       const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
       if (signal.aborted || !buffer.duration) return;
@@ -56,6 +78,7 @@ export class AudioBank {
 
   dispose() {
     this.abort.abort();
+    this.requests.clear();
     this.banks.clear();
   }
 }

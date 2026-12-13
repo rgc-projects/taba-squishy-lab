@@ -9,6 +9,7 @@ import { deliveryBanner, OrderCard } from './OrderCard';
 interface Actions {
   onToggleCraft(): void;
   onQuickSnapshot(): void;
+  onOpenShare(): void;
   onOpenShowcase(): void;
   onOpenSettings(): void;
   onOpenShop(): void;
@@ -16,8 +17,8 @@ interface Actions {
   onUserGesture(): void;
 }
 
-function actionButton(icon: string, text: string, action: () => void) {
-  const control = button(icon, action, 'glass compact-action');
+function actionButton(icon: string, text: string, action: () => void, className = 'glass compact-action') {
+  const control = button(icon, action, className);
   control.title = text;
   control.setAttribute('aria-label', text);
   const label = document.createElement('span');
@@ -60,8 +61,8 @@ export class HudView {
     status.append(wallet, this.order.root);
     const nav = document.createElement('nav');
     nav.className = 'hud-actions';
-    this.craft = button('🧪 DIY工坊', actions.onToggleCraft, 'primary');
-    this.shop = button('🎁 盲盒店', actions.onOpenShop, 'glass shop-link');
+    this.craft = actionButton('🧪', 'DIY工坊', actions.onToggleCraft, 'primary');
+    this.shop = actionButton('🎁', '盲盒店', actions.onOpenShop, 'glass shop-link');
     const showcase = actionButton('🏺', '展示架', actions.onOpenShowcase);
     this.count.className = 'count';
     showcase.append(this.count);
@@ -72,7 +73,7 @@ export class HudView {
     this.cinema.title = '纯享模式';
     this.cinema.setAttribute('aria-label', this.cinema.title);
     nav.append(this.craft, this.shop, actionButton('📸', '收藏', actions.onQuickSnapshot),
-      showcase, reset, this.ambient, this.cinema, settings);
+      actionButton('💌', '分享', actions.onOpenShare), showcase, reset, this.ambient, this.cinema, settings);
     top.append(status, nav);
 
     this.bottom.className = 'hud-bottom';

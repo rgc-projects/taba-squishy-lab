@@ -1,7 +1,9 @@
-import { ADDIN_CATALOG, GLAZE_PALETTES, TOY_CATALOG, UNLOCKABLE_THEMES } from '../data/toys';
+import {
+  ADDIN_CATALOG, defaultRecipe, FINISH_BY_ID, GLAZE_PALETTES, SHELL_BY_ID, TOY_CATALOG, UNLOCKABLE_THEMES,
+} from '../data/toys';
 import { EventBus } from '../EventBus';
 import type {
-  DailyCheckInState, GachaResult, SaveDataV3, SavedRecipe, ShopItemDef, UnlockCategory, UnlockKey, VisualProfileId,
+  DailyCheckInState, DiyRecipe, GachaResult, SaveDataV3, SavedRecipe, ShopItemDef, UnlockCategory, UnlockKey, VisualProfileId,
 } from '../types';
 
 export const BLIND_BOX_COST = 85;
@@ -30,6 +32,10 @@ const CATALOG = [
 const BY_KEY = new Map(CATALOG.map(item => [item.key, item]));
 const FREE_KEYS = CATALOG.filter(item => !item.cost).map(item => item.key);
 
+export function recipeKeys(recipe: SavedRecipe): UnlockKey[] {
+  return [`toy:${recipe.toyId}`, `palette:${recipe.paletteId}`, `addin:${recipe.addin}`];
+}
+
 export function normalizeUnlockKeys(keys: readonly string[]): UnlockKey[] {
   return [...new Set([...FREE_KEYS, ...keys.filter(key => BY_KEY.has(key))])];
 }
@@ -56,12 +62,14 @@ function drawWeight(item: CatalogEntry): number {
 
 export class EconomySystem {
   readonly unlockedKeys = new Set<UnlockKey>(FREE_KEYS);
+  private readonly trialKeys = new Set<UnlockKey>();
   daily: Daily = { streak: 0, lastClaimDay: null };
   private spending = false;
 
   constructor(private readonly bus = new EventBus()) {}
 
   hydrate(unlockedKeys: readonly string[], daily: Daily): void {
+    this.clearTrial();
     this.unlockedKeys.clear();
     for (const key of normalizeUnlockKeys(unlockedKeys)) this.unlockedKeys.add(key);
     this.daily = normalizeDaily(daily);
@@ -71,13 +79,48 @@ export class EconomySystem {
     return this.unlockedKeys.has(`${category}:${id}`);
   }
 
+  ownsRecipe(recipe: SavedRecipe): boolean {
+    return recipeKeys(recipe).every(key => this.unlockedKeys.has(key));
+  }
+
+  setTrialKeys(keys: readonly UnlockKey[]): string[] {
+    this.clearTrial();
+    const names: string[] = [];
+    for (const key of keys) {
+      const item = BY_KEY.get(key);
+      if (!item || item.category === 'theme' || this.unlockedKeys.has(key) || this.trialKeys.has(key)) continue;
+      this.trialKeys.add(key);
+      names.push(item.name);
+    }
+    return names;
+  }
+
+  clearTrial(): void {
+    this.trialKeys.clear();
+  }
+
   canUse(category: UnlockCategory, id: string, sandbox: boolean): boolean {
-    return sandbox ? BY_KEY.has(`${category}:${id}`) : this.isUnlocked(category, id);
+    const key = `${category}:${id}`;
+    return this.unlockedKeys.has(key) || this.trialKeys.has(key) || (sandbox && BY_KEY.has(key));
   }
 
   canUseRecipe(recipe: SavedRecipe, sandbox: boolean): boolean {
     return this.canUse('toy', recipe.toyId, sandbox) && this.canUse('palette', recipe.paletteId, sandbox)
       && this.canUse('addin', recipe.addin, sandbox);
+  }
+
+  resolveRecipePatch(before: DiyRecipe, patch: Partial<DiyRecipe>, sandbox: boolean): DiyRecipe {
+    const toyId = patch.toyId && this.canUse('toy', patch.toyId, sandbox) ? patch.toyId : before.toyId;
+    // Revoke the previous toy's trial before checking any add-ins in the same patch.
+    if (toyId !== before.toyId) this.clearTrial();
+    const base = toyId === before.toyId ? before : defaultRecipe(toyId);
+    const after = { ...base, ...patch, toyId };
+    if (!this.canUse('palette', after.paletteId, sandbox)) after.paletteId = base.paletteId;
+    if (!this.canUse('addin', after.addin, sandbox)) after.addin = base.addin;
+    if (!Object.hasOwn(FINISH_BY_ID, after.finish)) after.finish = base.finish;
+    if (!Object.hasOwn(SHELL_BY_ID, after.shellStyle)) after.shellStyle = base.shellStyle;
+    after.softnessBias = Number.isFinite(after.softnessBias) ? Math.max(-.5, Math.min(.5, after.softnessBias)) : 0;
+    return after;
   }
 
   getCatalog(): ShopItemDef[] {
@@ -102,6 +145,7 @@ export class EconomySystem {
     const item = BY_KEY.get(`${category}:${id}`);
     if (!item || this.unlockedKeys.has(item.key) || !this.charge(coins, item.cost, spendCoins)) return false;
     this.unlockedKeys.add(item.key);
+    this.trialKeys.delete(item.key);
     this.bus.emit('shop:unlocked', { item: { ...item, unlocked: true } });
     return true;
   }
@@ -114,6 +158,7 @@ export class EconomySystem {
       let ticket = rng() * locked.reduce((sum, item) => sum + drawWeight(item), 0);
       const item = locked.find(candidate => (ticket -= drawWeight(candidate)) < 0) ?? locked[locked.length - 1];
       this.unlockedKeys.add(item.key);
+      this.trialKeys.delete(item.key);
       result = { item: { ...item, unlocked: true }, isDuplicateJackpot: false, bonusCoins: 0, bonusZen: 0 };
     } else {
       result = { item: null, isDuplicateJackpot: true, bonusCoins: 60, bonusZen: 25 };

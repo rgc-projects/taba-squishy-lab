@@ -19,7 +19,7 @@ function studio() {
   const hud = new HudView(host, game, {
     onUserGesture: vi.fn(), onToggleCraft: () => game.enterCraftMode(),
     onOpenShowcase: vi.fn(), onQuickSnapshot: vi.fn(), onOpenSettings: vi.fn(),
-    onOpenShop: () => shop.open(), onLocked,
+    onOpenShop: () => shop.open(), onOpenShare: vi.fn(), onLocked,
   });
   const find = (selector: string) => host.querySelector<HTMLElement>(selector)!;
   const named = (text: string) => [...hud.root.querySelectorAll('button')].find(b => b.textContent === text)!;

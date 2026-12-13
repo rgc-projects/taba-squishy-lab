@@ -43,6 +43,12 @@ vi.mock('three', async importOriginal => {
         this.viewport.set(0, 0, w, h);
       }
       setPixelRatio(r: number) { this.ratio = r; }
+      getPixelRatio() { return this.ratio; }
+      getSize(v: T.Vector2) { return v.set(this.domElement.width / this.ratio, this.domElement.height / this.ratio); }
+      setDrawingBufferSize(w: number, h: number, ratio: number) {
+        this.setPixelRatio(ratio);
+        this.setSize(w, h);
+      }
       setViewport(v: number | T.Vector4, y: number, w: number, h: number) {
         if (typeof v !== 'number') this.viewport.copy(v);
         else this.viewport.set(v, y, w, h);
@@ -152,6 +158,31 @@ it('tracks a real hover hit and omits the prop from successful and failed thumbn
   expect(prop.visible).toBe(false);
   r.dispose();
   expect(r.scene.children).toHaveLength(0);
+});
+
+it('renders full-size PNGs with the thumbnail framing and restores small screens even on failure', () => {
+  const { r } = portraitStudio();
+  r.renderer.setPixelRatio(1);
+  r.renderer.setSize(390, 844);
+  const ring = r.scene.children.find(o => o.renderOrder === 12)!;
+  ring.visible = true;
+  expect(r.captureThumbnail()).toMatch(/^data:image\/jpeg/);
+  const framing = captures[0];
+  for (const size of [640, 960]) {
+    const draw = vi.fn(() => ring.visible);
+    drawImage.mockImplementationOnce(draw);
+    expect(r.captureStudioPhoto(size === 640 ? undefined : size)).toMatch(/^data:image\/png/);
+    expect(draw.mock.results[0].value).toBe(false);
+    expect(drawImage.mock.lastCall!.slice(1)).toEqual([0, 0, size, size, 0, 0, size, size]);
+    expect(captures.at(-1)!.projectionMatrix.equals(framing.projectionMatrix)).toBe(true);
+    expect(captures.at(-1)!.matrixWorld.equals(framing.matrixWorld)).toBe(true);
+  }
+  drawImage.mockImplementationOnce(() => { throw Error('canvas failed'); });
+  expect(r.captureStudioPhoto()).toBeNull();
+  expect(ring.visible).toBe(true);
+  expect(r.renderer.domElement).toMatchObject({ width: 390, height: 844 });
+  expect(r.renderer.getViewport(new T.Vector4()).toArray()).toEqual([0, 0, 390, 844]);
+  r.dispose();
 });
 
 it('centers the studio in Zen, then restores the dock offset for all nine toys', () => {

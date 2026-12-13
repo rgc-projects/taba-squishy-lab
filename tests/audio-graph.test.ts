@@ -185,7 +185,7 @@ it('restores pre-unlock ambience, suspends background tabs and removes its visib
 
 it('plays distinct spoon strokes for a shell, custard and slime and a muted press for a stamp', async () => {
   const { ctx, game, audio, platform } = setup();
-  await audio.unlock();
+  await audio.unlock({ shellEnabled: true, shellAudioKind: 'sugar' });
   game.setTool('spoon');
   function press(toy: 'crystal_berry' | 'custard_pudding' | 'galaxy_slime' | 'taba_paw') {
     ctx.currentTime++;
@@ -207,7 +207,8 @@ it('plays distinct spoon strokes for a shell, custard and slime and a muted pres
 
 it('sets ordinary glaze with a drizzle and freezes it with filtered air and staggered ice', async () => {
   const { ctx, game, audio, platform } = setup();
-  await audio.unlock();
+  await audio.unlock({ mode: 'craft', shellEnabled: true, shellAudioKind: 'icing' });
+  await audio.unlock({ shellEnabled: true, shellAudioKind: 'sugar' });
   game.updateRecipe({ shellEnabled: true });
   await Promise.resolve();
   expect(ctx.samples.map(s => [s.bank, s.when])).toEqual([['pour', 0], ['icing_crack', .55]]);
@@ -226,7 +227,7 @@ it('sets ordinary glaze with a drizzle and freezes it with filtered air and stag
 
 it('spaces out pouring sounds, chimes once on completion and snaps once per seal', async () => {
   const { ctx, game, audio, platform } = setup();
-  await audio.unlock();
+  await audio.unlock({ mode: 'craft' });
   game.enterCraftMode();
   game.beginCraftPour();
   for (let frame = 1; frame <= 75; frame++) {

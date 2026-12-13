@@ -23,7 +23,7 @@ interface TouchSound {
 }
 
 export interface GameEventMap {
-  'toy:changed': { toyId: ToyId };
+  'toy:changed': { toyId: ToyId; bagEnabled?: boolean };
   'mode:changed': { mode: StudioMode };
   'cinema:changed': { enabled: boolean };
   'craft:step_changed': { step: CraftStep };

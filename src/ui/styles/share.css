@@ -1,0 +1,86 @@
+.share-sheet {
+  background: linear-gradient(145deg, var(--bg-glass-strong) 50%, var(--bg-glass)), var(--tint);
+  max-height: calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px) - 28px);
+  inset-block: var(--safe-top, 0px) var(--safe-bottom, 0px);
+}
+.share-sheet header { padding-block: 12px; }
+.share-sheet h2 { font-size: clamp(16px, 3vw, 19px); }
+.share-sheet .modal-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(16px, 3vw, 28px);
+  padding-bottom: 26px;
+}
+.postcard-preview {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  justify-self: center;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 18px;
+  background: var(--tint);
+  color: var(--accent);
+  text-align: center;
+  box-shadow: 0 14px 25px -8px #692e4a38, 0 2px 6px #36192d19;
+}
+.postcard-preview.is-loading {
+  background: linear-gradient(115deg, var(--tint) 34%, var(--surface), var(--tint) 66%) 100% 0 / 280% 100%;
+  animation: postcard-sheen 1.6s ease-in-out infinite;
+}
+@keyframes postcard-sheen { to { background-position: 0 0; } }
+.postcard-preview img { display: block; width: 100%; height: 100%; animation: rise .25s ease-out; }
+.share-controls, .share-controls form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.share-controls button { min-height: 44px; font-size: 14px; padding-inline: 5px; }
+.share-controls .share-code {
+  border-radius: 20px;
+  background: linear-gradient(125deg, var(--surface), var(--tint));
+  padding: 14px 8px;
+  color: var(--text-sub);
+  font-size: 12px;
+  letter-spacing: .12em;
+}
+.share-code code {
+  display: block;
+  margin-top: 3px;
+  font: 800 clamp(20px, 3.5vw, 26px)/1.25 Consolas, monospace;
+  letter-spacing: .045em;
+  color: var(--accent);
+  user-select: all;
+}
+.share-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.share-controls textarea { resize: vertical; font-size: 13px; }
+.share-controls [role=status] { color: var(--accent); text-align: center; min-height: 19px; }
+.share-controls form { padding-top: 18px; border-top: 1px dashed var(--line); }
+.share-controls form h3 { margin: 0; }
+.share-controls input { width: 100%; font-size: 14px; }
+.share-controls input::placeholder { font-size: 12px; }
+.share-controls [aria-invalid=true] { outline-color: var(--danger); }
+.share-controls [role=alert]:empty { display: none; }
+@media (max-width: 619.98px) {
+  .share-sheet { width: min(430px, calc(100% - 24px)); }
+  .share-sheet header { padding-block: 9px; }
+  .share-sheet .modal-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding-block: 12px 20px;
+  }
+  .postcard-preview { width: min(100%, 26dvh, 248px); border-radius: 13px; }
+  .share-controls, .share-controls form { gap: 9px; }
+  .share-controls .share-code { padding-block: 8px; border-radius: 16px; }
+  .share-code code { font-size: 22px; }
+  .share-controls form { padding-top: 12px; }
+}
+@media (max-height: 620px) and (min-width: 620px) {
+  .share-controls, .share-controls form { gap: 7px; }
+  .postcard-preview { max-width: 56dvh; }
+}

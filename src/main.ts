@@ -2,9 +2,11 @@ import './ui/styles/base.css';
 import './ui/styles/hud.css';
 import './ui/styles/workshop.css';
 import './ui/styles/modals.css';
+import './ui/styles/share.css';
 
 import { sdk } from 'virtual:rgc-sdk';
 import { GameEngine } from './core/GameEngine';
+import { decodeRecipeCode } from './core/RecipeCode';
 import type { SaveDataV3 } from './core/types';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
@@ -15,6 +17,7 @@ import { VISUAL_PROFILES } from './render/profiles/VisualProfileRegistry';
 import { CraftWorkshopDrawer } from './ui/CraftWorkshopDrawer';
 import { HudView } from './ui/HudView';
 import { SettingsModal } from './ui/SettingsModal';
+import { SharePostcardModal } from './ui/SharePostcardModal';
 import { ShopGachaModal } from './ui/ShopGachaModal';
 import { ShowcaseModal } from './ui/ShowcaseModal';
 import { SplashView } from './ui/SplashView';
@@ -30,9 +33,13 @@ telemetry.track('app_boot');
 const store = new ProgressStore();
 const engine = new GameEngine({ now: Date.now });
 engine.hydrateSave(store.load());
-const audio = new AsmrAudioEngine(engine.bus, new PlatformBridge());
+const platform = new PlatformBridge();
+const audio = new AsmrAudioEngine(engine.bus, platform, { observeVisibility: false });
 audio.applySettings(engine.settings);
-const unlock = () => void audio.unlock();
+const unlock = () => void audio.unlock({
+  audioProfile: engine.getCurrentToy().audioProfile, bagEnabled: engine.recipe.bagEnabled,
+  shellEnabled: engine.recipe.shellEnabled, shellAudioKind: engine.shell.audioKind, mode: engine.mode,
+});
 const renderer = new SquishyRenderer(stage, engine, unlock);
 
 function syncTheme() {
@@ -44,7 +51,13 @@ engine.bus.on('profile:changed', syncTheme);
 
 const shop = new ShopGachaModal(app, engine);
 const onLocked = () => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁');
-const showcase = new ShowcaseModal(app, engine, onLocked);
+const share = new SharePostcardModal(app, engine, {
+  capturePhoto: () => renderer.captureStudioPhoto(640),
+  shareNative: payload => platform.share(payload),
+  showToast: msg => hud.showToast(msg),
+});
+const showcase = new ShowcaseModal(app, engine, onLocked,
+  item => share.openCreation(item), () => share.openCurrent(true));
 const settings = new SettingsModal(app, engine, {
   onLocked,
   onSaveNow: save,
@@ -61,6 +74,7 @@ const hud = new HudView(app, engine, {
   onUserGesture: unlock,
   onToggleCraft: () => engine.mode === 'craft' ? engine.exitCraftMode() : engine.enterCraftMode(),
   onOpenShowcase: () => showcase.open(),
+  onOpenShare: () => share.openCurrent(),
   onOpenSettings: () => settings.open(),
   onQuickSnapshot: () => {
     const item = engine.saveCurrentToShowcase(undefined, renderer.captureThumbnail());
@@ -74,17 +88,25 @@ const drawer = new CraftWorkshopDrawer(app, engine, {
 });
 
 let welcome = true;
-const splash = new SplashView(app, unlock, () => {
+const shared = decodeRecipeCode(new URLSearchParams(window.location.search).get('recipe') ?? '');
+let sharedSelection: typeof engine.recipe | undefined;
+const splash = new SplashView(app, () => {
+  if (shared) {
+    engine.applySharedRecipe(shared);
+    sharedSelection = engine.recipe;
+  }
+  unlock();
+}, () => {
   welcome = false;
   telemetry.track('session_start');
   // The welcome bounce is not the player's first gesture.
   engine.pokeCenter(.65);
   hud.start();
+  if (shared) hud.showToast('🎁 已载入好友同款捏捏！');
   frameStudio();
 });
 
-// Use the clear band between the controls. The bag extends farther below the
-// camera target than above it. Adjusting the FOV keeps thumbnail zoom independent.
+// Fit the bag between the controls without changing thumbnail zoom.
 function frameStudio() {
   renderer.resize(hud.isZen);
   if (hud.isZen) return;
@@ -111,7 +133,8 @@ engine.bus.on('cinema:changed', ({ enabled }) => {
   frameStudio();
 });
 engine.bus.on('settings:changed', frameStudio);
-window.addEventListener('resize', frameStudio);
+function resize() { platform.applySafeInsets(); frameStudio(); }
+window.addEventListener('resize', resize);
 
 function save() { store.save(engine.exportSave()); }
 let restoring = false;
@@ -125,8 +148,14 @@ function restore(data: SaveDataV3) {
     save();
   } finally { restoring = false; }
 }
-const cloudSync = store.createCloudSync({ readLocal: () => engine.exportSave(), writeLocal: restore });
+const cloudSync = store.createCloudSync({ readLocal: () => engine.exportSave(), writeLocal: data => {
+  // A late startup pull may change ownership while the shared toy is already on screen.
+  const keepShared = engine.recipe === sharedSelection;
+  restore(data);
+  if (shared && keepShared) engine.applySharedRecipe(shared);
+} });
 void sdk.init().then(() => {
+  resize();
   sdk.platform.signalGameReady();
   return cloudSync.pullAndMerge();
 }).catch(() => telemetry.track('sync_unavailable'));
@@ -145,8 +174,8 @@ function refreshDay() {
   hud.syncBadge();
   if (shop.isOpen()) shop.sync();
 }
-document.addEventListener('visibilitychange', refreshDay);
 window.setInterval(() => {
+  if (rafId === undefined) return;
   refreshDay();
   save();
   cloudSync.markDirty();
@@ -157,7 +186,8 @@ window.addEventListener('keydown', event => {
   if (welcome || event.isComposing) return;
   if (event.key === 'Escape') {
     event.preventDefault();
-    if (shop.isOpen()) shop.close();
+    if (share.isOpen()) share.close();
+    else if (shop.isOpen()) shop.close();
     else if (settings.isOpen()) settings.close();
     else if (showcase.isOpen()) showcase.close();
     else if (hud.isZen) hud.setZen(false);
@@ -175,14 +205,36 @@ if (import.meta.env.DEV) {
   });
 }
 
-let lastTime = performance.now();
+let lastTime = 0;
+let rafId: number | undefined;
+let platformPaused = false;
 function frame(now: number) {
+  rafId = requestAnimationFrame(frame);
   const dtSec = Math.min(.05, Math.max(0, (now - lastTime) / 1000)) * clock.scale;
   lastTime = now;
   renderer.sampleInput(dtSec);
   engine.update(dtSec);
   renderer.render(engine.paused ? clock.step : dtSec);
   clock.step = 0;
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+
+function syncLifecycle() {
+  if (document.hidden || platformPaused) {
+    if (rafId === undefined) return;
+    cancelAnimationFrame(rafId);
+    rafId = undefined;
+    void audio.suspend();
+    save();
+  } else if (rafId === undefined) {
+    refreshDay();
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(frame);
+    void audio.resume();
+  }
+}
+platform.bindLifecycle({
+  onPause() { platformPaused = true; syncLifecycle(); },
+  onResume() { platformPaused = false; syncLifecycle(); },
+});
+document.addEventListener('visibilitychange', syncLifecycle);
+syncLifecycle();
