@@ -1,5 +1,7 @@
 import type { MasterChain } from './MasterChain';
 
+export type AudioMixProfile = 'v31_classic' | 'v32_binaural';
+
 // A diffuse tabletop return, with no direct impulse or repeated tap spacing.
 function tabletop(ctx: AudioContext) {
   const rate = ctx.sampleRate;
@@ -41,12 +43,14 @@ export interface SpatialPath {
 
 const width = (x: number) => Math.max(-.55, Math.min(.55, x * .36));
 const delay = (p: number) => Math.max(0, p) * (.0004 / .55);
+const nearX = (x: number) => Math.max(-.34, Math.min(.34, x * .24));
 
 export class SpatialMixer {
-  private readonly routes = new Set<SpatialPath & { updateDelay(): void }>();
+  private readonly routes = new Set<SpatialPath & { refresh(): void }>();
   private readonly send: GainNode;
   private room?: ConvolverNode;
   private quality = false;
+  private profile: AudioMixProfile = 'v32_binaural';
 
   constructor(private readonly ctx: AudioContext, private readonly master: MasterChain, highQuality: boolean) {
     this.send = ctx.createGain();
@@ -65,10 +69,77 @@ export class SpatialMixer {
     }
     // Leave the dry graph intact and let the last room tail decay naturally.
     this.send.gain.setTargetAtTime(highQuality ? .04 : 0, this.ctx.currentTime, .012);
-    for (const route of this.routes) route.updateDelay();
+    for (const route of this.routes) route.refresh();
+  }
+
+  setProfile(profile: AudioMixProfile) {
+    if (this.profile === profile) return;
+    this.profile = profile;
+    for (const route of this.routes) route.refresh();
+  }
+
+  private get binaural() {
+    return this.quality && this.profile === 'v32_binaural' && typeof this.ctx.createPanner === 'function';
   }
 
   path(x: number): SpatialPath {
+    // Keep a stable input for running beds and scheduled transients during A/B switches.
+    const input = this.ctx.createGain();
+    const bind = () => {
+      const stage = this.binaural ? this.nearField(x) : this.stereo(x);
+      input.connect(stage.input);
+      stage.out.connect(this.master.input);
+      stage.out.connect(this.send);
+      return stage;
+    };
+    let stage = bind();
+    const route = {
+      input,
+      refresh: () => {
+        if (this.binaural === stage.binaural) return stage.updateDelay();
+        input.disconnect();
+        stage.dispose();
+        stage = bind();
+      },
+      move(pos: number) {
+        x = pos;
+        stage.move(pos);
+      },
+      dispose: () => {
+        if (!this.routes.delete(route)) return;
+        input.disconnect();
+        stage.dispose();
+      },
+    };
+    this.routes.add(route);
+    return route;
+  }
+
+  private nearField(x: number) {
+    const ctx = this.ctx, pan = ctx.createPanner();
+    pan.panningModel = 'HRTF';
+    pan.distanceModel = 'inverse';
+    pan.refDistance = .5;
+    pan.rolloffFactor = 1;
+    let p = nearX(x);
+    if (pan.positionX) {
+      pan.positionX.value = p;
+      pan.positionY.value = -.06;
+      pan.positionZ.value = -.18;
+    } else pan.setPosition(p, -.06, -.18);
+    return {
+      input: pan, out: pan, binaural: true, updateDelay() {},
+      move(pos: number) {
+        if (p === nearX(pos)) return;
+        p = nearX(pos);
+        if (pan.positionX) pan.positionX.setTargetAtTime(p, ctx.currentTime, .024);
+        else pan.setPosition(p, -.06, -.18);
+      },
+      dispose: () => pan.disconnect(),
+    };
+  }
+
+  private stereo(x: number) {
     const ctx = this.ctx;
     const pan = ctx.createStereoPanner?.();
     const input = pan ?? ctx.createGain();
@@ -90,10 +161,8 @@ export class SpatialMixer {
       nodes.push(split, left, right, merge);
       out = merge;
     }
-    out.connect(this.master.input);
-    out.connect(this.send);
-    const route = {
-      input,
+    return {
+      input, out, binaural: false,
       updateDelay: () => {
         const now = ctx.currentTime;
         left?.delayTime.setTargetAtTime(this.quality ? delay(p) : 0, now, .032);
@@ -103,15 +172,12 @@ export class SpatialMixer {
         if (p === width(pos)) return;
         p = width(pos);
         pan?.pan.setTargetAtTime(p, ctx.currentTime, .024);
-        route.updateDelay();
+        this.updateDelay();
       },
       dispose: () => {
         for (const node of nodes) node.disconnect();
-        this.routes.delete(route);
       },
     };
-    this.routes.add(route);
-    return route;
   }
 
   dispose() {

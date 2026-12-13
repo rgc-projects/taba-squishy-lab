@@ -1,39 +1,25 @@
 import type { EventBus, GameEventMap } from '../../core/EventBus';
 import type { AmbientPresetId, GameSettings } from '../../core/types';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
-import { AmbientBedLayer } from './AmbientBedLayer';
-import { AudioBank } from './AudioBank';
+import { auditionBanks, playAudition, type AuditionCue, type AuditionOptions } from './AudioAudition';
+import { createGraph } from './AudioGraph';
 import { bindAudioTiers, initialBanks, type AudioSelection } from './AudioTiers';
-import { ContinuousLayer } from './ContinuousLayer';
-import { MasterChain } from './MasterChain';
-import { materials, unit } from './MaterialProfiles';
-import { PhysicalFoley } from './PhysicalFoley';
+import { materials, unit, type Bank } from './MaterialProfiles';
 import { ShellFoley } from './ShellFoley';
-import { SpatialMixer } from './SpatialMixer';
-import { TransientPlayer } from './TransientPlayer';
+import type { AudioMixProfile } from './SpatialMixer';
 import { WorkshopFoley } from './WorkshopFoley';
 
-function createGraph(ctx: AudioContext, volume: number, highQuality: boolean) {
-  const bank = new AudioBank(ctx);
-  const master = new MasterChain(ctx, volume);
-  const mixer = new SpatialMixer(ctx, master, highQuality);
-  const beds = new ContinuousLayer(ctx, bank, mixer);
-  const player = new TransientPlayer(ctx, bank, mixer);
-  const body = new PhysicalFoley(ctx, mixer);
-  const ambient = new AmbientBedLayer(ctx);
-  return { ctx, bank, master, mixer, beds, player, body, ambient, get now() { return ctx.currentTime; } };
-}
-
-type Graph = ReturnType<typeof createGraph>;
-export type FoleyOutput = Pick<Graph, 'player' | 'body' | 'now'>;
+export type { AudioMixProfile, AuditionCue, AuditionOptions };
+export type { FoleyOutput } from './AudioGraph';
 
 export class AsmrAudioEngine {
-  private graph?: Graph;
+  private graph?: ReturnType<typeof createGraph>;
   private readonly off: (() => void)[];
   private readonly shell: ShellFoley;
   private volume = .72;
   private ambience: [AmbientPresetId, number, number] = ['off', 1, .36];
   private highQuality = true;
+  private profile: AudioMixProfile = 'v32_binaural';
   private disposed = false;
   private suspended = false;
   private nextContact = 0;
@@ -115,6 +101,23 @@ export class AsmrAudioEngine {
     }
   }
 
+  get audioProfileMode() { return this.profile; }
+
+  setMixProfile(profile: AudioMixProfile): void {
+    this.profile = profile;
+    this.graph?.mixer.setProfile(profile);
+    this.shell.setProfile(profile);
+  }
+
+  attachLevelMeter() { return this.graph?.master.attachMeter() ?? null; }
+
+  async audition(cue: AuditionCue, opts: AuditionOptions = {}): Promise<boolean> {
+    if (!this.volume) return false;
+    const graph = await this.prepare(auditionBanks(cue, opts));
+    if (!graph || !this.volume || this.suspended || graph !== this.graph || graph.ctx.state !== 'running') return false;
+    return playAudition(graph, this.profile, cue, opts);
+  }
+
   applySettings(settings: GameSettings) {
     this.volume = unit(settings.masterVolume) * unit(settings.asmrVolume);
     this.ambience = [settings.ambientPreset, settings.masterVolume, settings.ambientVolume];
@@ -140,22 +143,23 @@ export class AsmrAudioEngine {
   }
 
   async unlock(initial: AudioSelection = {}): Promise<void> {
+    await this.prepare(initialBanks(initial));
+  }
+
+  private async prepare(banks: readonly Bank[]) {
     if (this.disposed || this.suspended || typeof window === 'undefined') return;
     if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
     if (!this.graph) {
-      const Context = window.AudioContext ??
-        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Context) return;
-      let ctx: AudioContext;
-      try { ctx = new Context(); } catch { return; }
-      this.graph = createGraph(ctx, this.volume, this.highQuality);
+      this.graph = createGraph(this.volume, this.highQuality, this.profile);
+      if (!this.graph) return;
       this.graph.ambient.configure(...this.ambience);
     }
     const { ctx, bank } = this.graph;
     if (ctx.state !== 'running') {
       try { await ctx.resume(); } catch { return; }
     }
-    if (!this.disposed && !this.suspended) await bank.ensure(initialBanks(initial));
+    if (!this.disposed && !this.suspended) await bank.ensure(banks);
+    return this.graph;
   }
 
   private snap(x: number, intensity: number) {
@@ -211,8 +215,9 @@ export class AsmrAudioEngine {
       const accent = materials[e.audioProfile].accent;
       if (accent === 'silicone_peel') this.nextRelease = now + .11;
       if (accent === 'slime_pop') this.nextPop = now + .05;
+      const bright = this.profile === 'v32_binaural' && accent === 'silicone_peel';
       player.play(accent, now, x, .09 * activity,
-        { rate: .94, filter: ['lowpass', 3400], accent: true });
+        { rate: .94, filter: ['lowpass', bright ? 5400 : 3400], accent: true });
     }
   }
 
@@ -243,7 +248,8 @@ export class AsmrAudioEngine {
       if (!played) body.exhale(now, x, .78 + .17 * power, .018);
     } else if (e.stretchAmount > .13 || (release === 'silicone_peel' && power > .04)) {
       this.nextRelease = now + .13;
-      player.play('silicone_peel', now, x, .15 + .18 * power);
+      player.play('silicone_peel', now, x, .15 + .18 * power,
+        this.profile === 'v32_binaural' ? { filter: ['lowpass', 5400] } : undefined);
     } else if (power > .005 && now >= this.nextPop && !this.shell.busy(now)) {
       this.nextPop = now + .055;
       player.play('slime_pop', now, x, .08 + .14 * power, { rate: .8, filter: ['lowpass', 1350] });
@@ -254,16 +260,7 @@ export class AsmrAudioEngine {
     if (this.disposed) return;
     this.disposed = true;
     for (const off of this.off) off();
-    if (!this.graph) return;
-    const { ctx, bank, beds, player, body, mixer, master, ambient } = this.graph;
+    this.graph?.dispose();
     this.graph = undefined;
-    bank.dispose();
-    ambient.dispose();
-    beds.stop();
-    player.dispose();
-    body.dispose();
-    mixer.dispose();
-    master.dispose();
-    void ctx.close().catch(() => {});
   }
 }

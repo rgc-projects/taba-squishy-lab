@@ -8,6 +8,7 @@ if (!fs.existsSync(distDir)) {
 }
 
 const forbiddenTokens = ['DevVfxLab', 'mountDevVfxLab', 'src/dev/', 'uStressHeatmap', 'setDebugFlags',
+  'AudioLabTab', 'ShellLabTab', 'PhysicsSandboxTab', 'LabControls', 'debugAdvancePlate',
   'F9 Lab', 'lab-chip', 'lab-panel', '+500 币', '解锁全部'];
 const maxTotalBytes = 3.5 * 1024 * 1024; // 3.5 MB budget (well under 5 MB H5/minigame target)
 

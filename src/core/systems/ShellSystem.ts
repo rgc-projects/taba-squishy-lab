@@ -2,7 +2,29 @@ import { SeededRng } from '@rgc/game-kit/core';
 import type { EventBus } from '../EventBus';
 import { SHELL_BY_ID } from '../data/toys';
 import { pinchAxis } from '../physics/SoftBodySculptEngine';
-import type { FingerContact, ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, ShellStyleId, Vec3 } from '../types';
+import type { FingerContact, ShellAudioKind, ShellPlateState, ShellShardState, ShellStyleDef, ShellStyleId, ShellTuning, Vec3 } from '../types';
+import { createShard, integrateShards } from './ShellShards';
+
+export const DEFAULT_SHELL_TUNING: Readonly<ShellTuning> = Object.freeze({
+  crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1, shatterCooldown: .11,
+  sinkDepth: .030, shardBounce: .34, crackWidth: 1,
+});
+
+// Preserve the initial knock and carry fractional overshoot across the
+// calibrated load curve. Live thresholds are compared in stress units only.
+const loadCurve = [.07, .42, .76, 1];
+const stressCurve = [.07, DEFAULT_SHELL_TUNING.crackThreshold, DEFAULT_SHELL_TUNING.buckleThreshold, 1];
+function remap(value: number, from: number[], to: number[]) {
+  if (value <= from[0]) return value;
+  const i = value < from[1] ? 0 : value < from[2] ? 1 : 2;
+  const fraction = (value - from[i]) / (from[i + 1] - from[i]);
+  return to[i] + fraction * (to[i + 1] - to[i]);
+}
+
+function pressureGain(stress: number, load: number) {
+  const energy = remap(stress, stressCurve, loadCurve) + load;
+  return remap(energy, loadCurve, stressCurve) - stress;
+}
 
 // Spherical Voronoi sites on the exposed cap. The closest plate maximizes
 // the dot product with the normalized center-to-contact vector.
@@ -13,7 +35,6 @@ export const PLATE_DIRS: readonly Vec3[] = Array.from({ length: 28 }, (_, i) => 
 });
 
 const MAX_SHARDS = 196;
-const DISH_Y = .038;
 const rigidity = { intact: 1, cracked: .65, buckled: .28, shattered: 0 };
 const dot = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
@@ -46,6 +67,9 @@ export class ShellSystem {
   audioKind: ShellAudioKind = SHELL_BY_ID[this.styleId].audioKind;
   readonly plates: ShellPlateState[] = [];
   readonly shards: ShellShardState[] = [];
+  readonly tuning: ShellTuning = { ...DEFAULT_SHELL_TUNING };
+  readonly lastImpactPos: Vec3 = { x: 0, y: 0, z: 0 };
+  impactStrength = 0;
 
   private shatterCooldown = 0;
   private readonly frameLoad = new Float64Array(PLATE_DIRS.length);
@@ -66,31 +90,33 @@ export class ShellSystem {
         get buckled() { return this.stage === 'buckled' || this.stage === 'shattered'; },
         get shattered() { return this.stage === 'shattered'; },
         sink: 0,
+        peel: 0,
         tiltX: Math.cos(i * 2.39996323 + .64),
         tiltZ: Math.sin(i * 2.39996323 + .64),
       });
     }
-    for (let i = 0; i < MAX_SHARDS; i++) {
-      this.shards.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        rx: 0,
-        ry: 0,
-        rz: 0,
-        vrx: 0,
-        vry: 0,
-        vrz: 0,
-        scale: 0.14,
-        life: 0,
-        maxLife: 0,
-        color: this.color,
-      });
+    for (let i = 0; i < MAX_SHARDS; i++) this.shards.push(createShard(this.color));
+  }
+
+  setTuning(patch: Partial<ShellTuning>) {
+    const t = this.tuning;
+    for (const key of Object.keys(DEFAULT_SHELL_TUNING) as (keyof ShellTuning)[]) {
+      const value = patch[key];
+      if (value !== undefined && Number.isFinite(value)) t[key] = Math.max(0, value);
     }
+    t.shatterThreshold = Math.max(.03, t.shatterThreshold);
+    t.buckleThreshold = Math.min(t.shatterThreshold - .01, Math.max(.02, t.buckleThreshold));
+    t.crackThreshold = Math.min(t.buckleThreshold - .01, Math.max(.01, t.crackThreshold));
+    t.shardBounce = Math.min(1, t.shardBounce);
+    t.crackWidth = Math.min(2, Math.max(.5, t.crackWidth));
+    this.shatterCooldown = Math.min(this.shatterCooldown, t.shatterCooldown);
+  }
+
+  resetTuning() { this.setTuning(DEFAULT_SHELL_TUNING); }
+
+  private impact(pos: Vec3, strength: number) {
+    Object.assign(this.lastImpactPos, pos);
+    this.impactStrength = Math.min(1, Math.max(this.impactStrength, strength));
   }
 
   setRng(rng: () => number): void {
@@ -108,11 +134,14 @@ export class ShellSystem {
     this.audioKind = style.audioKind;
     this.perfectAwarded = false;
     this.shatterCooldown = 0;
+    this.impactStrength = 0;
+    this.lastImpactPos.x = this.lastImpactPos.y = this.lastImpactPos.z = 0;
     for (const shard of this.shards) shard.active = false;
     for (const plate of this.plates) {
       plate.stress = 0;
       plate.stage = 'intact';
       plate.sink = 0;
+      plate.peel = 0;
     }
     bus?.emit('shell:reset', { color: this.color, styleId: this.styleId, audioKind: this.audioKind });
   }
@@ -156,6 +185,7 @@ export class ShellSystem {
   }
 
   private contact(plate: ShellPlateState, pos: Vec3, intensity: number) {
+    this.impact(pos, intensity);
     return { styleId: this.styleId, audioKind: this.audioKind, plateId: plate.id, pos: { ...pos }, intensity };
   }
 
@@ -208,13 +238,14 @@ export class ShellSystem {
     if (plate) this.tapPlate(plate, contactPos, intensity, bus);
   }
 
-  private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus: EventBus): void {
+  private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus?: EventBus): void {
     if (!plate.cracked) {
       // Do not erase pressure already accumulated above the tap ceiling.
       if (plate.stress < .38) plate.stress = Math.min(.38, plate.stress + .07 * intensity);
-      bus.emit('shell:tap', this.contact(plate, contactPos, intensity));
+      const hit = this.contact(plate, contactPos, intensity);
+      bus?.emit('shell:tap', hit);
     } else {
-      bus.emit('shell:crack', this.contact(plate, contactPos, .32 * intensity));
+      bus?.emit('shell:crack', this.contact(plate, contactPos, .32 * intensity));
       this.loadPlate(plate, .10 * intensity, contactPos, intensity, bus);
     }
   }
@@ -222,6 +253,7 @@ export class ShellSystem {
   applyPressure(contactPos: Vec3, toyCenter: Vec3, compression: number, fingerSpeed: number,
     dt: number, bus: EventBus, pinch = 0, frameLoad?: Float64Array): void {
     if (!this.enabled || compression < .08) return;
+    this.impact(contactPos, compression * .65);
     const dir = direction(contactPos, toyCenter);
     // The pad loads the nearest two sites directly. Its shoulders only pre-stress
     // the surrounding crust, even after the center has broken through.
@@ -249,61 +281,90 @@ export class ShellSystem {
       if (force <= previous) continue;
       const gain = (force - previous) * 1.05 * dt * rate;
       if (frameLoad) frameLoad[plate.id] = force;
-      this.loadPlate(plate, gain, contactPos, compression, bus);
+      this.loadPlate(plate, pressureGain(plate.stress, gain), contactPos, compression, bus);
     }
   }
 
-  private loadPlate(plate: ShellPlateState, gain: number, pos: Vec3, intensity: number, bus: EventBus) {
-    plate.stress = Math.min(1, plate.stress + gain);
-    if (!plate.cracked && plate.stress >= .42) {
-      plate.stage = 'cracked';
-      bus.emit('shell:crack', this.contact(plate, pos, Math.min(1, intensity * 1.1)));
-    }
-    if (plate.stage === 'cracked' && plate.stress >= .76) {
-      plate.stage = 'buckled';
+  private fracture(plate: ShellPlateState, stage: 'crack' | 'buckle', pos: Vec3, intensity: number, bus?: EventBus) {
+    plate.stage = stage === 'crack' ? 'cracked' : 'buckled';
+    if (stage === 'buckle') {
       plate.sink = .65;
       this.spawnShard(pos, plate.dir, true);
-      bus.emit('shell:buckle', this.contact(plate, pos, intensity));
+    }
+    const hit = this.contact(plate, pos, intensity);
+    bus?.emit(`shell:${stage}`, hit);
+  }
+
+  private loadPlate(plate: ShellPlateState, gain: number, pos: Vec3, intensity: number, bus?: EventBus) {
+    const { crackThreshold, buckleThreshold, shatterThreshold, shatterCooldown } = this.tuning;
+    plate.stress = Math.min(shatterThreshold, plate.stress + gain);
+    if (!plate.cracked && plate.stress >= crackThreshold) {
+      this.fracture(plate, 'crack', pos, Math.min(1, intensity * 1.1), bus);
+    }
+    if (plate.stage === 'cracked' && plate.stress >= buckleThreshold) {
+      this.fracture(plate, 'buckle', pos, intensity, bus);
       this.propagate(plate, pos, bus);
     }
     if (plate.buckled) {
-      plate.sink = .65 + .35 * (plate.stress - .76) / .24;
-      if (plate.stress >= 1 && this.shatterCooldown <= 0) {
-        this.shatterCooldown = .11;
+      plate.sink = .65 + .35 * Math.max(0, plate.stress - buckleThreshold) / (shatterThreshold - buckleThreshold);
+      if (plate.stress >= shatterThreshold && this.shatterCooldown <= 0) {
+        this.shatterCooldown = shatterCooldown;
         this.shatterPlate(plate, pos, bus);
         this.propagate(plate, pos, bus);
       }
     }
   }
 
-  private propagate(plate: ShellPlateState, pos: Vec3, bus: EventBus) {
+  private propagate(plate: ShellPlateState, pos: Vec3, bus?: EventBus) {
     let count = 0;
     for (const { id } of neighbors[plate.id]) {
       const next = this.plates[id];
       if (next.cracked) continue;
-      this.loadPlate(next, .14, pos, .42, bus);
+      // A transmitted hairline must not cascade into another buckle at low thresholds.
+      const headroom = this.tuning.crackThreshold - next.stress;
+      this.loadPlate(next, Math.max(0, Math.min(.14, headroom)), pos, .42, bus);
       if (++count === 3) break;
     }
   }
 
-  /** Instantly shatter all remaining plates (for DevLab or celebratory burst) */
+  // Install the single-step control only in development and tests.
+  declare debugAdvancePlate: (stage: 'tap' | 'crack' | 'buckle' | 'shatter', bus?: EventBus) => void;
+  static {
+    if (import.meta.env?.DEV) {
+      this.prototype.debugAdvancePlate = function (this: ShellSystem, stage, bus) {
+        if (!this.enabled) return;
+        const plate = this.plates.find(p => stage === 'shatter' ? !p.shattered : stage === 'buckle' ? !p.buckled : !p.cracked);
+        if (!plate) return;
+        const { x, y, z } = plate.dir, b = this.bounds;
+        const pos = { x: x * b.x, y: this.center().y + y * b.y, z: z * b.z };
+        if (stage === 'tap') return this.tapPlate(plate, pos, .9, bus);
+        if (stage === 'shatter') return this.shatterPlate(plate, pos, bus);
+        plate.stress = this.tuning[stage === 'crack' ? 'crackThreshold' : 'buckleThreshold'];
+        this.fracture(plate, stage, pos, .9, bus);
+      };
+    }
+  }
+
+  /** The bulk clear is instantaneous, including any peel already in flight. */
   shatterAll(toyCenter: Vec3, bus: EventBus): void {
     if (!this.enabled) return;
     for (const plate of this.plates) {
-      if (plate.shattered) continue;
       const pos: Vec3 = {
         x: toyCenter.x + plate.dir.x * 1.1,
         y: Math.max(0.2, toyCenter.y + plate.dir.y * 1.0),
         z: toyCenter.z + plate.dir.z * 1.1,
       };
-      this.shatterPlate(plate, pos, bus);
+      if (!plate.shattered) this.shatterPlate(plate, pos, bus);
+      plate.peel = 1;
     }
   }
 
-  private shatterPlate(plate: ShellPlateState, pos: Vec3, bus: EventBus): void {
+  private shatterPlate(plate: ShellPlateState, pos: Vec3, bus?: EventBus): void {
+    this.impact(pos, 1);
     plate.stage = 'shattered';
+    plate.peel = .01;
     plate.sink = 1;
-    plate.stress = 1;
+    plate.stress = this.tuning.shatterThreshold;
 
     // Six flakes plus the earlier buckle crumb fit the pool even on a full clear.
     for (let k = 0; k < 6; k++) {
@@ -311,7 +372,7 @@ export class ShellSystem {
     }
 
     const shatteredCount = this.getShatteredCount();
-    bus.emit('shell:shatter', {
+    bus?.emit('shell:shatter', {
       styleId: this.styleId, audioKind: this.audioKind,
       plateId: plate.id,
       pos: { ...pos },
@@ -323,7 +384,7 @@ export class ShellSystem {
 
     if (!this.perfectAwarded && shatteredCount >= this.plates.length) {
       this.perfectAwarded = true;
-      bus.emit('shell:perfect_shatter', { bonusCoins: 20 });
+      bus?.emit('shell:perfect_shatter', { bonusCoins: 20 });
     }
   }
 
@@ -338,6 +399,7 @@ export class ShellSystem {
     }
     const spread = .65;
     slot.active = true;
+    slot.bounced = false;
     slot.x = origin.x + (this.rng() - 0.5) * 0.3;
     slot.y = Math.max(0.15, origin.y + (this.rng() - 0.5) * 0.25);
     slot.z = origin.z + (this.rng() - 0.5) * 0.3;
@@ -356,62 +418,17 @@ export class ShellSystem {
     slot.color = this.color;
   }
 
-  stepShards(dt: number): void {
+  step(dt: number): void {
     this.shatterCooldown = Math.max(0, this.shatterCooldown - dt);
-    const gravity = -11.5;
-    for (const s of this.shards) {
-      if (!s.active) continue;
-      s.life += dt;
-      if (s.life >= s.maxLife) {
-        s.active = false;
-        continue;
-      }
-      if (s.y === DISH_Y && !s.vy && !s.vx && !s.vz) continue;
-      s.vy += gravity * dt;
-      s.x += s.vx * dt;
-      s.y += s.vy * dt;
-      s.z += s.vz * dt;
-      s.rx += s.vrx * dt;
-      s.ry += s.vry * dt;
-      s.rz += s.vrz * dt;
-
-      // Roll descending flakes off a dome proxy instead of letting top pieces
-      // fall through the core and disappear underneath the toy.
-      const b = this.bounds;
-      const r2 = (s.x / b.x) ** 2 + (s.z / b.z) ** 2;
-      if (s.vy < 0 && r2 < 1 && s.y > b.y) {
-        const surface = b.y * (1 + Math.sqrt(1 - r2)) + .06;
-        if (s.y < surface) {
-          const angle = Math.atan2(s.z, s.x);
-          const speed = Math.min(1.65, Math.hypot(s.vx, s.vz) + dt * (1.6 + 5 * r2));
-          s.vx = Math.cos(angle) * speed;
-          s.vz = Math.sin(angle) * speed;
-          s.y = Math.min(surface, s.y + dt * 1.5);
-          s.vy = 0;
-        }
-      }
-      const radius = Math.hypot(s.x, s.z);
-      if (radius > 2.14) {
-        s.x *= 2.14 / radius;
-        s.z *= 2.14 / radius;
-        s.vx *= -.22;
-        s.vz *= -.22;
-      }
-      if (s.y < DISH_Y) {
-        s.y = DISH_Y;
-        s.vy = s.vy < -.42 ? -s.vy * .22 : 0;
-        s.vx *= .58;
-        s.vz *= .58;
-        s.vrx *= .58;
-        s.vry *= .58;
-        s.vrz *= .58;
-        // The broad face tips flat as sliding friction arrests the last bounce.
-        s.rx += (Math.round(s.rx / Math.PI) * Math.PI - s.rx) * .42;
-        s.rz += (Math.round(s.rz / Math.PI) * Math.PI - s.rz) * .42;
-        if (!s.vy && Math.hypot(s.vx, s.vz) < .01) {
-          s.vx = s.vz = s.vrx = s.vry = s.vrz = 0;
-        }
+    this.impactStrength *= Math.exp(-4 * dt);
+    for (const plate of this.plates) {
+      if (plate.peel > 0 && plate.peel < 1) {
+        const next = plate.peel + .99 * dt / .14;
+        plate.peel = next >= 1 - 1e-9 ? 1 : next;
       }
     }
+    integrateShards(this.shards, this.bounds, this.tuning.shardBounce, dt);
   }
+
+  stepShards(dt: number): void { this.step(dt); }
 }

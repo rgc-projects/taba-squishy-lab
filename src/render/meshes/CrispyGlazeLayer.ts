@@ -11,8 +11,9 @@ type Coatable = Pick<SculptedToyMeshData, 'restPositions' | 'indices' | 'vertexC
 function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY: number) {
   const sites = PLATE_DIRS.map(d => new T.Vector3(d.x, d.y, d.z));
   type Wall = { cut: number[]; seam: number[] };
-  const plates = sites.map(() => ({
-    faces: [] as number[], walls: new Map<number, Wall>(), x: 0, z: 0, count: 0,
+  const plates = sites.map(normal => ({
+    faces: [] as number[], walls: new Map<number, Wall>(), x: 0, y: 0, z: 0, count: 0,
+    normal, tangent: new T.Vector3(),
   }));
   const sources: number[] = [], rest: number[] = [], layer: number[] = [];
   const vertices = new Map<number, number>(), edges = new Map<number, number>();
@@ -31,6 +32,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
     if (!wall) {
       heightMax = Math.max(heightMax, point.y);
       plates[id].x += point.x;
+      plates[id].y += point.y;
       plates[id].z += point.z;
       plates[id].count++;
     }
@@ -62,6 +64,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
 
   for (const plate of plates) {
     plate.x /= plate.count || 1;
+    plate.y /= plate.count || 1;
     plate.z /= plate.count || 1;
   }
 
@@ -98,7 +101,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
 
 const varyings = `
   varying vec4 vRest;
-  varying vec3 vPlate;
+  varying vec4 vPlate;
 `;
 
 function coatingMaterial(uniforms: Record<string, T.IUniform>) {
@@ -110,15 +113,51 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
       attribute vec3 aLayer;
       uniform float uStress[${PLATE_DIRS.length}];
       uniform float uSink[${PLATE_DIRS.length}];
+      uniform float uPeel[${PLATE_DIRS.length}];
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vRest = aRest;
-      vPlate = vec3(uStress[int(aLayer.x)], aLayer.z, uSink[int(aLayer.x)]);
+      int plateId = int(aLayer.x);
+      vPlate = vec4(uStress[plateId], aLayer.z, uSink[plateId], uPeel[plateId]);
     `);
     shader.fragmentShader = varyings + `
       uniform vec3 uRimColor, uCrackColor, uCreviceColor, uFleckColor;
       uniform float uHasFlecks, uTranslucent;
       uniform float uCoatProgress, uCoatHeight, uFrostRim;
+      uniform vec3 uImpactPoint;
+      uniform float uImpactGlow, uCrackWidth;
+
+      // Worley F2 - F1 vanishes at the boundary of two irregular cells.
+      float shellVein(vec2 p) {
+        vec2 cell = floor(p), f = fract(p);
+        vec2 nearest = vec2(8.);
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 offset = vec2(float(i), float(j));
+          vec3 h = fract((cell + offset).xyx * vec3(.1031, .11369, .13787));
+          h += dot(h, h.yzx + 19.19);
+          vec2 d = offset + .14 + .72 * fract((h.xx + h.yz) * h.zy) - f;
+          float r = dot(d, d);
+          nearest = vec2(min(nearest.x, r), min(nearest.y, max(nearest.x, r)));
+        }
+        return sqrt(nearest.y) - sqrt(nearest.x);
+      }
+
+      float shellWeb(vec3 p, float stress, float aa) {
+        vec3 delta = p - uImpactPoint;
+        float reach = 1. - smoothstep(.07, .38 + .28 * stress, length(delta));
+        if (reach * stress < .001) return 0.;
+        // Oblique rest-space projection keeps the cap and sides continuous.
+        vec2 uv = p.xz + p.y * vec2(.45, -.57);
+        vec2 ray = delta.xz + delta.y * vec2(.45, -.57);
+        float fine = shellVein(uv * 15.3);
+        float cells = shellVein(uv * 5.7 + .16 * fine);
+        float angle = atan(ray.y, ray.x + .00001) * 4. + 1.4 * cells + .57 * fine;
+        float spoke = abs(sin(angle)) * length(ray) * .25;
+        float edge = min(spoke, min(cells * .11, fine * .06 + .024 * cells));
+        float w = .0027 * uCrackWidth;
+        float line = 1. - smoothstep(w * .28, w + aa, edge);
+        return line * reach * stress * (.48 + .52 * uImpactGlow);
+      }
       float shellFlecks(vec3 p) {
         vec3 cell = fract(floor(p) * vec3(.1031, .11369, .13787));
         cell += dot(cell, cell.yzx + 19.19);
@@ -149,17 +188,19 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         }
         float stress = vPlate.x;
         float pixel = max(.0002, fwidth(vRest.w));
-        float width = .006 + pixel * .62;
+        float width = .006 * uCrackWidth + pixel * .62;
         float line = 1. - smoothstep(width * .4, width + pixel * .64, abs(vRest.w));
-        float seam = line * stress;
+        float web = shellWeb(vRest.xyz, stress, min(.008, .58 * length(fwidth(vRest.xyz))));
+        float seam = max(line * smoothstep(.55, 1., stress), web);
         // Keep matte icing creases darker than the surrounding lit surface.
         vec3 fracture = uCrackColor * (roughness > .5 ? .72 : 1.65 + 1.1 * uTranslucent);
         float edge = stress * (1. - smoothstep(width, width * 2.3 + pixel, abs(vRest.w)));
-        float shadow = edge * mix(.32 + .36 * uTranslucent, 1., vPlate.z);
+        float shadow = max(.4 * web, edge * stress * mix(.32 + .36 * uTranslucent, 1., vPlate.z));
         outgoingLight = mix(outgoingLight, uCreviceColor, shadow);
         outgoingLight = mix(outgoingLight, mix(fracture, uCreviceColor, vPlate.z * vPlate.z), seam);
         vec3 cut = mix(diffuse * .48 + uRimColor * .33, uCreviceColor, vPlate.z);
         outgoingLight = mix(outgoingLight, cut, vPlate.y * .9);
+        outgoingLight += uRimColor * (web * .28 * uImpactGlow + vPlate.w * (.7 * rim + .35 * vPlate.y));
         diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, shadow), max(rim, vPlate.y * .85)));
         if (uCoatProgress < .999) {
           float drip = .055 * sin(vRest.x * 11. + vRest.z * 3.) + .042 * cos(vRest.z * 9.5 - vRest.x * 4.);
@@ -175,9 +216,34 @@ function coatingMaterial(uniforms: Record<string, T.IUniform>) {
   return mat;
 }
 
+export function createShellShardGeometry() {
+  const outline = [[.68, .07], [.32, -.39], [-.28, -.51], [-.63, -.12], [-.46, .31], [.13, .48]];
+  const xyz = [0, .16, 0, 0, -.065, 0], indices: number[] = [];
+  // Inset top and underside around two sharp bevels, bowed like the original cap.
+  for (const [scale, height] of [[.9, .16], [1, .11], [1, -.025], [.92, -.065]]) {
+    for (const [x, z] of outline) {
+      const bow = (.21 * x * x + .11 * z * z) * scale * scale;
+      xyz.push(x * scale, height - bow, z * scale);
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = 2 + i, b = 2 + (i + 1) % 6;
+    indices.push(0, a, b, 1, b + 18, a + 18);
+    for (let row = 0; row < 18; row += 6) {
+      const u = a + row, v = b + row;
+      indices.push(u, u + 6, v, v, u + 6, v + 6);
+    }
+  }
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export class CrispyGlazeLayer {
   readonly group = new T.Group();
-  private readonly uniforms = {
+  readonly uniforms = {
     uRimColor: { value: new T.Color() }, uCrackColor: { value: new T.Color() },
     uCreviceColor: { value: new T.Color() },
     uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
@@ -185,6 +251,8 @@ export class CrispyGlazeLayer {
     uCoatProgress: { value: 1 }, uCoatHeight: { value: 1.5 }, uFrostRim: { value: 0 },
     uSink: { value: new Float32Array(PLATE_DIRS.length) },
     uStress: { value: new Float32Array(PLATE_DIRS.length) },
+    uPeel: { value: new Float32Array(PLATE_DIRS.length) },
+    uImpactPoint: { value: new T.Vector3() }, uImpactGlow: { value: 0 }, uCrackWidth: { value: 1 },
   };
   private readonly surface: ReturnType<typeof buildPlates>;
   private readonly shell: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>;
@@ -192,16 +260,21 @@ export class CrispyGlazeLayer {
   private readonly tmp = new T.Object3D();
   private mask = -1;
   private buckledMask = -1;
+  private peelingMask = -1;
   private style?: ShellStyleDef;
   private coatTime = 1;
 
   constructor(private data: Coatable, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
     this.surface = buildPlates(data, centerY);
+    for (const p of system.plates) {
+      const pivot = this.surface.plates[p.id];
+      pivot.tangent.set(p.tiltX, 0, p.tiltZ).projectOnPlane(pivot.normal).normalize();
+    }
     this.uniforms.uCoatHeight.value = this.surface.heightMax;
     this.shell = new T.Mesh(this.surface.geometry, coatingMaterial(this.uniforms));
     this.shell.renderOrder = 3;
     this.shell.frustumCulled = false;
-    const chunk = new T.OctahedronGeometry(.67).scale(1, .32, .76);
+    const chunk = createShellShardGeometry();
     this.shards = instances(chunk, new T.MeshPhysicalMaterial({
       flatShading: true, envMapIntensity: 1.32, ior: 1.51,
     }), system.shards.length);
@@ -235,14 +308,21 @@ export class CrispyGlazeLayer {
   }
 
   private updatePlates() {
-    let mask = 0, buckled = 0;
+    const u = this.uniforms;
+    u.uImpactPoint.value.copy(this.system.lastImpactPos);
+    u.uImpactGlow.value = this.system.impactStrength;
+    u.uCrackWidth.value = this.system.tuning.crackWidth;
+    let mask = 0, buckled = 0, peeling = 0;
     for (const p of this.system.plates) {
-      if (p.shattered) mask |= 1 << p.id;
+      if (p.peel >= 1) mask |= 1 << p.id;
+      else if (p.peel > 0) peeling |= 1 << p.id;
       if (p.stage === 'buckled') buckled |= 1 << p.id;
-      this.uniforms.uStress.value[p.id] = Number(p.cracked);
-      this.uniforms.uSink.value[p.id] = p.sink;
+      u.uStress.value[p.id] = p.cracked ? 1 : Math.min(.5, .5 * p.stress / this.system.tuning.crackThreshold);
+      u.uSink.value[p.id] = p.sink;
+      u.uPeel.value[p.id] = p.peel;
     }
-    if (mask === this.mask && buckled === this.buckledMask) return;
+    if (mask === this.mask && buckled === this.buckledMask && peeling === this.peelingMask) return;
+    this.peelingMask = peeling;
     this.buckledMask = buckled;
     this.mask = mask;
     const { plates, geometry } = this.surface;
@@ -254,7 +334,7 @@ export class CrispyGlazeLayer {
       index.array.set(faces, count);
       count += faces.length;
       for (const [neighbor, wall] of walls) {
-        const exposed = mask & (1 << neighbor);
+        const exposed = (mask & (1 << neighbor)) || (peeling & ((1 << id) | (1 << neighbor)));
         if (!exposed && !(buckled & (1 << neighbor))) continue;
         if (!exposed && (buckled & (1 << id)) && id > neighbor) continue;
         const edge = exposed ? wall.cut : wall.seam;
@@ -293,12 +373,34 @@ export class CrispyGlazeLayer {
       for (let i = 0; i < sources.length; i++) {
         const k = 3 * sources[i];
         const id = aLayer.getX(i), plate = this.system.plates[id];
+        if (plate.peel >= 1) {
+          position.setXYZ(i, p[k], p[k+1], p[k+2]);
+          continue;
+        }
         let offset = this.style!.thickness * aLayer.getY(i);
-        if (plate.stage === 'buckled' && aLayer.getY(i)) {
+        if (plate.buckled && aLayer.getY(i)) {
           const pivot = this.surface.plates[id];
           const dx = aRest.getX(i) - pivot.x, dz = aRest.getZ(i) - pivot.z;
           const tilt = T.MathUtils.clamp((dx * plate.tiltX + dz * plate.tiltZ) * .032, -.018, .018);
-          offset += (tilt - .03) * plate.sink;
+          offset += (tilt - this.system.tuning.sinkDepth) * plate.sink * (1 - plate.peel);
+        }
+        if (plate.peel > 0) {
+          const pivot = this.surface.plates[id], n = pivot.normal, t = pivot.tangent;
+          const along = (aRest.getX(i) - pivot.x) * t.x + (aRest.getY(i) - pivot.y) * t.y
+            + (aRest.getZ(i) - pivot.z) * t.z;
+          // Rotate the free lip further than the hinge. Keep lateral travel
+          // inside the film's .11 support margin even on stretched molds.
+          const lever = T.MathUtils.clamp(along, -.18, .24);
+          const angle = plate.peel * (.48 + 1.45 * lever);
+          const lift = .085 * plate.peel + lever * Math.sin(angle);
+          const curl = lever * (Math.cos(angle) - 1);
+          const dx = normals[k] * offset + n.x * lift + t.x * curl;
+          const dz = normals[k+2] * offset + n.z * lift + t.z * curl;
+          position.setXYZ(i, p[k] + T.MathUtils.clamp(dx, -.105, .105),
+            Math.max(.025, p[k+1] + normals[k+1] * offset + n.y * lift + t.y * curl),
+            p[k+2] + T.MathUtils.clamp(dz, -.105, .105));
+          normal.setXYZ(i, normals[k] - t.x * angle, normals[k+1] - t.y * angle, normals[k+2] - t.z * angle);
+          continue;
         }
         position.setXYZ(i, p[k] + normals[k] * offset, Math.max(.025, p[k+1] + normals[k+1] * offset),
           p[k+2] + normals[k+2] * offset);

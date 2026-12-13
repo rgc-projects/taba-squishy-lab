@@ -217,6 +217,16 @@ export interface ShowcaseCreation {
 
 export type ShellPlateStage = 'intact' | 'cracked' | 'buckled' | 'shattered';
 
+export interface ShellTuning {
+  crackThreshold: number;
+  buckleThreshold: number;
+  shatterThreshold: number;
+  shatterCooldown: number;
+  sinkDepth: number;
+  shardBounce: number;
+  crackWidth: number;
+}
+
 export interface ShellPlateState {
   id: number;
   dir: Vec3;
@@ -225,6 +235,7 @@ export interface ShellPlateState {
   readonly cracked: boolean;
   readonly buckled: boolean;
   readonly shattered: boolean;
+  peel: number;
   sink: number;
   tiltX: number;
   tiltZ: number;
@@ -232,6 +243,7 @@ export interface ShellPlateState {
 
 export interface ShellShardState {
   active: boolean;
+  bounced: boolean;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   rx: number; ry: number; rz: number;

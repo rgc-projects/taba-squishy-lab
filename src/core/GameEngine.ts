@@ -387,7 +387,7 @@ export class GameEngine {
     }
     const fluid = this.isSlimeFluidMode() ? this.slimeField : null;
     const fingers = this.fingers;
-    this.shell.stepShards(dt);
+    this.shell.step(dt);
     const { fingerSpeed, effectiveFingers } = this.shell.stepContacts(fingers, !!fluid, dt, this.bus);
     const metrics = fluid ? fluid.step(dt, effectiveFingers) : this.sculpt.step(dt, effectiveFingers, this.timeSec);
     const { peakCompression, strainEnergy, strainRate, contactPos, wobbleEnergy } = metrics;

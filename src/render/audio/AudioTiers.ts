@@ -12,7 +12,7 @@ export interface AudioSelection {
   mode?: StudioMode;
 }
 
-const WORKSHOP: Bank[] = ['pour', 'sprinkle', 'tray_set', 'ceramic_clink'];
+export const WORKSHOP: readonly Bank[] = ['pour', 'sprinkle', 'tray_set', 'ceramic_clink'];
 const SPOON: Bank[] = ['ceramic_clink', 'tap_choco', 'tap_sugar'];
 
 function toyBanks(profile: Profile, bag: boolean): Bank[] {
@@ -21,7 +21,7 @@ function toyBanks(profile: Profile, bag: boolean): Bank[] {
   return banks;
 }
 
-function shellBanks(kind: ShellAudioKind): Bank[] {
+export function shellBanks(kind: ShellAudioKind): Bank[] {
   const { tap, crack, buckle, shatter, flake } = shells[kind];
   return [...new Set([tap, crack, buckle, shatter, flake])];
 }
@@ -35,7 +35,7 @@ export function initialBanks(selection: AudioSelection): Bank[] {
 }
 
 export function bindAudioTiers(bus: EventBus, getBank: () => AudioBank | undefined) {
-  const request = (banks: Bank[]) => {
+  const request = (banks: readonly Bank[]) => {
     const bank = getBank();
     if (bank && banks.some(id => !bank.hasRequested(id))) void bank.ensure(banks);
   };

@@ -201,7 +201,7 @@ window.addEventListener('keydown', event => {
 const clock = { scale: 1, step: 0 };
 if (import.meta.env.DEV) {
   void import('./dev/DevVfxLab').then(({ mountDevVfxLab }) => {
-    mountDevVfxLab({ engine, renderer, clock });
+    mountDevVfxLab({ engine, renderer, audio, clock, openShare: () => share.openCurrent() });
   });
 }
 

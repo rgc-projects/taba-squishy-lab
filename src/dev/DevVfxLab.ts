@@ -1,161 +1,145 @@
 import type { GameEngine } from '../core/GameEngine';
-import { Mesh, MeshPhysicalMaterial } from 'three';
-import { MATERIAL_FINISHES, SHELL_STYLES, TOY_CATALOG } from '../core/data/toys';
-import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
+import type { AsmrAudioEngine } from '../render/audio/AsmrAudioEngine';
+import type { LevelMeter } from '../render/audio/MasterChain';
 import type { SquishyRenderer } from '../render/SquishyRenderer';
-import { button, pressed } from '../ui/controls';
+import { button } from '../ui/controls';
+import { buildAudioTab } from './AudioLabTab';
+import { audioBank, el } from './LabControls';
+import { buildPhysicsTab, buildSandboxTab } from './PhysicsSandboxTab';
+import { buildShellTab } from './ShellLabTab';
+import './lab.css';
 
-interface Context {
+export interface LabContext {
   engine: GameEngine;
   renderer: SquishyRenderer;
+  audio: AsmrAudioEngine;
   clock: { scale: number; step: number };
+  openShare?: () => void;
 }
 
-export function mountDevVfxLab({ engine, renderer, clock }: Context) {
-  const panel = document.createElement('aside');
+export function mountDevVfxLab(ctx: LabContext) {
+  const { audio, engine } = ctx;
   const chip = button('🧪 F9 Lab', toggle, 'lab-chip');
-  const style = document.createElement('style');
-  style.textContent = `
-    .lab-chip, .lab-panel {
-      position: fixed; left: 6px; z-index: 42; color: #edf5ff; background: #1e1b33e8;
-      border: 1px solid #99eeff70; font: 12px/1.4 monospace; backdrop-filter: blur(12px);
-    }
-    .lab-chip {
-      bottom: max(2px, env(safe-area-inset-bottom)); font-size: 10px;
-      min-height: 18px; padding: 1px 6px; color: #aefaff;
-    }
-    .lab-panel {
-      bottom: calc(28px + env(safe-area-inset-bottom)); width: min(285px, 96vw);
-      border-radius: 16px; padding: 12px; max-height: 72dvh; overflow: auto;
-    }
-    .lab-panel div { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
-    .lab-panel label { display: flex; justify-content: space-between; margin-top: 5px; align-items: center; }
-    .lab-panel :is(button,select) {
-      padding: 5px 8px; min-height: 28px; background: #38364e;
-      color: #ddfcff; border-radius: 8px; font: inherit;
-    }
-    .lab-panel button[aria-pressed=true] { background: #a3f5ff; color: #17213b; }
-    .lab-panel pre { color: #aefaff; margin: 6px 0; }
-    [data-zen=on] :is(.lab-chip, .lab-panel) { display: none; }
-  `;
-  panel.className = 'lab-panel';
+  const panel = el('aside', 'lab-panel');
+  panel.id = 'studio-lab';
   panel.hidden = true;
-  const metrics = document.createElement('pre');
-  panel.append('VFX LAB  /  F9', metrics);
-  const flags = { wireframe: false, stressHeatmap: false };
-  function applyFlags() {
-    renderer.scene.traverse(obj => {
-      if (!(obj instanceof Mesh) || !(obj.material instanceof MeshPhysicalMaterial)) return;
-      const uniforms = obj.material.userData.studio;
-      if (!uniforms) return;
-      obj.material.wireframe = flags.wireframe;
-      uniforms.uStressHeatmap.value = Number(flags.stressHeatmap);
-    });
-  }
-  engine.bus.on('toy:changed', applyFlags);
-  function flag(key: keyof typeof flags, label: string) {
-    const control = button(label, () => {
-      flags[key] = !flags[key];
-      applyFlags();
-      pressed(control, flags[key]);
-    });
-    pressed(control, false);
-    return control;
-  }
-  function row(...items: HTMLElement[]) {
-    const group = document.createElement('div');
-    group.append(...items);
-    panel.append(group);
-  }
-  row(flag('wireframe', 'Wireframe'), flag('stressHeatmap', 'Stress Heatmap'));
-  const pause = button('Pause', () => {
-    engine.paused = !engine.paused;
-    pressed(pause, engine.paused);
-  });
-  pressed(pause, engine.paused);
-  row(pause, button('+1 Frame', () => {
-    engine.paused = true;
-    pressed(pause, true);
-    engine.stepFixed();
-    clock.step += engine.accumulator.fixedDt;
-  }));
-  const speeds: HTMLButtonElement[] = [];
-  for (const speed of [1, .35, .15]) {
-    const option = button(speed === 1 ? '1.0×' : speed + '×', () => {
-      clock.scale = speed;
-      speeds.forEach(item => pressed(item, item === option));
-    });
-    pressed(option, speed === clock.scale);
-    speeds.push(option);
-  }
-  row(...speeds);
-  row(button('+500 币', () => engine.progress.grantCoins(500)), button('解锁全部', () => {
-    const locked = engine.economy.getCatalog().filter(item => !item.unlocked);
-    engine.progress.grantCoins(locked.reduce((total, item) => total + item.cost, 0));
-    for (const item of locked) engine.buyShopItem(item.category, item.id);
-  }));
-  row(
-    button('Poke', () => engine.pokeCenter()),
-    button('Pour FX', () => engine.bus.emit('craft:pour_fx', { paletteId: engine.recipe.paletteId })),
-    button('Sprinkle FX', () => engine.bus.emit('craft:sprinkle_fx', {
-      addin: engine.recipe.addin === 'none' ? 'sugar_sprinkles' : engine.recipe.addin,
-    })),
-    button('Recoat Shell', () => engine.recoatShell()),
-    button('Reset', () => engine.resetShape()),
-  );
-  function switcher<T extends string>(name: string, choices: readonly { name: string; id: T }[],
-    read: () => T, change: (value: T) => void) {
-    const label = document.createElement('label');
-    const select = document.createElement('select');
-    for (const item of choices) select.add(new Option(item.name, item.id));
-    select.onchange = () => change(select.value as T);
-    label.append(name, select);
-    panel.append(label);
-    return () => { select.value = read(); };
-  }
-  const syncToy = switcher('Toy', TOY_CATALOG, () => engine.selectedToyId, id => engine.selectToy(id));
-  const syncFinish = switcher('Finish', MATERIAL_FINISHES, () => engine.recipe.finish,
-    finish => engine.updateRecipe({ finish }));
-  const syncShell = switcher('Shell Style', SHELL_STYLES, () => engine.recipe.shellStyle,
-    shellStyle => engine.updateRecipe({ shellEnabled: true, shellStyle }));
-  const syncProfile = switcher('Profile', VISUAL_PROFILE_LIST, () => engine.settings.visualProfile,
-    visualProfile => engine.updateSettings({ visualProfile }));
-  engine.bus.on('diy:updated', () => { syncToy(); syncFinish(); syncShell(); });
-  engine.bus.on('profile:changed', syncProfile);
+  panel.setAttribute('aria-label', 'Studio Lab');
+  chip.setAttribute('aria-controls', panel.id);
+  chip.setAttribute('aria-expanded', 'false');
 
-  // Sample wall time independently of the simulation's time scale and pause state.
-  let start = 0, frames = 0, frame = 0;
+  const header = el('header');
+  const title = el('div', 'lab-title', 'STUDIO LAB');
+  const close = button('✕', () => { hide(); chip.focus(); }, 'lab-close');
+  close.setAttribute('aria-label', '关闭实验室');
+  title.append(el('small', '', 'DEV'), close);
+  const metrics = el('div', 'lab-metrics');
+  const [fps, fingers, strain, shell, mix, peak] = Array.from({ length: 6 }, () => el('span'));
+  metrics.append(fps, fingers, strain, shell, mix, peak);
+  const nav = el('div', 'lab-tabs');
+  nav.setAttribute('role', 'tablist');
+  header.append(title, metrics, nav);
+  panel.append(header);
+
+  const sound = buildAudioTab(ctx);
+  const fracture = buildShellTab(ctx);
+  const physics = buildPhysicsTab(ctx);
+  const sandbox = buildSandboxTab(ctx);
+  const views = [sound, fracture, physics, sandbox];
+  let active = 0;
+  const tabs = ['🎧 试音台', '🍫 糖壳', '🫧 物理', '⚡ 沙盒'].map((label, index) => {
+    const tab = button(label, () => select(index), 'lab-tab');
+    const { root } = views[index];
+    tab.id = `lab-tab-${index}`;
+    root.id = `lab-view-${index}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', root.id);
+    root.setAttribute('role', 'tabpanel');
+    root.setAttribute('aria-labelledby', tab.id);
+    nav.append(tab);
+    panel.append(root);
+    return tab;
+  });
+  const sync = () => views[active].sync();
+  function select(index: number) {
+    if (views[active] === fracture && index !== active) fracture.stopBurst();
+    active = index;
+    tabs.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === active));
+      tab.tabIndex = i === active ? 0 : -1;
+      views[i].root.hidden = i !== active;
+    });
+    sync();
+  }
+  select(0);
+  nav.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    select((active + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length);
+    tabs[active].focus();
+  });
+
+  let meter: LevelMeter | null = null;
+  let awaitingGraph = false;
+  let frame = 0, frames = 0, start = 0, windowPeak = -Infinity;
+  function attach() {
+    meter = audio.attachLevelMeter();
+    awaitingGraph = !meter && !audioBank(audio);
+  }
+  function report(rate: string) {
+    const t = engine.telemetry;
+    fps.textContent = `FPS ${rate}`;
+    fingers.textContent = `fingers ${t.activeFingerCount}`;
+    strain.textContent = `strain ${t.strainEnergy.toFixed(3)}`;
+    shell.textContent = `shell ${Math.round(engine.shell.getShatteredRatio() * 100)}%`;
+    mix.textContent = audio.audioProfileMode;
+    peak.textContent = `peak ${Number.isFinite(windowPeak) ? windowPeak.toFixed(1) : '–'} dBFS`;
+    windowPeak = -Infinity;
+    if (views[active] === sandbox) sandbox.refreshTiers();
+  }
+  // Wall time, independent of pause and slow motion. Keep short peaks between reports.
   function sample(now: number) {
+    if (awaitingGraph && audioBank(audio)) attach();
+    if (meter) windowPeak = Math.max(windowPeak, sound.measure(meter.sample()));
     frames++;
-    if (now - start >= 300) {
-      const t = engine.telemetry;
-      metrics.textContent = [
-        `FPS ${Math.round(1000 * frames / (now - start))}   fingers ${t.activeFingerCount}`,
-        `strain ${t.strainEnergy.toFixed(3)}   wobble ${t.wobbleEnergy.toFixed(3)}`,
-        `compression ${t.peakCompression.toFixed(3)}`,
-        `shell ${Math.round(t.shatteredRatio * 100)}%   bubbles ${t.remainingBubbles}`,
-      ].join('\n');
+    if (now - start >= 250) {
+      report(String(Math.round(1000 * frames / (now - start))));
       frames = 0;
       start = now;
     }
     frame = requestAnimationFrame(sample);
   }
+
+  const off: (() => void)[] = [];
+  function hide() {
+    panel.hidden = true;
+    chip.setAttribute('aria-expanded', 'false');
+    cancelAnimationFrame(frame);
+    meter?.dispose();
+    meter = null;
+    fracture.stopBurst();
+    for (const unsubscribe of off.splice(0)) unsubscribe();
+  }
   function toggle() {
-    panel.hidden = !panel.hidden;
-    chip.setAttribute('aria-expanded', String(!panel.hidden));
-    if (panel.hidden) return cancelAnimationFrame(frame);
-    syncToy();
-    syncFinish();
-    syncShell();
-    syncProfile();
+    if (!panel.hidden) return hide();
+    if (document.documentElement.dataset.zen === 'on') return;
+    panel.hidden = false;
+    chip.setAttribute('aria-expanded', 'true');
+    off.push(engine.bus.on('diy:updated', sync), engine.bus.on('settings:changed', sync),
+      engine.bus.on('shell:reset', fracture.stopBurst), engine.bus.on('toy:changed', fracture.stopBurst));
+    sync();
+    attach();
+    sound.resetMeter();
+    windowPeak = -Infinity;
+    report('–');
     start = performance.now();
     frames = 0;
     frame = requestAnimationFrame(sample);
   }
+  engine.bus.on('cinema:changed', ({ enabled }) => { if (enabled && !panel.hidden) hide(); });
   window.addEventListener('keydown', event => {
     if (event.key !== 'F9' || event.repeat) return;
     event.preventDefault();
     toggle();
   });
-  document.body.append(style, chip, panel);
+  document.body.append(chip, panel);
 }

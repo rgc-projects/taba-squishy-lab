@@ -82,7 +82,7 @@ export class TransientPlayer {
 
     const level = this.ctx.createGain();
     const env = level.gain;
-    gain = Math.min(.62, gain);
+    gain = Math.min(bank === 'silicone_peel' ? .54 : .62, gain);
     env.value = 0;
     env.setValueAtTime(0, when);
     const attack = options.stroke ? .009 : bank === 'silicone_peel' || bank === 'foam_exhale' ? .018 : .004;

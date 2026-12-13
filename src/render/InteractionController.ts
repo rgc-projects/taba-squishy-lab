@@ -19,6 +19,7 @@ interface Drag {
   x: number;
   y: number;
   pressure: number;
+  holdSec?: number;
 }
 
 function halo() {
@@ -140,13 +141,14 @@ export class InteractionController {
     const point = hit?.point ?? new T.Vector3();
     const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
     const pinch = tool === 'pinch' || (tool === 'knead' && e.shiftKey);
+    const ramp = e.pointerType === 'mouse' && mode === 'knead' && (tool === 'knead' || tool === 'pinch');
     const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
       ? this.camera.getWorldDirection(new T.Vector3()) : up;
     const normal = hit?.normal ?? up.clone();
     const drag: Drag = {
       id: e.pointerId, mode, pinch, point, target: point.clone(), normal,
       plane: new T.Plane().setFromNormalAndCoplanarPoint(planeAxis,point),
-      x: e.clientX, y: e.clientY, pressure: this.pressure(e),
+      x: e.clientX, y: e.clientY, pressure: ramp ? .46 : this.pressure(e), holdSec: ramp ? 0 : undefined,
     };
     this.canvas.setPointerCapture(e.pointerId);
     this.drags.set(e.pointerId, drag);
@@ -179,7 +181,7 @@ export class InteractionController {
           point.z /= k;
         }
         drag.target.copy(point);
-        drag.pressure = this.pressure(e);
+        if (drag.holdSec === undefined) drag.pressure = this.pressure(e);
       }
     }
     drag.x = e.clientX;
@@ -227,6 +229,10 @@ export class InteractionController {
     this.updateCamera(1 - Math.exp(-13 * dt));
     for (const d of this.drags.values()) {
       if (d.mode === 'orbit') continue;
+      if (d.holdSec !== undefined) {
+        d.holdSec = Math.min(.30, d.holdSec + dt);
+        d.pressure = .46 + .46 * T.MathUtils.smoothstep(d.holdSec, 0, .30);
+      }
       const old = d.point.clone();
       d.point.lerp(d.target, this.macro || d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
       const velocity = d.point.clone().sub(old).divideScalar(Math.max(.001,dt)).clampLength(0,8);

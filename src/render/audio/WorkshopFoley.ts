@@ -1,6 +1,6 @@
 import type { GameEventMap } from '../../core/EventBus';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
-import type { FoleyOutput } from './AsmrAudioEngine';
+import type { FoleyOutput } from './AudioGraph';
 import { unit } from './MaterialProfiles';
 
 export class WorkshopFoley {
@@ -9,7 +9,7 @@ export class WorkshopFoley {
   private nextComplete = 0;
   private sealed = false;
 
-  constructor(private readonly platform: PlatformBridge, private readonly output: () => FoleyOutput | undefined) {}
+  constructor(private readonly platform: Pick<PlatformBridge, 'vibrate'>, private readonly output: () => FoleyOutput | undefined) {}
 
   spoon({ pos, intensity, onShell, onSlime, audioProfile }: GameEventMap['tool:spoon_hit'], shellBusy: boolean) {
     const out = this.output();
@@ -30,7 +30,7 @@ export class WorkshopFoley {
     }
   }
 
-  stamp({ pos, intensity }: GameEventMap['tool:stamp_press']) {
+  stamp({ pos, intensity }: Pick<GameEventMap['tool:stamp_press'], 'pos' | 'intensity'>) {
     this.platform.vibrate('poke');
     const out = this.output();
     out?.player.play('foam_exhale', out.now, pos.x, .16 + .11 * unit(intensity),
@@ -59,7 +59,7 @@ export class WorkshopFoley {
     player.play('icing_crack', now + .55, -.08, .09, { filter: ['lowpass', 3300], accent: true });
   }
 
-  seal({ sealed }: GameEventMap['craft:bag_seal']) {
+  seal({ sealed }: Pick<GameEventMap['craft:bag_seal'], 'sealed'>) {
     if (sealed && !this.sealed) {
       const out = this.output();
       out?.player.play('bag_snap', out.now, .22, .28, { rate: 1.06 });

@@ -1,7 +1,13 @@
+export interface LevelMeter {
+  sample(): { rms: number; peak: number; db: number };
+  dispose(): void;
+}
+
 export class MasterChain {
   readonly input: BiquadFilterNode;
   private readonly master: GainNode;
   private readonly nodes: AudioNode[] = [];
+  private meters?: Set<LevelMeter>;
 
   constructor(private readonly ctx: AudioContext, volume: number) {
     const eq = (type: BiquadFilterType, hz: number, db: number) => {
@@ -40,7 +46,35 @@ export class MasterChain {
     this.master.gain.setTargetAtTime(volume * .78, this.ctx.currentTime, .018);
   }
 
+  attachMeter(): LevelMeter | null {
+    const analyser = this.ctx.createAnalyser?.();
+    if (!analyser?.getFloatTimeDomainData) return null;
+    analyser.fftSize = 1024;
+    const samples = new Float32Array(analyser.fftSize);
+    this.master.connect(analyser);
+    const meter: LevelMeter = {
+      sample() {
+        analyser.getFloatTimeDomainData(samples);
+        let power = 0, peak = 0;
+        for (const value of samples) {
+          power += value * value;
+          peak = Math.max(peak, Math.abs(value));
+        }
+        const rms = Math.sqrt(power / samples.length);
+        return { rms, peak, db: 20 * Math.log10(Math.max(1e-6, rms)) };
+      },
+      dispose: () => {
+        if (!this.meters?.delete(meter)) return;
+        this.master.disconnect(analyser);
+        analyser.disconnect();
+      },
+    };
+    (this.meters ??= new Set()).add(meter);
+    return meter;
+  }
+
   dispose() {
+    this.meters?.forEach(meter => meter.dispose());
     for (const node of this.nodes) node.disconnect();
   }
 }
