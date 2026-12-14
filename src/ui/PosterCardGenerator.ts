@@ -1,6 +1,7 @@
+import { POSTCARD_STAMPS } from '../core/data/collection';
 import { ADDIN_BY_ID, FINISH_BY_ID, GLAZE_BY_ID, SHELL_BY_ID, TOY_BY_ID } from '../core/data/toys';
 import { encodeRecipeCode } from '../core/RecipeCode';
-import type { SavedRecipe, VisualProfileId } from '../core/types';
+import type { PostcardStampId, SavedRecipe, VisualProfileId } from '../core/types';
 
 export interface PosterOptions {
   name: string;
@@ -9,6 +10,7 @@ export interface PosterOptions {
   zenLevel: number;
   profile: VisualProfileId;
   squishCount?: number;
+  stampId?: PostcardStampId;
 }
 
 const palettes = {
@@ -41,6 +43,61 @@ function recipeLabels(r: SavedRecipe) {
   if (r.shellEnabled) labels.push(SHELL_BY_ID[r.shellStyle].name);
   if (r.bagEnabled) labels.push('Taba 密封袋');
   return labels;
+}
+
+function seal(ctx: CanvasRenderingContext2D, stampId: PostcardStampId) {
+  const stamp = POSTCARD_STAMPS.find(s => s.id === stampId);
+  if (!stamp) return;
+  ctx.save();
+  ctx.translate(589, 153);
+  ctx.rotate(.18);
+  const lacquer = ctx.createLinearGradient(-34, -58, 24, 61);
+  [stamp.wax, '#ffc495', stamp.wax, stamp.wax, '#552237', stamp.wax].forEach((color, i) =>
+    lacquer.addColorStop(i / 5, color));
+  ctx.shadowColor = '#40112380';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 5;
+  ctx.fillStyle = lacquer;
+  ctx.beginPath();
+  for (let i = 0; i <= 144; i++) {
+    const angle = Math.PI * i / 72;
+    const r = 62 + 2 * Math.cos(13 * angle) + 1.5 * Math.sin(7 * angle);
+    ctx.lineTo(r * Math.cos(angle), r * Math.sin(angle));
+  }
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 2;
+  const gold = '#ffe6a7';
+  for (const radius of [54, 35]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = stamp.wax;
+    ctx.fill();
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = gold;
+    ctx.stroke();
+  }
+  ctx.fillStyle = gold;
+  ctx.font = 'bold 12px sans-serif';
+  for (const [label, step, y] of [['ATELIER V3', .235, -44], ['· 限定邮戳 ·', -.305, 44]] as const) {
+    [...label].forEach((ch, i) => {
+      ctx.save();
+      ctx.rotate((i - (label.length - 1) / 2) * step);
+      ctx.fillText(ch, 0, y);
+      ctx.restore();
+    });
+  }
+  if (stampId === 'golden_paw') {
+    for (const [x, y, r] of [[-18,-7,5], [-7,-16,6], [7,-16,6], [18,-7,5], [0,8,14]]) {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else {
+    ctx.font = 'bold 39px serif';
+    ctx.fillText(stamp.icon, 0, 2);
+  }
+  ctx.restore();
 }
 
 export async function renderPostcardPoster(opts: PosterOptions): Promise<string> {
@@ -137,6 +194,7 @@ export async function renderPostcardPoster(opts: PosterOptions): Promise<string>
     text(`揉捏 ${opts.squishCount} 次`, 541, 619, 18, accent, 140);
   }
   ctx.restore();
+  if (opts.stampId && opts.stampId !== 'none') seal(ctx, opts.stampId);
 
   text(opts.name, 360, 696, 38, ink, 578);
   ctx.font = `bold 20px ${sans}`;

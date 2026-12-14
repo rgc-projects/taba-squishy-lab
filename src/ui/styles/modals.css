@@ -37,7 +37,7 @@
 .gallery-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .gallery-redeem, .gallery-postcard { color: var(--accent); }
 .gallery-postcard { background: var(--tint); }
-.creation-grid, .catalog-grid, .metrics, .themes {
+.creation-grid, .catalog-grid, .metrics, .themes, .dish-picker {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
@@ -104,6 +104,23 @@
   background:
     radial-gradient(ellipse 32px 12px at 50% 60%, var(--dish) 85%, var(--rim) 90%, transparent 100%),
     linear-gradient(170deg, var(--back) 38%, var(--table) 39%);
+}
+.dish-picker { gap: 7px; }
+.dish-picker button { border-radius: 16px; padding: 7px 2px; font-size: 12px; white-space: normal; }
+.dish-swatch {
+  display: block;
+  border-radius: 50%;
+  width: 90%;
+  height: auto;
+  box-shadow: 0 3px 5px #61332424;
+}
+.dish-picker .dish-swatch { width: 40px; margin: 0 auto 4px; }
+.dish-picker .is-locked .dish-swatch { transform: translateX(-17px); }
+.dish-picker .lock-price { top: 12px; font-size: 10px; padding-inline: 2px; }
+@media (max-width: 380px) {
+  .dish-picker button { font-size: 11px; }
+  .dish-picker .dish-swatch { width: 32px; }
+  .dish-picker .lock-price { top: 9px; }
 }
 .preferences { padding: 8px 16px; }
 .preferences > * { display: flex; gap: 12px; align-items: center; min-height: 42px; }
@@ -291,6 +308,9 @@
 .gacha-reveal button { width: 84%; color: var(--accent); border-color: var(--accent); }
 
 .shop-grid { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+@media (min-width: 621px) {
+  .shop-grid:last-child { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .shop-grid article {
   position: relative;
   align-items: center;

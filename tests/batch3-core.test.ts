@@ -308,13 +308,13 @@ describe('Platform bridge', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(100);
     const lifecycle = vi.spyOn(PlatformBridge.prototype, 'bindLifecycle').mockReturnValue(() => {});
     const insets = vi.spyOn(PlatformBridge.prototype, 'applySafeInsets');
-    const save = vi.spyOn(ProgressStore.prototype, 'save').mockImplementation(() => {});
+    const save = vi.spyOn(ProgressStore.prototype, 'save').mockReturnValue(true);
     vi.spyOn(sdk, 'init').mockResolvedValue();
     vi.spyOn(sdk.telemetry, 'installGlobalHandlers').mockImplementation(() => {});
-    const sampleInput = vi.fn();
+    const sampleInput = vi.fn(), cancelInput = vi.fn();
     let enter!: () => void;
     vi.doMock('../src/render/SquishyRenderer', () => ({
-      SquishyRenderer: class { resize() {} render() {} sampleInput = sampleInput; },
+      SquishyRenderer: class { resize() {} render() {} sampleInput = sampleInput; cancelInput = cancelInput; },
     }));
     vi.doMock('../src/dev/DevVfxLab', () => ({ mountDevVfxLab() {} }));
     vi.doMock('../src/ui/SplashView', () => ({
@@ -337,8 +337,10 @@ describe('Platform bridge', () => {
       const [{ onPause, onResume }] = lifecycle.mock.calls[0];
       expect(frames.size).toBe(1);
       onPause();
+      expect(cancelInput).toHaveBeenCalledOnce();
       Object.assign(doc, { hidden: true });
       events.dispatchEvent(new Event('visibilitychange'));
+      expect(cancelInput).toHaveBeenCalledTimes(2);
       onResume();
       expect(frames.size).toBe(0);
       expect(ctx.suspend).toHaveBeenCalledOnce();

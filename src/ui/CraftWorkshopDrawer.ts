@@ -245,6 +245,11 @@ export class CraftWorkshopDrawer {
   }
 
   private async upload(photo: File) {
+    if (photo.size > 10 * 1024 * 1024) {
+      this.cancelUpload();
+      this.actions.showToast('图片过大，请选择 10MB 以内的图片');
+      return;
+    }
     const request = ++this.requestId;
     this.complete.disabled = true;
     try {

@@ -33,6 +33,7 @@ it('ignores the welcome poke, hides the hint in craft or Zen, then remembers the
   expect(hint.hidden).toBe(true);
   hud.start();
   expect(hint.hidden).toBe(false);
+  expect(hint.textContent).toContain('隔袋揉捏');
   game.enterCraftMode();
   expect(hint.hidden).toBe(true);
   game.exitCraftMode();
@@ -91,7 +92,7 @@ it('updates the notification on claims, draws and purchases, and redirects locke
   chip.click();
   expect(shop.isOpen() && !find('#shop-panel-shop').hidden).toBe(true);
   expect(game.selectedToyId).toBe('taba_paw');
-  game.progress.grantCoins(2000);
+  game.progress.grantCoins(2200);
   for (const locked of game.economy.getCatalog().filter(i => !i.unlocked)) game.buyShopItem(locked.category, locked.id);
   expect(game.progress.coins).toBeGreaterThan(85);
   expect(badge()).toBe(false);
@@ -150,6 +151,32 @@ it('defaults to customer mode on the eighth wish, still allows switching and res
   game.hydrateSave(game.exportSave());
   hud.syncAll();
   expect(named('委托').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('offers inline help for a rejected delivery, clears it on eligibility and keeps skip free', () => {
+  const { hud, game, named, find } = studio();
+  hud.start();
+  const order = game.customerOrders.currentOrder = {
+    ...game.customerOrders.currentOrder, requiredToyId: 'cloud_bear', requireBag: true,
+  };
+  named('委托').click();
+  const deliver = named('✨ 交付');
+  expect(deliver.classList.contains('is-muted')).toBe(true);
+  deliver.click();
+  expect(find('.delivery-hint').textContent).toContain('云朵熊');
+  expect(find('.rating-banner')).toBeNull();
+  expect(game.customerOrders.currentOrder).toBe(order);
+  game.selectToy('cloud_bear');
+  game.updateRecipe({ bagEnabled: true });
+  expect(deliver.classList.contains('is-muted')).toBe(false);
+  expect(find('.delivery-hint')).toBeNull();
+  expect(find('.order-card').textContent).toContain(order.quote);
+  game.selectToy('taba_paw');
+  deliver.click();
+  named('↻').click();
+  expect(find('.delivery-hint')).toBeNull();
+  expect(game.customerOrders.currentOrder).not.toBe(order);
+  expect(game.progress.coins).toBe(30);
 });
 
 it.each(['S', 'A', 'B'])('keeps live requirements and %s delivery payout in sync', grade => {

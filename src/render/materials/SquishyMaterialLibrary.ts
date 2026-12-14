@@ -141,7 +141,7 @@ export class SquishyMaterialLibrary {
 }
 
 export function applyToyMaterial(mat: T.MeshPhysicalMaterial, preset: ToyMaterialPreset,
-  recipe: DiyRecipe, customMap: T.Texture | null) {
+  recipe: DiyRecipe, customMap: T.Texture | null, highQuality = true) {
   const u: ReturnType<typeof uniforms> = mat.userData.studio;
   const flock = recipe.finish === 'velvet_flocking', foam = recipe.finish === 'memory_foam';
   // Vertex pigments already contain the linear palette, including the base.
@@ -151,10 +151,11 @@ export function applyToyMaterial(mat: T.MeshPhysicalMaterial, preset: ToyMateria
   mat.roughness = preset.roughness;
   mat.clearcoat = preset.clearcoat;
   mat.clearcoatRoughness = .045 + preset.roughness * .24;
-  mat.transmission = preset.transmission;
+  mat.transmission = highQuality ? preset.transmission : 0;
   mat.ior = preset.ior;
-  mat.opacity = preset.opacity;
-  mat.transparent = preset.opacity < 1;
+  const translucency = !highQuality && preset.transmission > .2 ? .14 * preset.transmission : 0;
+  mat.opacity = preset.opacity * (1 - translucency);
+  mat.transparent = mat.opacity < 1;
   mat.sheen = preset.sheen;
   mat.sheenRoughness = flock ? .93 : .54;
   mat.sheenColor.set(preset.sssColor);

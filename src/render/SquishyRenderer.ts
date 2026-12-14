@@ -44,6 +44,7 @@ function strainField(data: SculptedToyMeshData) {
 export class SquishyRenderer {
   readonly scene = new T.Scene();
   readonly camera = new T.PerspectiveCamera(40,1,.08,55);
+  private readonly captureCam = new T.PerspectiveCamera(39, 1, .08, 55);
   readonly renderer: T.WebGLRenderer;
   currentFps = 0;
 
@@ -66,9 +67,23 @@ export class SquishyRenderer {
   private palette = '';
   private time = 0;
   private frames = 0;
+  private frameCount = 0;
+  private uploads = 0;
+  private readonly frameTimes = new Float32Array(120);
+  private lastSculptRev = -1;
+  private bounds = bowlBounds;
+  private appearanceDirty = true;
+  private highQuality = true;
   private elapsed = 0;
   private crinkle = 0;
   private disposed = false;
+
+  get geometryUploads() { return this.uploads; }
+  get framesRendered() { return this.frameCount; }
+  get p95FrameMs() {
+    const n = Math.min(this.frameCount, this.frameTimes.length);
+    return n ? this.frameTimes.slice(0, n).sort()[Math.ceil(n * .95) - 1] : 0;
+  }
 
   constructor(private host: HTMLElement, private engine: GameEngine, unlockAudio: () => void = () => {}) {
     const renderer = this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
@@ -76,7 +91,7 @@ export class SquishyRenderer {
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.domElement.className = 'squishy-canvas';
     host.appendChild(renderer.domElement);
-    this.stage = new StudioStage(this.scene, renderer, VISUAL_PROFILES[engine.settings.visualProfile]);
+    this.stage = new StudioStage(this.scene, renderer, VISUAL_PROFILES[engine.settings.visualProfile], engine.settings.dishSkin);
     this.pool = new SlimePoolRenderer(engine);
     this.toolProp.setPattern(engine.stampPattern);
     this.scene.add(this.pool.group, this.pool.bubbles, this.bag.mesh, this.toolProp.group);
@@ -88,7 +103,8 @@ export class SquishyRenderer {
     this.off = [
       bus.on('toy:changed', () => this.rebuild()),
       bus.on('diy:updated', () => this.refreshAppearance()),
-      bus.on('profile:changed', e => this.stage.applyProfile(VISUAL_PROFILES[e.profile])),
+      bus.on('profile:changed', e => this.stage.applyProfile(VISUAL_PROFILES[e.profile], engine.settings.dishSkin)),
+      bus.on('dish:changed', e => this.stage.applyDish(VISUAL_PROFILES[engine.settings.visualProfile], e.dishSkin)),
       bus.on('settings:changed', () => this.resize()),
       bus.on('tool:changed', this.input.cancel),
       bus.on('stamp:changed', e => this.toolProp.setPattern(e.pattern)),
@@ -149,6 +165,7 @@ export class SquishyRenderer {
 
   refreshAppearance(): void {
     if (this.disposed) return;
+    this.appearanceDirty = true;
     const { recipe } = this.engine;
     this.loadPhoto(recipe.customImageDataUrl);
     this.pool.group.visible = !this.toy;
@@ -174,6 +191,7 @@ export class SquishyRenderer {
     if (!this.glaze) {
       this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
         this.engine.getCurrentToy().bounds.y + .03, style);
+      this.glaze.setQuality(this.engine.settings.highQuality);
       this.scene.add(this.glaze.group);
     } else {
       this.glaze?.setStyle(style);
@@ -184,7 +202,8 @@ export class SquishyRenderer {
   private applySurface() {
     const toy = this.engine.selectedToyId;
     const map = this.photo ?? (toy === 'cloud_bear' ? this.face : toy === 'jelly_bunny' ? this.bunnyFace : null);
-    applyToyMaterial(this.library.material, this.engine.getMaterialPreset(), this.engine.recipe, map);
+    applyToyMaterial(this.library.material, this.engine.getMaterialPreset(), this.engine.recipe, map,
+      this.engine.settings.highQuality);
   }
 
   setCustomPhoto(dataUrl: string | null): void {
@@ -216,6 +235,13 @@ export class SquishyRenderer {
     if (this.disposed) return;
     const w = this.host.clientWidth || window.innerWidth, h = this.host.clientHeight || window.innerHeight;
     const high = this.engine.settings.highQuality;
+    if (high !== this.highQuality) {
+      this.highQuality = high;
+      this.stage.setQuality(high);
+      this.glaze?.setQuality(high);
+      if (this.toy) this.applySurface();
+      else this.pool.refreshAppearance();
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25));
     this.renderer.transmissionResolutionScale = high ? .85 : .5;
     this.renderer.setSize(w,h,false);
@@ -231,9 +257,9 @@ export class SquishyRenderer {
 
   private sync(dt: number) {
     const { sculpt } = this.engine;
-    this.pool.update(this.time,dt);
-    const bounds = this.data ? sculpt.computeBounds() : bowlBounds;
-    if (this.data) {
+    const fluidChanged = this.pool.update(this.time,dt);
+    const changed = this.data ? sculpt.revision !== this.lastSculptRev : fluidChanged;
+    if (this.data && changed) {
       const geometry = this.data.geometry;
       const attr = geometry.attributes.position;
       attr.array.set(sculpt.pos);
@@ -241,16 +267,25 @@ export class SquishyRenderer {
       geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
       this.stress?.(sculpt.pos);
-      this.library.update(this.time,dt,bounds.maxY);
+      this.bounds = sculpt.computeBounds();
+      this.lastSculptRev = sculpt.revision;
     }
+    if (changed) this.uploads++;
+    const bounds = this.data ? this.bounds : bowlBounds;
+    if (this.data) this.library.update(this.time,dt,bounds.maxY);
     const surface = this.data ? sculpt : this.pool.sheet;
-    this.glaze?.update(surface, dt);
+    const glazeChanged = this.glaze?.update(surface, dt, changed || this.appearanceDirty);
     this.toolProp.update(this.engine.tool, this.input.getToolPose(), dt);
-    this.vfx.update(this.time,dt);
-    if (this.bag.mesh.visible) {
-      this.bag.update(surface,bounds,this.engine.getActiveFingers(),this.crinkle,this.time,
+    const fingers = this.engine.getActiveFingers();
+    const refit = this.appearanceDirty || changed || glazeChanged || fingers.length > 0
+      || this.crinkle >= .001 || this.bag.animating;
+    // Keep the wrapped inclusions and their supporting film in the same pose while asleep.
+    this.vfx.update(this.time, dt, !this.bag.mesh.visible || refit || this.engine.recipe.addin === 'holo_glitter');
+    if (this.bag.mesh.visible && refit) {
+      this.bag.update(surface,bounds,fingers,this.crinkle,this.time,
         this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip, this.vfx.addins.inclusionPositions);
     }
+    this.appearanceDirty = false;
     this.crinkle *= Math.exp(-8 * dt);
     this.stage.updateContactShadow(bounds);
   }
@@ -259,11 +294,14 @@ export class SquishyRenderer {
     if (!this.disposed) this.input.update(dtSec);
   }
 
-  render(dtSec: number): void {
+  cancelInput() { this.input.cancel(); }
+
+  render(dtSec: number, frameMs = dtSec * 1000): void {
     if (this.disposed) return;
     this.time += dtSec;
+    this.frameTimes[this.frameCount++ % this.frameTimes.length] = frameMs;
     this.frames++;
-    this.elapsed += dtSec;
+    this.elapsed += frameMs / 1000;
     if (this.elapsed >= .5) {
       this.currentFps = Math.round(this.frames / this.elapsed);
       this.frames = 0;
@@ -289,13 +327,16 @@ export class SquishyRenderer {
     canvas.width = canvas.height = size;
     const ctx = canvas.getContext('2d');
     if (!ctx || !side) return null;
-    const camera = this.camera.clone();
+    // Transmission targets in r172 are keyed by camera ID. Never clone per shot.
+    const camera = this.captureCam;
     this.sync(0);
-    camera.clearViewOffset();
+    camera.quaternion.copy(this.camera.quaternion);
     camera.aspect = 1;
-    const b = this.data ? this.engine.sculpt.computeBounds() : bowlBounds;
+    const b = this.data ? this.bounds : bowlBounds;
     const center = new T.Vector3(b.maxX + b.minX, b.maxY + b.minY, b.maxZ + b.minZ).multiplyScalar(.5);
-    let distance = Math.max(3.65,b.maxX-b.minX,b.maxY-b.minY,b.maxZ-b.minZ) * 1.87;
+    // Allow for the porcelain rim as well as the sculpt in both photo formats.
+    center.y *= .5;
+    let distance = Math.max(8.12, Math.max(b.maxX-b.minX,b.maxY-b.minY,b.maxZ-b.minZ) * 1.87);
     if (this.bag.mesh.visible) {
       // Fit the projected corners at the current orbit, including near seals.
       const points = this.bag.mesh.geometry.attributes.position;

@@ -1,6 +1,7 @@
+import { POSTCARD_STAMPS } from './data/collection';
 import { CRAFT_ORDERS } from './data/orders';
 import {
-  ADDIN_CATALOG, DEFAULT_SETTINGS, defaultRecipe, GLAZE_PALETTES, MATERIAL_FINISHES,
+  ADDIN_CATALOG, DEFAULT_SETTINGS, defaultRecipe, DISH_SKINS, GLAZE_PALETTES, MATERIAL_FINISHES,
   resolveShellStyle, TOY_CATALOG,
 } from './data/toys';
 import { SHOWCASE_LIMIT } from './systems/CraftWorkshopSystem';
@@ -63,6 +64,12 @@ function readRecipe(value: unknown, legacyToy?: unknown): SavedRecipe {
   };
 }
 
+function readThumbnail(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 120_000) return null;
+  const match = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  return match && match[1].length % 4 === 0 ? value : null;
+}
+
 function readShowcase(value: unknown): ShowcaseCreation[] {
   const items: ShowcaseCreation[] = [];
   if (!Array.isArray(value)) return items;
@@ -75,8 +82,7 @@ function readShowcase(value: unknown): ShowcaseCreation[] {
     items.push({
       id, name, createdAt: num(createdAt, 0, 0, Number.MAX_SAFE_INTEGER - 1),
       squishCount: Math.floor(num(squishCount)), recipe: readRecipe(recipe),
-      thumbnailDataUrl: typeof thumbnailDataUrl === 'string' && thumbnailDataUrl.startsWith('data:image/')
-        ? thumbnailDataUrl : null,
+      thumbnailDataUrl: readThumbnail(thumbnailDataUrl),
     });
     if (items.length === SHOWCASE_LIMIT) break;
   }
@@ -90,6 +96,7 @@ function sanitize(raw: Fields): SaveDataV3 {
   const tutorial = fields(raw.tutorial);
   const activeRecipe = readRecipe(raw.activeRecipe ?? raw.diy, raw.selectedToyId);
   const showcase = readShowcase(raw.showcase);
+  const activeOrderIndex = Math.floor(num(raw.activeOrderIndex)) % CRAFT_ORDERS.length;
   const visualProfile = choice(settings.visualProfile,
     ['cream_atelier', 'sakura_patisserie', 'midnight_lofi'] as const, defaults.visualProfile, {
       cream_studio: 'cream_atelier', sakura_candy: 'sakura_patisserie', midnight_cozy: 'midnight_lofi',
@@ -102,9 +109,14 @@ function sanitize(raw: Fields): SaveDataV3 {
       keys.push(`toy:${recipe.toyId}`, `palette:${recipe.paletteId}`, `addin:${recipe.addin}`);
     }
   }
+  const unlockedKeys = normalizeUnlockKeys(keys);
+  const dishSkin = choice(settings.dishSkin, DISH_SKINS.map(d => d.id), defaults.dishSkin);
+  const stamps = Array.isArray(raw.unlockedStamps) ? raw.unlockedStamps : [];
+  const unlockedStamps = POSTCARD_STAMPS.map(s => s.id).filter(id => stamps.includes(id));
   return {
-    schemaVersion: 3,
-    unlockedKeys: normalizeUnlockKeys(keys),
+    schemaVersion: 3, unlockedKeys,
+    dailySignatureClaimedDay: normalizeDaily({ lastClaimDay: raw.dailySignatureClaimedDay }).lastClaimDay,
+    unlockedStamps, selectedStamp: choice(raw.selectedStamp, unlockedStamps, 'none'),
     daily: normalizeDaily(fields(raw.daily)),
     customerCompletedCount: Math.floor(num(raw.customerCompletedCount)),
     tutorial: {
@@ -123,7 +135,8 @@ function sanitize(raw: Fields): SaveDataV3 {
       totalCrafted: Math.floor(num(stats.totalCrafted)),
     },
     completedOrderIds: Array.from(new Set(completed)),
-    activeOrderIndex: Math.floor(num(raw.activeOrderIndex)) % CRAFT_ORDERS.length,
+    activeOrderIndex,
+    activeOrderProgress: num(raw.activeOrderProgress, 0, 0, CRAFT_ORDERS[activeOrderIndex].targetCount),
     activeRecipe, showcase,
     settings: {
       masterVolume: num(settings.masterVolume, defaults.masterVolume, 0, 1),
@@ -132,6 +145,7 @@ function sanitize(raw: Fields): SaveDataV3 {
       ambientVolume: normalizeAmbientVolume(settings.ambientVolume),
       hapticsEnabled: bool(settings.hapticsEnabled, defaults.hapticsEnabled),
       visualProfile,
+      dishSkin: unlockedKeys.includes(`dish:${dishSkin}`) ? dishSkin : defaults.dishSkin,
       highQuality: bool(settings.highQuality, defaults.highQuality),
       defaultTool: choice(settings.defaultTool,
         ['knead', 'pinch', 'stretch', 'spoon', 'stamp', 'orbit'] as const, defaults.defaultTool),

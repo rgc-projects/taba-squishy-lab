@@ -3,8 +3,9 @@ import type { AmbientPresetId, GameSettings } from '../../core/types';
 import type { PlatformBridge } from '../../platform/PlatformBridge';
 import { auditionBanks, playAudition, type AuditionCue, type AuditionOptions } from './AudioAudition';
 import { createGraph } from './AudioGraph';
-import { bindAudioTiers, initialBanks, type AudioSelection } from './AudioTiers';
-import { materials, touchMix, unit, type Bank } from './MaterialProfiles';
+import { AudioSession } from './AudioSession';
+import { bindAudioTiers, type AudioSelection } from './AudioTiers';
+import { materials, touchMix, unit } from './MaterialProfiles';
 import { ShellFoley } from './ShellFoley';
 import { releaseFoley } from './ReleaseFoley';
 import type { AudioMixProfile } from './SpatialMixer';
@@ -14,15 +15,14 @@ export type { AudioMixProfile, AuditionCue, AuditionOptions };
 export type { FoleyOutput } from './AudioGraph';
 
 export class AsmrAudioEngine {
-  private graph?: ReturnType<typeof createGraph>;
+  private readonly session: AudioSession;
+  private get graph() { return this.session.graph; }
   private readonly off: (() => void)[];
   private readonly shell: ShellFoley;
   private volume = .72;
   private ambience: [AmbientPresetId, number, number] = ['off', 1, .36];
   private highQuality = true;
   private profile: AudioMixProfile = 'v32_binaural';
-  private disposed = false;
-  private suspended = false;
   private nextContact = 0;
   private nextRelease = 0;
   private nextPop = 0;
@@ -34,6 +34,11 @@ export class AsmrAudioEngine {
     const output = () => this.volume ? this.graph : undefined;
     const shell = this.shell = new ShellFoley(platform, output);
     const workshop = new WorkshopFoley(platform, output);
+    this.session = new AudioSession(() => {
+      const graph = createGraph(this.volume, this.highQuality, this.profile);
+      graph?.ambient.configure(...this.ambience);
+      return graph;
+    }, () => { this.silence(); workshop.resetClock(); });
     let cinema = false;
     let coat = 0;
     const complete = () => { if (!cinema) workshop.complete(); };
@@ -102,6 +107,13 @@ export class AsmrAudioEngine {
 
   get audioProfileMode() { return this.profile; }
 
+  getDiagnostics() {
+    return {
+      state: this.session.state, mixProfile: this.profile, stalledRecoveries: this.session.stalledRecoveries,
+      loadedBanks: this.graph?.bank.loadedBanks ?? 0,
+    };
+  }
+
   setMixProfile(profile: AudioMixProfile): void {
     this.profile = profile;
     this.graph?.mixer.setProfile(profile);
@@ -112,54 +124,33 @@ export class AsmrAudioEngine {
 
   async audition(cue: AuditionCue, opts: AuditionOptions = {}): Promise<boolean> {
     if (!this.volume) return false;
-    const graph = await this.prepare(auditionBanks(cue, opts));
-    if (!graph || !this.volume || this.suspended || graph !== this.graph || graph.ctx.state !== 'running') return false;
+    const graph = await this.session.prepare(auditionBanks(cue, opts));
+    if (!graph || !this.volume || this.session.suspended || graph !== this.graph || graph.ctx.state !== 'running') return false;
     return playAudition(graph, this.profile, cue, opts);
   }
 
   applySettings(settings: GameSettings) {
     this.volume = unit(settings.masterVolume) * unit(settings.asmrVolume);
-    this.ambience = [settings.ambientPreset, settings.masterVolume, settings.ambientVolume];
+    const { ambientPreset, masterVolume, ambientVolume } = settings;
+    const [preset, master, level] = this.ambience;
+    if (preset !== ambientPreset || master !== masterVolume || level !== ambientVolume) {
+      this.ambience = [ambientPreset, masterVolume, ambientVolume];
+      this.graph?.ambient.configure(...this.ambience);
+    }
     this.highQuality = settings.highQuality;
     this.platform.hapticsEnabled = settings.hapticsEnabled;
     this.graph?.master.configure(this.volume);
     this.graph?.mixer.configure(this.highQuality);
-    this.graph?.ambient.configure(...this.ambience);
     if (!this.volume) this.silence();
   }
 
-  async suspend(): Promise<void> {
-    this.suspended = true;
+  suspend(): Promise<void> {
     this.silence();
-    const ctx = this.graph?.ctx;
-    if (ctx && ctx.state !== 'closed') await ctx.suspend().catch(() => {});
+    return this.session.suspend();
   }
 
-  async resume(): Promise<void> {
-    this.suspended = false;
-    const ctx = this.graph?.ctx;
-    if (ctx && ctx.state !== 'closed') await ctx.resume().catch(() => {});
-  }
-
-  async unlock(initial: AudioSelection = {}): Promise<void> {
-    await this.prepare(initialBanks(initial));
-  }
-
-  private async prepare(banks: readonly Bank[]) {
-    if (this.disposed || this.suspended || typeof window === 'undefined') return;
-    if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
-    if (!this.graph) {
-      this.graph = createGraph(this.volume, this.highQuality, this.profile);
-      if (!this.graph) return;
-      this.graph.ambient.configure(...this.ambience);
-    }
-    const { ctx, bank } = this.graph;
-    if (ctx.state !== 'running') {
-      try { await ctx.resume(); } catch { return; }
-    }
-    if (!this.disposed && !this.suspended) await bank.ensure(banks);
-    return this.graph;
-  }
+  resume(): Promise<void> { return this.session.resume(); }
+  unlock(initial?: AudioSelection): Promise<void> { return this.session.unlock(initial); }
 
   private snap({ pos, intensity, gesture }: GameEventMap['bag:crinkle']) {
     if (gesture === 'contact' || intensity <= .33) return;
@@ -251,10 +242,7 @@ export class AsmrAudioEngine {
   }
 
   dispose() {
-    if (this.disposed) return;
-    this.disposed = true;
-    for (const off of this.off) off();
-    this.graph?.dispose();
-    this.graph = undefined;
+    for (const off of this.off.splice(0)) off();
+    this.session.dispose();
   }
 }

@@ -137,13 +137,16 @@ export class InteractionController {
 
   private down = (e: PointerEvent) => {
     if (this.drags.size >= 5 || this.drags.has(e.pointerId)) return;
-    this.unlock();
+    const first = this.drags.values().next().value;
+    if (first?.mode === 'orbit' || (first?.pinch && this.drags.size >= 2)) return;
     const tool = this.engine.tool;
     const hit = tool === 'orbit' || e.button === 2 ? null : this.pick(e);
+    if (first && !hit) return;
+    this.unlock();
     if (this.macro) this.hoverHit = hit;
     const point = hit?.point ?? new T.Vector3();
     const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
-    const pinch = tool === 'pinch' || (tool === 'knead' && e.shiftKey);
+    const pinch = first?.pinch ?? (tool === 'pinch' || (tool === 'knead' && e.shiftKey));
     const touchRamp = e.pointerType === 'touch' && (!e.pressure || e.pressure === .5);
     const ramp = (e.pointerType === 'mouse' || touchRamp) && mode === 'knead' && !this.macro;
     const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
@@ -157,11 +160,16 @@ export class InteractionController {
     };
     this.canvas.setPointerCapture(e.pointerId);
     this.drags.set(e.pointerId, drag);
+    if (first?.pinch) {
+      this.engine.endFingerContact(-first.id - 1);
+      this.contact(first, new T.Vector3(), false);
+    }
     if (hit) this.contact(drag, new T.Vector3(), true);
   };
 
   private move = (e: PointerEvent) => {
     const drag = this.drags.get(e.pointerId);
+    if (!drag && this.drags.size) return;
     if (this.macro && drag?.mode !== 'orbit') {
       const hit = this.hoverHit = this.pick(e);
       if (drag && hit) {
@@ -194,21 +202,26 @@ export class InteractionController {
     drag.y = e.clientY;
   };
 
-  private contact(d: Drag, velocity: T.Vector3, start: boolean) {
+  private contact(d: Drag, velocity: T.Vector3, start: boolean, restoreMirror = false) {
     if (d.mode === 'orbit') return;
     const p = d.point.clone(), dir = d.normal.clone().lerp(up,.54).normalize().negate();
     let pressure = d.pressure;
-    if (d.pinch) {
+    const mirrored = d.pinch && this.drags.size === 1;
+    if (mirrored) {
       const radius = Math.hypot(p.x,p.z);
       pressure = T.MathUtils.clamp(pressure + .48 * (d.initialRadius - radius), .12, 1);
       if (radius < .08) p.x = .08;
       dir.set(-p.x,0,-p.z).normalize();
+    } else if (d.pinch) {
+      for (const other of this.drags.values()) {
+        if (other !== d) dir.set(other.point.x - p.x, 0, other.point.z - p.z).normalize();
+      }
     }
-    for (let i = 0; i < (d.pinch ? 2 : 1); i++) {
+    for (let i = 0; i < (mirrored ? 2 : 1); i++) {
       // Pointer IDs can be hundreds apart. Keep the mirror in its own range.
       const id = i ? -d.id - 1 : d.id;
       if (i) { p.multiply(mirror); dir.multiply(mirror); velocity.multiply(mirror); }
-      if (start) this.engine.beginFingerContact(id,p,dir,d.mode,pressure);
+      if (start || (i && restoreMirror)) this.engine.beginFingerContact(id,p,dir,d.mode,pressure);
       else this.engine.moveFingerContact(id,p,dir,velocity,pressure);
     }
   }
@@ -220,15 +233,20 @@ export class InteractionController {
     this.drags.delete(e.pointerId);
     if (drag.mode === 'orbit') return;
     this.engine.endFingerContact(drag.id);
-    if (drag.pinch) this.engine.endFingerContact(-drag.id - 1);
+    if (drag.pinch) {
+      const remaining = this.drags.values().next().value;
+      if (remaining) this.contact(remaining, new T.Vector3(), false, true);
+      else this.engine.endFingerContact(-drag.id - 1);
+    }
   };
 
   cancel = () => {
     this.hoverHit = null;
-    for (const id of this.drags.keys()) {
+    const ids = [...this.drags.keys()];
+    this.drags.clear();
+    for (const id of ids) {
       if (this.canvas.hasPointerCapture(id)) this.canvas.releasePointerCapture(id);
     }
-    this.drags.clear();
     this.engine.clearAllFingers();
     for (const ring of this.rings) ring.visible = false;
   };

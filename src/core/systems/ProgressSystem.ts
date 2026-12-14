@@ -25,7 +25,10 @@ export class ProgressSystem {
     this.stats = { ...save.stats };
     this.completedOrderIds = [...save.completedOrderIds];
     this.activeOrderIndex = save.activeOrderIndex % CRAFT_ORDERS.length;
-    this.startOrder();
+    // After a full lap the IDs are history, not completion flags for the next lap.
+    const completed = this.completedOrderIds.length < CRAFT_ORDERS.length &&
+      this.completedOrderIds.includes(this.getCurrentOrderDef().id);
+    this.startOrder(!completed && save.schemaVersion === 3 ? save.activeOrderProgress : 0);
     this.bus.emit('progress:coins', { coins: this.coins, delta: 0 });
     this.publishZen();
   }
@@ -119,9 +122,10 @@ export class ProgressSystem {
     this.advance('craft_save', toy);
   }
 
-  private startOrder(): void {
+  private startOrder(savedProgress = 0): void {
     const def = this.getCurrentOrderDef();
-    this.activeOrder = { defId: def.id, progress: 0, completed: false };
+    const progress = Number.isFinite(savedProgress) ? Math.max(0, Math.min(def.targetCount, savedProgress)) : 0;
+    this.activeOrder = { defId: def.id, progress, completed: false };
     this.bus.emit('order:progress', { def, order: { ...this.activeOrder } });
   }
 

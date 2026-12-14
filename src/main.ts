@@ -7,9 +7,11 @@ import './ui/styles/share.css';
 import { sdk } from 'virtual:rgc-sdk';
 import { GameEngine } from './core/GameEngine';
 import { decodeRecipeCode } from './core/RecipeCode';
+import { localDayKey } from './core/systems/EconomySystem';
 import type { SaveDataV3 } from './core/types';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
+import { createSaveScheduler } from './platform/SaveScheduler';
 import { Telemetry } from './platform/Telemetry';
 import { AsmrAudioEngine } from './render/audio/AsmrAudioEngine';
 import { SquishyRenderer } from './render/SquishyRenderer';
@@ -50,7 +52,7 @@ syncTheme();
 engine.bus.on('profile:changed', syncTheme);
 
 const shop = new ShopGachaModal(app, engine);
-const onLocked = () => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁');
+const onLocked = (dish?: string) => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁', dish);
 const share = new SharePostcardModal(app, engine, {
   capturePhoto: () => renderer.captureStudioPhoto(640),
   shareNative: payload => platform.share(payload),
@@ -60,7 +62,7 @@ const showcase = new ShowcaseModal(app, engine, onLocked,
   item => share.openCreation(item), () => share.openCurrent(true));
 const settings = new SettingsModal(app, engine, {
   onLocked,
-  onSaveNow: save,
+  onSaveNow: () => saves.saveNow(),
   onResetSave: () => restore(store.reset()),
   onImportSave: code => {
     const data = decodeSaveCode(code);
@@ -117,12 +119,10 @@ function frameStudio() {
   const top = welcome ? 0 : hud.root.querySelector('.hud-actions')!.getBoundingClientRect().bottom;
   const space = Math.max(h * .25, lower.offsetTop - top);
   const camera = renderer.camera;
-  // Fit the largest packaged toy (about 4.1 units tall at camera distance 6.8).
-  // Reserve the near seal's expanded footprint before a press, never zoom mid-stroke.
-  const film = engine.recipe.bagEnabled;
-  const requiredFov = Math.atan(Math.max((film ? .345 : .30) * h / space, film ? .397 * h / w : 0)) * 360 / Math.PI;
+  // Fit the 5.26-unit plate and near seal between the controls, never zoom mid-stroke.
+  const requiredFov = Math.atan(Math.max(.425 * h / space, .415 * h / w)) * 360 / Math.PI;
   camera.fov = Math.max(camera.fov, requiredFov);
-  camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .44), w, h);
+  camera.setViewOffset(w, h, 0, Math.round(h / 2 - top - space * .41), w, h);
 }
 frameStudio();
 // The order switcher and flavor strip can change the clear band without a window resize.
@@ -139,52 +139,40 @@ engine.bus.on('settings:changed', frameStudio);
 function resize() { platform.applySafeInsets(); frameStudio(); }
 window.addEventListener('resize', resize);
 
-function save() { store.save(engine.exportSave()); }
-let restoring = false;
-function restore(data: SaveDataV3) {
-  restoring = true;
-  try {
-    engine.hydrateSave(data);
-    hud.syncAll();
-    settings.sync();
-    shop.sync();
-    save();
-  } finally { restoring = false; }
+function restore(data: SaveDataV3, fromCloud = false) {
+  saves.restore(data, fromCloud);
+  hud.syncAll();
+  settings.sync();
+  shop.sync();
 }
 const cloudSync = store.createCloudSync({ readLocal: () => engine.exportSave(), writeLocal: data => {
   // A late startup pull may change ownership while the shared toy is already on screen.
   const keepShared = engine.recipe === sharedSelection;
-  restore(data);
+  restore(data, true);
   if (shared && keepShared) engine.applySharedRecipe(shared);
 } });
+const saves = createSaveScheduler(engine, store, cloudSync);
 void sdk.init().then(() => {
   resize();
   sdk.platform.signalGameReady();
   return cloudSync.pullAndMerge();
 }).catch(() => telemetry.track('sync_unavailable'));
 
-// Never persist a partial snapshot while hydration publishes events.
-for (const event of ['showcase:updated', 'shop:unlocked', 'daily:claimed', 'gacha:drawn',
-  'customer:delivered', 'tutorial:updated'] as const) {
-  engine.bus.on(event, () => { if (!restoring) save(); });
-}
-engine.bus.on('craft:completed', save);
-let day = Math.floor(Date.now() / 86_400_000);
+let day = localDayKey(Date.now());
 function refreshDay() {
-  const current = Math.floor(Date.now() / 86_400_000);
+  const current = localDayKey(Date.now());
   if (current === day) return;
   day = current;
+  engine.customerOrders.refreshDay();
   hud.syncBadge();
   if (shop.isOpen()) shop.sync();
 }
 window.setInterval(() => {
   if (rafId === undefined) return;
   refreshDay();
-  save();
-  cloudSync.markDirty();
-  void cloudSync.push();
+  void saves.tick().catch(() => telemetry.track('sync_unavailable'));
 }, 6000);
-window.addEventListener('beforeunload', save);
+window.addEventListener('beforeunload', () => saves.flush());
 window.addEventListener('keydown', event => {
   if (welcome || event.isComposing) return;
   if (event.key === 'Escape') {
@@ -213,21 +201,23 @@ let rafId: number | undefined;
 let platformPaused = false;
 function frame(now: number) {
   rafId = requestAnimationFrame(frame);
-  const dtSec = Math.min(.05, Math.max(0, (now - lastTime) / 1000)) * clock.scale;
+  const frameMs = Math.max(0, now - lastTime);
+  const dtSec = Math.min(.05, frameMs / 1000) * clock.scale;
   lastTime = now;
   renderer.sampleInput(dtSec);
   engine.update(dtSec);
-  renderer.render(engine.paused ? clock.step : dtSec);
+  renderer.render(engine.paused ? clock.step : dtSec, frameMs);
   clock.step = 0;
 }
 
 function syncLifecycle() {
   if (document.hidden || platformPaused) {
+    renderer.cancelInput();
+    saves.flush();
     if (rafId === undefined) return;
     cancelAnimationFrame(rafId);
     rafId = undefined;
     void audio.suspend();
-    save();
   } else if (rafId === undefined) {
     refreshDay();
     lastTime = performance.now();

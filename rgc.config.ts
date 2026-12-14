@@ -35,7 +35,7 @@ export default defineRgcConfig({
       platform: 'taptap',
       cloud: 'taptap-cloud',
       appId: 'REPLACE_WITH_TAPTAP_APP_ID',
-      defaultRemoteConfig: { adsEnabled: false },
+      defaultRemoteConfig: { adsEnabled: false, allowWebMockFallback: false },
       gate: {
         maxBundleMB: 3.5,
         requireRelativeBase: true,

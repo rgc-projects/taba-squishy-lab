@@ -7,7 +7,7 @@ export class SplashView {
       <div class="splash-stars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
       <section class="splash-card glass" aria-labelledby="welcome">
         <p class="wordmark" lang="en">Taba Squishy Atelier</p>
-        <h1 id="welcome">软软捏捏屋 <span>2.0</span></h1>
+        <h1 id="welcome">软软捏捏屋 <span>3.0</span></h1>
         <div class="highlights">
           <span><svg viewBox="0 0 24 24"><path d="M8 13V5a2 2 0 014 0v6l6 1q3 1 2 5l-2 4h-9l-6-7q-1-4 5-1"/></svg>多指揉捏</span>
           <span><svg viewBox="0 0 24 24"><path d="M9 3v6L3 19q-1 2 2 2h14q3 0 2-2L15 9V3M7 3h10M7 13q4-2 10 1"/></svg>自由调色</span>

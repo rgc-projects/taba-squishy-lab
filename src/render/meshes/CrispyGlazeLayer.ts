@@ -156,7 +156,7 @@ export class CrispyGlazeLayer {
     uRimColor: { value: new T.Color() }, uCrackColor: { value: new T.Color() },
     uCreviceColor: { value: new T.Color() },
     uFleckColor: { value: new T.Color() }, uHasFlecks: { value: 0 },
-    uTranslucent: { value: 0 },
+    uTranslucent: { value: 0 }, uLowQuality: { value: 0 },
     uCenterY: { value: 0 },
     uCoatProgress: { value: 1 }, uCoatHeight: { value: 1.5 }, uFrostRim: { value: 0 },
     uSink: { value: new Float32Array(PLATE_DIRS.length) },
@@ -176,6 +176,7 @@ export class CrispyGlazeLayer {
   private peelingMask = -1;
   private style?: ShellStyleDef;
   private coatTime = 1;
+  private sinkDepth = -1;
 
   constructor(private data: Coatable, private system: ShellSystem, centerY: number, style: ShellStyleDef) {
     this.surface = buildPlates(data, centerY);
@@ -200,9 +201,14 @@ export class CrispyGlazeLayer {
     this.setStyle(style);
   }
 
+  setQuality(highQuality: boolean) {
+    this.uniforms.uLowQuality.value = highQuality ? 0 : 1;
+  }
+
   setStyle(style: ShellStyleDef) {
     if (this.style === style) return;
     this.style = style;
+    this.sinkDepth = -1;
     const u = this.uniforms;
     u.uTranslucent.value = Number(style.translucent);
     u.uRimColor.value.set(style.rimColor);
@@ -234,16 +240,19 @@ export class CrispyGlazeLayer {
     u.uImpactPoint.value.copy(this.system.lastImpactPos);
     u.uImpactGlow.value = this.system.impactStrength;
     u.uCrackWidth.value = this.system.tuning.crackWidth;
+    let moved = this.sinkDepth !== this.system.tuning.sinkDepth;
+    this.sinkDepth = this.system.tuning.sinkDepth;
     let mask = 0, buckled = 0, peeling = 0;
     for (const p of this.system.plates) {
       if (p.peel >= 1) mask |= 1 << p.id;
       else if (p.peel > 0) peeling |= 1 << p.id;
       if (p.stage === 'buckled') buckled |= 1 << p.id;
       u.uStress.value[p.id] = p.cracked ? 1 : Math.min(.5, .5 * p.stress / this.system.tuning.crackThreshold);
+      moved ||= u.uSink.value[p.id] !== Math.fround(p.sink) || u.uPeel.value[p.id] !== Math.fround(p.peel);
       u.uSink.value[p.id] = p.sink;
       u.uPeel.value[p.id] = p.peel;
     }
-    if (mask === this.mask && buckled === this.buckledMask && peeling === this.peelingMask) return;
+    if (mask === this.mask && buckled === this.buckledMask && peeling === this.peelingMask) return moved;
     this.peelingMask = peeling;
     this.buckledMask = buckled;
     this.mask = mask;
@@ -266,6 +275,7 @@ export class CrispyGlazeLayer {
     }
     geometry.setDrawRange(0, count);
     index.needsUpdate = true;
+    return true;
   }
 
   // The film and the GPU must see exactly the same extruded, tilted vertices.
@@ -280,16 +290,18 @@ export class CrispyGlazeLayer {
     this.uniforms.uFrostRim.value = Number(freezeSpray);
   }
 
-  update(sculpt: { pos: ArrayLike<number> }, dt = 0) {
-    if (this.coatTime < 1) {
+  update(sculpt: { pos: ArrayLike<number> }, dt = 0, surfaceChanged = true) {
+    const coating = this.coatTime < 1;
+    if (coating) {
       this.coatTime = Math.min(1, this.coatTime + dt / .72);
       this.uniforms.uCoatProgress.value = 1 - (1 - this.coatTime) ** 3;
     }
+    const visible = this.group.visible;
     this.group.visible = this.system.enabled;
-    this.updatePlates();
-    if (!this.group.visible) return;
+    if (!this.group.visible) return visible;
+    const moved = this.updatePlates() || surfaceChanged || !visible;
     const { geometry, sources, lips } = this.surface;
-    if (geometry.drawRange.count) {
+    if (moved && geometry.drawRange.count) {
       const { position, normal, aLayer, aRest } = geometry.attributes;
       const normals = this.data.geometry.attributes.normal.array, p = sculpt.pos;
       for (let i = 0; i < sources.length; i++) {
@@ -346,6 +358,7 @@ export class CrispyGlazeLayer {
 
     this.drawDebris(this.shards, this.system.shards);
     this.drawDebris(this.crumbs, this.system.crumbs);
+    return moved || coating;
   }
 
   private drawDebris(pieces: typeof this.shards, pool: ShellShardState[]) {

@@ -18,7 +18,7 @@ export interface LabContext {
 }
 
 export function mountDevVfxLab(ctx: LabContext) {
-  const { audio, engine } = ctx;
+  const { audio, engine, renderer } = ctx;
   const chip = button('🧪 F9 Lab', toggle, 'lab-chip');
   const panel = el('aside', 'lab-panel');
   panel.id = 'studio-lab';
@@ -34,7 +34,9 @@ export function mountDevVfxLab(ctx: LabContext) {
   title.append(el('small', '', 'DEV'), close);
   const metrics = el('div', 'lab-metrics');
   const [fps, fingers, strain, shell, mix, peak] = Array.from({ length: 6 }, () => el('span'));
-  metrics.append(fps, fingers, strain, shell, mix, peak);
+  const timing = el('span'), uploads = el('span'), context = el('span');
+  context.title = 'Audio state / recoveries';
+  metrics.append(fps, timing, uploads, fingers, strain, shell, mix, context, peak);
   const nav = el('div', 'lab-tabs');
   nav.setAttribute('role', 'tablist');
   header.append(title, metrics, nav);
@@ -79,31 +81,38 @@ export function mountDevVfxLab(ctx: LabContext) {
   });
 
   let meter: LevelMeter | null = null;
-  let awaitingGraph = false;
-  let frame = 0, frames = 0, start = 0, windowPeak = -Infinity;
+  let meteredBank: ReturnType<typeof audioBank>;
+  let frame = 0, start = 0, windowPeak = -Infinity;
+  let lastFrames = 0, lastUploads = 0;
   function attach() {
+    meter?.dispose();
     meter = audio.attachLevelMeter();
-    awaitingGraph = !meter && !audioBank(audio);
+    meteredBank = audioBank(audio);
   }
-  function report(rate: string) {
+  function report(ms: number) {
     const t = engine.telemetry;
-    fps.textContent = `FPS ${rate}`;
+    const diag = audio.getDiagnostics();
+    const rate = (delta: number) => ms ? Math.round(1000 * delta / ms) : '–';
+    fps.textContent = `FPS ${rate(renderer.framesRendered - lastFrames)}`;
+    timing.textContent = `p95 ${renderer.p95FrameMs.toFixed(1)} ms`;
+    uploads.textContent = `${rate(renderer.geometryUploads - lastUploads)} uploads/s`;
+    lastFrames = renderer.framesRendered;
+    lastUploads = renderer.geometryUploads;
     fingers.textContent = `fingers ${t.activeFingerCount}`;
     strain.textContent = `strain ${t.strainEnergy.toFixed(3)}`;
     shell.textContent = `shell ${Math.round(engine.shell.getShatteredRatio() * 100)}%`;
-    mix.textContent = audio.audioProfileMode;
+    mix.textContent = diag.mixProfile;
+    context.textContent = `${diag.state} / ${diag.stalledRecoveries}`;
     peak.textContent = `peak ${Number.isFinite(windowPeak) ? windowPeak.toFixed(1) : '–'} dBFS`;
     windowPeak = -Infinity;
     if (views[active] === sandbox) sandbox.refreshTiers();
   }
   // Wall time, independent of pause and slow motion. Keep short peaks between reports.
   function sample(now: number) {
-    if (awaitingGraph && audioBank(audio)) attach();
+    if (meteredBank !== audioBank(audio)) attach();
     if (meter) windowPeak = Math.max(windowPeak, sound.measure(meter.sample()));
-    frames++;
     if (now - start >= 250) {
-      report(String(Math.round(1000 * frames / (now - start))));
-      frames = 0;
+      report(now - start);
       start = now;
     }
     frame = requestAnimationFrame(sample);
@@ -116,6 +125,7 @@ export function mountDevVfxLab(ctx: LabContext) {
     cancelAnimationFrame(frame);
     meter?.dispose();
     meter = null;
+    meteredBank = undefined;
     fracture.stopBurst();
     for (const unsubscribe of off.splice(0)) unsubscribe();
   }
@@ -130,9 +140,8 @@ export function mountDevVfxLab(ctx: LabContext) {
     attach();
     sound.resetMeter();
     windowPeak = -Infinity;
-    report('–');
+    report(0);
     start = performance.now();
-    frames = 0;
     frame = requestAnimationFrame(sample);
   }
   engine.bus.on('cinema:changed', ({ enabled }) => { if (enabled && !panel.hidden) hide(); });

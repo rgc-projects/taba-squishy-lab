@@ -30,7 +30,7 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
     `);
     shader.fragmentShader = varyings + `
       uniform vec3 uRimColor, uCrackColor, uCreviceColor, uFleckColor;
-      uniform float uHasFlecks, uTranslucent;
+      uniform float uHasFlecks, uTranslucent, uLowQuality;
       uniform float uCoatProgress, uCoatHeight, uFrostRim;
       uniform vec3 uImpactPoint;
       uniform vec4 uImpacts[${MAX_IMPACTS}];
@@ -61,9 +61,13 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         if (stress < .55) return 0.;
         // Evaluate the two costly cell fields only once, even where marks overlap.
         vec2 uv = p.xz + p.y * vec2(.45, -.57);
+        float w = mix(.0029, .00165, uTranslucent) * uCrackWidth;
+        if (uLowQuality > .5) {
+          float vein = shellVein(uv * 7.6);
+          return .78 * (1. - smoothstep(w * .18, w + aa, vein * .11));
+        }
         float fine = shellVein(uv * 15.3);
         float cells = shellVein(uv * 5.7 + .16 * fine);
-        float w = mix(.0029, .00165, uTranslucent) * uCrackWidth;
         float hair = min(cells * .13, fine * .074 + .032 * cells);
         float branch = 1. - smoothstep(w * .18, w * .81 + aa, hair);
         float web = 0.;

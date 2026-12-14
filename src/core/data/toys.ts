@@ -1,11 +1,20 @@
 import type {
-  AddinDef, DiyRecipe, GameSettings, GlazePalette, MaterialFinishDef, SavedRecipe,
+  AddinDef, DishSkinDef, DiyRecipe, GameSettings, GlazePalette, MaterialFinishDef, SavedRecipe,
   ShellStyleDef, SoftBodyMaterialParams, ToyDefinition, ToyId, ToyMaterialPreset, VisualProfileId,
 } from '../types';
 
 export const UNLOCKABLE_THEMES: Record<VisualProfileId, number> = {
   cream_atelier: 0, sakura_patisserie: 100, midnight_lofi: 140,
 };
+
+export const DISH_SKINS: readonly DishSkinDef[] = [
+  { id: 'ivory_gold', name: '奶油描金瓷盘', cost: 0, rarity: 'classic' },
+  { id: 'sakura_lace', name: '樱花蕾丝骨瓷盘', cost: 90, rarity: 'rare' },
+  { id: 'celadon_crackle', name: '汝窑青瓷冰裂盘', cost: 130, rarity: 'rare' },
+  { id: 'starry_cobalt', name: '星夜青花描金盘', cost: 160, rarity: 'limited' },
+  { id: 'gingham_picnic', name: '奶油格纹甜品盘', cost: 110, rarity: 'rare' },
+  { id: 'obsidian_gilt', name: '曜黑流金高定盘', cost: 210, rarity: 'limited' },
+];
 
 function palette(id: string, name: string, baseColor: string, accentColor: string,
   sssColor: string, shellColor: string, unlockCost = 0): GlazePalette {
@@ -188,7 +197,7 @@ export function resolveShellStyle(toyId: ToyId, value: unknown) {
 export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: .82, asmrVolume: .9, hapticsEnabled: true,
   ambientPreset: 'off', ambientVolume: .36,
-  visualProfile: 'cream_atelier', highQuality: true, defaultTool: 'knead',
+  visualProfile: 'cream_atelier', dishSkin: 'ivory_gold', highQuality: true, defaultTool: 'knead',
 };
 
 export function defaultRecipe(toyId: ToyId): DiyRecipe {

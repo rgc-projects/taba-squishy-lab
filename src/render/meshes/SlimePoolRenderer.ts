@@ -94,7 +94,7 @@ export class SlimePoolRenderer {
 
   refreshAppearance() {
     const preset = this.engine.getMaterialPreset(), mat = this.surface.material;
-    applyToyMaterial(mat, preset, this.engine.recipe, null);
+    applyToyMaterial(mat, preset, this.engine.recipe, null, this.engine.settings.highQuality);
     const jelly = this.engine.recipe.finish === 'translucent_jelly';
     if (jelly) {
       mat.clearcoat = 1;
@@ -104,7 +104,7 @@ export class SlimePoolRenderer {
     }
     mat.iridescence = jelly ? .33 : .03;
     mat.iridescenceThicknessRange = [170, 460];
-    mat.transmission = Math.min(.23, preset.transmission);
+    mat.transmission = Math.min(.23, mat.transmission);
     this.meniscus.material.color.set(preset.baseColor);
   }
 
@@ -122,19 +122,24 @@ export class SlimePoolRenderer {
       this.bubbles.setMatrixAt(this.bubbles.count++, tmp.matrix);
     }
     if (this.bubbles.count) upload(this.bubbles);
-    if (!fluid) return;
+    if (!fluid) return false;
     this.library.update(time, dt, .94);
     const { position, normal, color, aStress } = this.surface.geometry.attributes;
+    let changed = false;
     for (let k = 0; k < this.cells.length; k++) {
       const i = this.cells[k], n = i * 3;
+      if (!changed && position.getY(k) === field.smoothHeight[i] && normal.getX(k) === field.normals[n]
+        && normal.getY(k) === field.normals[n+1] && normal.getZ(k) === field.normals[n+2] && color.getX(k) === field.dyeR[i]
+        && color.getY(k) === field.dyeG[i] && color.getZ(k) === field.dyeB[i]) continue;
+      changed = true;
       position.setY(k, field.smoothHeight[i]);
       normal.setXYZ(k, field.normals[n], field.normals[n+1], field.normals[n+2]);
       color.setXYZ(k, field.dyeR[i], field.dyeG[i], field.dyeB[i]);
       aStress.setX(k, Math.min(1, 2.3 * Math.abs(field.smoothHeight[i] - field.restHeight[i])));
     }
-    position.needsUpdate = normal.needsUpdate = color.needsUpdate = aStress.needsUpdate = true;
+    if (changed) position.needsUpdate = normal.needsUpdate = color.needsUpdate = aStress.needsUpdate = true;
     for (const mesh of Object.values(this.charms)) mesh.count = 0;
-    if (this.suspendedAddin !== 'none') return;
+    if (this.suspendedAddin !== 'none') return changed;
     for (const charm of field.charms) {
       const mesh = this.charms[charm.kind];
       const y = charm.y + .008 * Math.sin(time * 2 + charm.angle);
@@ -146,6 +151,7 @@ export class SlimePoolRenderer {
       mesh.setColorAt(mesh.count++, this.colors[charm.colorIndex]);
     }
     for (const mesh of Object.values(this.charms)) upload(mesh);
+    return changed;
   }
 
   dispose() {

@@ -29,7 +29,8 @@ function studio() {
   const tick = () => request.mock.calls.at(-1)![0](performance.now() + 300);
   const attach = vi.spyOn(audio, 'attachLevelMeter');
   const scene = new Scene(), clock = { scale: 1, step: 0 }, openShare = vi.fn();
-  mountDevVfxLab({ engine, audio, clock, openShare, renderer: { scene } as LabContext['renderer'] });
+  const renderer = { scene, framesRendered: 0, geometryUploads: 0, p95FrameMs: 17.2 };
+  mountDevVfxLab({ engine, audio, clock, openShare, renderer: renderer as LabContext['renderer'] });
   const find = (selector: string) => body.querySelector<HTMLElement>(selector)!;
   const named = (name: string) => [...body.querySelectorAll('button')].find(b => b.textContent === name)!;
   const click = (name: string) => named(name).click();
@@ -128,6 +129,9 @@ it('attaches after the first audition, distinguishes peak from RMS and holds a r
   expect(find('.lab-levels').textContent).toContain('Peak0.0RMS-6.0');
   expect(find('.lab-max').textContent).toContain('削波');
   expect(find('.lab-metrics').textContent).toContain('peak 0.0 dBFS');
+  expect(find('.lab-metrics').textContent).toContain('p95 17.2 ms');
+  expect(find('.lab-metrics').textContent).toContain('0 uploads/s');
+  expect(find('.lab-metrics').textContent).toContain('running / 0');
   amplitude = .6;
   tick();
   expect(find('.lab-track').querySelector('div')!.dataset.level).toBe('warm');

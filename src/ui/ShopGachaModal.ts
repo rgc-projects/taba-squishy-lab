@@ -1,7 +1,8 @@
 import { GLAZE_BY_ID, TOY_BY_ID } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
 import { BLIND_BOX_COST, DAILY_REWARDS } from '../core/systems/EconomySystem';
-import type { AddinKind, GachaResult, ShopItemDef, ToyId, VisualProfileId } from '../core/types';
+import type { AddinKind, DishSkinId, GachaResult, ShopItemDef, ToyId, VisualProfileId } from '../core/types';
+import { dishSwatch, paintDishSwatches } from './DishSwatch';
 import { VISUAL_PROFILES } from '../render/profiles/VisualProfileRegistry';
 import { button, sheet, toyArt } from './controls';
 
@@ -9,7 +10,7 @@ const tabs = [
   ['gacha', '🎲 盲盒机'], ['shop', '🛍️ 工坊商店'], ['daily', '📅 7日签到'],
 ] as const;
 type Tab = typeof tabs[number][0];
-const categories = { toy: '限定模具', palette: '限定色釉', addin: '稀有配料', theme: '摄影棚主题' };
+const categories = { toy: '限定模具', palette: '限定色釉', addin: '稀有配料', theme: '摄影棚主题', dish: '瓷盘藏品' };
 
 function rarity({ rarity }: ShopItemDef) {
   return `<span class="shop-rarity ${rarity}">${rarity === 'limited' ? '限定' : '稀有'}</span>`;
@@ -18,6 +19,7 @@ function rarity({ rarity }: ShopItemDef) {
 function preview({ category, id }: ShopItemDef) {
   switch (category) {
     case 'toy': return toyArt(TOY_BY_ID[id as ToyId]);
+    case 'dish': return dishSwatch(id as DishSkinId);
     case 'palette': {
       const p = GLAZE_BY_ID[id];
       return `<i class="shop-bead" style="--light:${p.sssColor};--base:${p.baseColor};--rim:${p.accentColor}"></i>`;
@@ -80,6 +82,7 @@ export class ShopGachaModal {
     this.buildShop();
 
     engine.bus.on('progress:coins', () => { if (dialog.open) this.sync(); });
+    engine.bus.on('dish:changed', () => { if (dialog.open) this.sync(); });
     engine.bus.on('shop:unlocked', ({ item }) => {
       if (!dialog.open) return;
       this.notice.textContent = `✨ 已解锁「${item.name}」`;
@@ -99,12 +102,13 @@ export class ShopGachaModal {
     });
   }
 
-  open(initialTab: Tab = 'gacha', message = '') {
+  open(initialTab: Tab = 'gacha', message = '', dish?: string) {
     this.result = undefined;
     this.select(initialTab);
     this.notice.textContent = message;
     if (!this.dialog.open) this.dialog.showModal();
     this.tabs.get(initialTab)!.focus();
+    if (dish) this.actions.get(`dish:${dish}`)?.parentElement?.scrollIntoView?.({ block: 'center' });
   }
 
   close() { this.dialog.close(); }
@@ -148,6 +152,7 @@ export class ShopGachaModal {
     }
     this.notice.textContent = '';
     this.content.scrollTop = 0;
+    if (target === 'shop') paintDishSwatches(this.panels.shop, this.engine.settings.visualProfile);
     this.sync();
   }
 
@@ -161,6 +166,7 @@ export class ShopGachaModal {
       case 'palette': engine.updateRecipe({ paletteId: id }); break;
       case 'addin': engine.updateRecipe({ addin: id as AddinKind }); break;
       case 'theme': engine.updateSettings({ visualProfile: id as VisualProfileId }); break;
+      case 'dish': engine.updateSettings({ dishSkin: id as DishSkinId }); break;
     }
     this.close();
   }
@@ -196,12 +202,13 @@ export class ShopGachaModal {
     if (item) {
       card.innerHTML = `<div class="shop-icon" aria-hidden="true">${preview(item)}</div>
         <p>${rarity(item)} ${categories[item.category]}</p><h2>${item.name}</h2>`;
-      card.append(button('立即使用', () => this.use(item)));
+      card.append(button(item.category === 'dish' ? '立即换盘' : '立即使用', () => this.use(item)));
     } else {
       card.innerHTML = `<div class="shop-icon" aria-hidden="true">🎊</div>
         <h2>神秘大奖</h2><strong>🍬 +${bonusCoins}　🌸 Zen +${bonusZen}</strong>`;
     }
     this.prize.replaceChildren(card);
+    if (item?.category === 'dish') paintDishSwatches(card, this.engine.settings.visualProfile);
   }
 
   sync() {
@@ -213,10 +220,12 @@ export class ShopGachaModal {
     this.collection.textContent = `已解锁 ${owned} / ${items.length}`;
     for (const item of items) {
       const action = this.actions.get(item.key)!;
-      action.textContent = item.unlocked ? '已拥有 · 使用' : `🍬 ${item.cost} · 解锁`;
+      const active = item.category === 'dish' && item.id === this.engine.settings.dishSkin;
+      action.textContent = !item.unlocked ? `🍬 ${item.cost} · 解锁` : item.category !== 'dish'
+        ? '已拥有 · 使用' : active ? '使用中' : '立即换盘';
       action.setAttribute('aria-label', `${item.name} ${action.textContent}`);
       action.classList.toggle('owned', item.unlocked);
-      action.disabled = !item.unlocked && progress.coins < item.cost;
+      action.disabled = item.unlocked ? active : progress.coins < item.cost;
     }
 
     const prize = this.result?.item;

@@ -9,6 +9,10 @@ export type InteractionTool = 'knead' | 'pinch' | 'stretch' | 'spoon' | 'stamp' 
 export type StampPatternId = 'heart' | 'paw' | 'star';
 export type AmbientPresetId = 'off' | 'rain' | 'cafe_hearth';
 export type VisualProfileId = 'cream_atelier' | 'sakura_patisserie' | 'midnight_lofi';
+export type DishSkinId = 'ivory_gold' | 'sakura_lace' | 'celadon_crackle' | 'starry_cobalt'
+  | 'gingham_picnic' | 'obsidian_gilt';
+export type PostcardStampId = 'none' | 'sakura_wax' | 'golden_paw' | 'celadon_seal'
+  | 'starlight_ribbon' | 'master_atelier';
 export type StudioMode = 'play' | 'craft';
 export type CraftStep = 'mold' | 'color' | 'addins' | 'package';
 export type ShellStyleId = 'dark_chocolate' | 'strawberry_choco' | 'matcha_choco'
@@ -139,7 +143,7 @@ export interface ActiveOrderState {
   completed: boolean;
 }
 
-export type UnlockCategory = 'toy' | 'palette' | 'addin' | 'theme';
+export type UnlockCategory = 'toy' | 'palette' | 'addin' | 'theme' | 'dish';
 export type UnlockKey = string;
 
 export interface ShopItemDef {
@@ -150,6 +154,10 @@ export interface ShopItemDef {
   cost: number;
   unlocked: boolean;
   rarity: 'classic' | 'rare' | 'limited';
+}
+
+export interface DishSkinDef extends Pick<ShopItemDef, 'name' | 'cost' | 'rarity'> {
+  id: DishSkinId;
 }
 
 export interface GachaResult {
@@ -172,6 +180,8 @@ export interface TutorialFlags {
 
 export interface CustomerOrder {
   id: string;
+  isDailySignature?: boolean;
+  rewardStampId?: PostcardStampId;
   customerName: string;
   avatarEmoji: string;
   quote: string;
@@ -187,6 +197,7 @@ export interface CustomerOrder {
 }
 
 export interface OrderDeliveryResult {
+  accepted: boolean;
   grade: 'S' | 'A' | 'B';
   score: number;
   rewardCoins: number;
@@ -288,6 +299,7 @@ export interface GameSettings {
   ambientVolume: number; // 0..1
   hapticsEnabled: boolean;
   visualProfile: VisualProfileId;
+  dishSkin: DishSkinId;
   highQuality: boolean;
   defaultTool: InteractionTool;
 }
@@ -320,15 +332,19 @@ export interface LegacySaveDataV2 {
   activeOrderIndex: number;
   activeRecipe: SavedRecipe;
   showcase: ShowcaseCreation[];
-  settings: Omit<GameSettings, 'ambientPreset' | 'ambientVolume'> & Partial<GameSettings>;
+  settings: Omit<GameSettings, 'ambientPreset' | 'ambientVolume' | 'dishSkin'> & Partial<GameSettings>;
 }
 
 export interface SaveDataV3 extends Omit<LegacySaveDataV2, 'schemaVersion'> {
   schemaVersion: 3;
+  activeOrderProgress?: number;
   settings: GameSettings;
   unlockedKeys: UnlockKey[];
   daily: Omit<DailyCheckInState, 'canClaimToday'>;
   customerCompletedCount: number;
+  dailySignatureClaimedDay: string | null;
+  unlockedStamps: PostcardStampId[];
+  selectedStamp: PostcardStampId;
   tutorial: TutorialFlags;
 }
 

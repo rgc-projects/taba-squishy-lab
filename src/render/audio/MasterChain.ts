@@ -9,7 +9,7 @@ export class MasterChain {
   private readonly nodes: AudioNode[] = [];
   private meters?: Set<LevelMeter>;
 
-  constructor(private readonly ctx: AudioContext, volume: number) {
+  constructor(private readonly ctx: AudioContext, private volume: number) {
     const eq = (type: BiquadFilterType, hz: number, db: number) => {
       const filter = ctx.createBiquadFilter();
       filter.type = type;
@@ -43,6 +43,8 @@ export class MasterChain {
   }
 
   configure(volume: number) {
+    if (this.volume === volume) return;
+    this.volume = volume;
     this.master.gain.setTargetAtTime(volume * .78, this.ctx.currentTime, .018);
   }
 

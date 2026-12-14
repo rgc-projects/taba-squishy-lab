@@ -22,7 +22,8 @@ it('leaves ASMR contact sounds on while silencing order fanfare in cinema mode',
   bus.emit('bubble:pop', pop);
   expect(ctx.samples.map(s => s.bank)).toEqual(['slime_pop']);
   bus.emit('cinema:changed', { enabled: false });
-  game.deliverCustomerOrder();
+  game.customerOrders.currentOrder = { ...game.customerOrders.currentOrder, requiredToyId: 'taba_paw', requireBag: true };
+  expect(game.deliverCustomerOrder().accepted).toBe(true);
   expect(ctx.samples.map(s => s.bank)).toContain('tray_set');
   audio.dispose();
 });

@@ -13,12 +13,17 @@ export class AudioBank {
 
   constructor(private readonly ctx: AudioContext) {}
 
+  get loadedBanks() { return this.banks.size; }
+
   load(): Promise<void> {
     return this.ensure(Object.keys(AUDIO_BANK_COUNTS) as Bank[]);
   }
 
   hasRequested(bank: Bank): boolean {
-    return this.requests.has(`${bank}_1`);
+    for (let i = 1; i <= AUDIO_BANK_COUNTS[bank]; i++) {
+      if (!this.requests.has(`${bank}_${i}`)) return false;
+    }
+    return true;
   }
 
   isReady(bank: Bank): boolean {
@@ -33,7 +38,8 @@ export class AudioBank {
         const key = `${bank}_${i}`;
         let request = this.requests.get(key);
         if (!request) {
-          request = this.decode(bank, key);
+          // Evict only the failed variation, even if fetch threw synchronously.
+          request = this.decode(bank, key).catch(() => { this.requests.delete(key); });
           this.requests.set(key, request);
         }
         pending.push(request);
@@ -44,17 +50,17 @@ export class AudioBank {
 
   private async decode(bank: Bank, key: string) {
     const { signal } = this.abort;
-    try {
-      const res = await fetch(`./audio/asmr/${key}.mp3`, { signal });
-      if (!res.ok || signal.aborted) return;
-      const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
-      if (signal.aborted || !buffer.duration) return;
-      const group: Variations = this.banks.get(bank) ?? { buffers: [], remaining: [] };
-      // Include late decodes in the current round without replaying an earlier pick.
-      if (group.remaining.length) group.remaining.unshift(buffer);
-      group.buffers.push(buffer);
-      this.banks.set(bank, group);
-    } catch { /* Missing or cancelled clips leave the other variations playable. */ }
+    const res = await fetch(`./audio/asmr/${key}.mp3`, { signal });
+    if (!res.ok) throw new Error(key);
+    if (signal.aborted) return;
+    const buffer = await this.ctx.decodeAudioData(await res.arrayBuffer());
+    if (signal.aborted) return;
+    if (!buffer.duration) throw new Error(key);
+    const group: Variations = this.banks.get(bank) ?? { buffers: [], remaining: [] };
+    // Include late decodes in the current round without replaying an earlier pick.
+    if (group.remaining.length) group.remaining.unshift(buffer);
+    group.buffers.push(buffer);
+    this.banks.set(bank, group);
   }
 
   pick(bank: Bank): AudioBuffer | undefined {

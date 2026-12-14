@@ -101,6 +101,11 @@ export class IridescentBagMesh {
   private readonly envelope = new Float32Array(count);
   private folds = new Map<number, Fold>();
   private lastTime = 0;
+  private relaxing = true;
+
+  get animating() {
+    return this.relaxing || this.folds.size > 0 || (this.sealed && this.film.uniforms.uSealGlow.value > 0);
+  }
 
   constructor() {
     this.mesh.frustumCulled = false;
@@ -122,6 +127,7 @@ export class IridescentBagMesh {
 
   reset() {
     this.resetSealSweep();
+    this.relaxing = true;
     this.lastTime = 0;
     this.folds.clear();
     this.envelope.fill(0);
@@ -191,6 +197,7 @@ export class IridescentBagMesh {
     }
 
     const position = this.mesh.geometry.attributes.position, relax = Math.exp(-5 * dt);
+    this.relaxing = false;
     for (let j = 0; j <= H; j++) for (let i = 0; i <= W; i++) {
       const k = j * stride + i, u = 2 * i / W - 1, v = 2 * j / H - 1;
       const edge = Math.abs(u), end = Math.abs(v);
@@ -203,6 +210,7 @@ export class IridescentBagMesh {
       for (const f of this.folds.values()) ripple += wrinkle(f, x, z);
       const target = Math.max(top[k], .28 + .46 * (b.maxY - .2) * (1 - u * u) * (1 - v * v));
       const roof = this.envelope[k] = Math.max(target, this.envelope[k] * relax);
+      if (roof > target + .00001) this.relaxing = true;
       position.setXYZ(k, x, seam + open * (roof + .033 * Math.tanh(ripple / .033) - seam), z);
       position.setXYZ(k + count, x, seam + open * ((lip ? .002 : .014) - seam), z);
     }

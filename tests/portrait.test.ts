@@ -1,84 +1,8 @@
+import { captures, drawImage, portraitStudio } from './mock-renderer';
 import * as T from 'three';
-import { afterEach, expect, it, vi } from 'vitest';
-import { GameEngine } from '../src/core/GameEngine';
+import { expect, it, vi } from 'vitest';
 import { SHELL_STYLES, TOY_CATALOG } from '../src/core/data/toys';
 import { VISUAL_PROFILE_LIST } from '../src/render/profiles/VisualProfileRegistry';
-import { SquishyRenderer } from '../src/render/SquishyRenderer';
-
-// Exercise the real scene, material hooks, raycaster, camera matrices and crop
-// code. Substitute only GPU submission, environment baking and the DOM.
-const captures: T.PerspectiveCamera[] = [];
-const drawImage = vi.fn();
-class Canvas extends EventTarget {
-  style = {};
-  width = 0;
-  height = 0;
-  getContext() {
-    return new Proxy({ drawImage, getImageData: () => ({ data: [] }),
-      createRadialGradient: () => ({ addColorStop() {} }) },
-    { get: (target, key) => Reflect.get(target, key) ?? (() => {}) });
-  }
-  getBoundingClientRect() { return { left: 0, top: 0, width: 390, height: 844 }; }
-  setPointerCapture() {}
-  hasPointerCapture() { return false; }
-  toDataURL(type: string) { return 'data:' + type + ';base64,AA=='; }
-  remove() {}
-}
-
-vi.mock('three', async importOriginal => {
-  const three = await importOriginal<typeof import('three')>();
-  return { ...three,
-    PMREMGenerator: class {
-      fromScene() { return new three.WebGLRenderTarget(1, 1); }
-      dispose() {}
-    },
-    WebGLRenderer: class {
-      domElement = new Canvas();
-      shadowMap = {};
-      viewport = new three.Vector4();
-      ratio = 1;
-      setSize(w: number, h: number) {
-        this.domElement.width = this.ratio * w;
-        this.domElement.height = this.ratio * h;
-        this.viewport.set(0, 0, w, h);
-      }
-      setPixelRatio(r: number) { this.ratio = r; }
-      getPixelRatio() { return this.ratio; }
-      getSize(v: T.Vector2) { return v.set(this.domElement.width / this.ratio, this.domElement.height / this.ratio); }
-      setDrawingBufferSize(w: number, h: number, ratio: number) {
-        this.setPixelRatio(ratio);
-        this.setSize(w, h);
-      }
-      setViewport(v: number | T.Vector4, y: number, w: number, h: number) {
-        if (typeof v !== 'number') this.viewport.copy(v);
-        else this.viewport.set(v, y, w, h);
-      }
-      getViewport(v: T.Vector4) { return v.copy(this.viewport); }
-      render(scene: T.Scene, camera: T.PerspectiveCamera) {
-        scene.updateMatrixWorld();
-        camera.updateMatrixWorld();
-        if (this.viewport.z === this.viewport.w) captures.push(camera);
-      }
-      dispose() {}
-    },
-  };
-});
-
-afterEach(() => {
-  captures.length = 0;
-  drawImage.mockReset();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-function portraitStudio() {
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { devicePixelRatio: 2 }));
-  vi.stubGlobal('document', { createElement: () => new Canvas() });
-  const host = { clientWidth: 390, clientHeight: 844, appendChild() {} };
-  const g = new GameEngine({ sandboxMode: true });
-  const r = new SquishyRenderer(host as unknown as HTMLElement, g);
-  return { g, r, host };
-}
 
 it('locks both liquid levels until completion, toy replacement or exit, and drives the coat and seal shaders', () => {
   const { g, r } = portraitStudio();
@@ -291,13 +215,13 @@ it('keeps packaging in portrait and showcase framing across profiles, coatings a
     }));
   pointer('pointerdown', 1, 154);
   pointer('pointerdown', 101, 215);
-  expect(g.getActiveFingers()).toHaveLength(4);
+  expect(g.getActiveFingers().map(f => f.id)).toEqual([1, 101]);
   pointer('pointermove', 101, 232);
   r.sampleInput(1/60);
   g.stepFixed();
   expect(g.telemetry.fingerSpeed).toBeGreaterThan(0);
   pointer('pointerup', 1, 154);
-  expect(g.getActiveFingers()).toHaveLength(2);
+  expect(g.getActiveFingers().map(f => f.id)).toEqual([101, -102]);
   g.selectToy('cloud_bear');
   expect(g.getActiveFingers()).toHaveLength(0);
   expect(drawImage.mock.calls[0].slice(1)).toEqual([0, 908, 780, 780, 0, 0, 240, 240]);

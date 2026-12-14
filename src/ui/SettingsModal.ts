@@ -1,12 +1,14 @@
+import { DISH_SKINS } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
-import type { InteractionTool } from '../core/types';
+import type { DishSkinId, InteractionTool, VisualProfileId } from '../core/types';
+import { dishSwatch, paintDishSwatches } from './DishSwatch';
 import { encodeSaveCode } from '../platform/ProgressStore';
 import { VISUAL_PROFILE_LIST } from '../render/profiles/VisualProfileRegistry';
 import { ambientPresets, button, pressed, segmentedPicker, sheet, shopLock, tools } from './controls';
 
 interface Actions {
-  onLocked(): void;
-  onSaveNow(): void;
+  onLocked(dish?: DishSkinId): void;
+  onSaveNow(): boolean;
   onImportSave(code: string): boolean;
   onResetSave(): void;
 }
@@ -27,14 +29,16 @@ export class SettingsModal {
     const title = document.createElement('h2');
     title.textContent = '工坊设置';
     header.prepend(title);
-    this.buildThemes();
+    this.buildStudio();
     this.buildControls();
     this.buildSaves();
     dialog.onclose = () => this.disarm();
     dialog.addEventListener('click', event => {
       if (event.target !== this.reset) this.disarm();
     }, true);
-    engine.bus.on('settings:changed', () => { if (dialog.open) this.sync(); });
+    for (const event of ['settings:changed', 'shop:unlocked', 'gacha:drawn'] as const) {
+      engine.bus.on(event, () => { if (dialog.open) this.sync(); });
+    }
   }
 
   open(): void {
@@ -58,20 +62,28 @@ export class SettingsModal {
     return section;
   }
 
-  private buildThemes() {
+  private buildStudio() {
+    const option = (group: HTMLElement, title: string, preview: string,
+      ...[key, id]: ['visualProfile', VisualProfileId] | ['dishSkin', DishSkinId]) => {
+      const card = button('', () => this.engine.updateSettings({ [key]: id }));
+      card.title = title;
+      card.innerHTML = preview;
+      const dish = key === 'dishSkin';
+      this.fields.push(() => pressed(card, this.engine.settings[key] === id),
+        shopLock(card, this.engine, dish ? 'dish' : 'theme', id, () => {
+          this.close();
+          this.actions.onLocked(dish ? id : undefined);
+        }));
+      group.append(card);
+    };
     const themes = this.section('摄影棚主题', 'themes');
-    for (const profile of VISUAL_PROFILE_LIST) {
-      const card = button('', () => this.engine.updateSettings({ visualProfile: profile.id }));
-      card.title = profile.subtitle;
-      card.innerHTML = `<span style="--dish:${profile.dish};--table:${profile.table};
-        --rim:${profile.rim};--back:${profile.backdrop}"></span>${profile.name}`;
-      this.fields.push(() => pressed(card, this.engine.settings.visualProfile === profile.id));
-      this.fields.push(shopLock(card, this.engine, 'theme', profile.id, () => {
-        this.close();
-        this.actions.onLocked();
-      }));
-      themes.append(card);
+    for (const p of VISUAL_PROFILE_LIST) {
+      const preview = `<span style="--dish:${p.dish};--table:${p.table};--rim:${p.rim};--back:${p.backdrop}"></span>`;
+      option(themes, p.subtitle, preview + p.name, 'visualProfile', p.id);
     }
+    const dishes = this.section('瓷盘样式', 'dish-picker');
+    this.fields.push(() => paintDishSwatches(dishes, this.engine.settings.visualProfile));
+    for (const { id, name } of DISH_SKINS) option(dishes, name, dishSwatch(id) + name, 'dishSkin', id);
   }
 
   private volumeControl(key: 'masterVolume' | 'asmrVolume' | 'ambientVolume', name: string) {
@@ -152,8 +164,8 @@ export class SettingsModal {
       this.sync();
     });
     const save = button('立即保存', () => {
-      this.actions.onSaveNow();
-      this.status.textContent = '已保存到本机';
+      this.status.textContent = this.actions.onSaveNow() ? '已保存到本机'
+        : '本机存储空间不足，请立即生成并复制 SQ3 存档码备份！';
     }, 'primary');
     const footer = document.createElement('footer');
     footer.append(this.reset, save);

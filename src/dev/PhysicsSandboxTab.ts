@@ -96,6 +96,8 @@ export function buildSandboxTab({ engine, audio, openShare }: LabContext) {
   const share = button('💌 打开明信片', () => openShare?.());
   share.disabled = !openShare;
   const tiers = el('div', 'lab-tiers');
+  const context = el('span'), loaded = el('span');
+  tiers.append(el('span', '', 'Audio state / recoveries'), context, el('span', '', '已加载音频库'), loaded);
   function tier(name: string) {
     const label = el('span');
     const count = el('span');
@@ -114,6 +116,9 @@ export function buildSandboxTab({ engine, audio, openShare }: LabContext) {
   }
   const toy = tier('材质'), shell = tier('糖壳'), workshop = tier('工坊');
   function refreshTiers() {
+    const { state, stalledRecoveries, loadedBanks } = audio.getDiagnostics();
+    context.textContent = `${state} / ${stalledRecoveries}`;
+    loaded.textContent = String(loadedBanks);
     const audioProfile = engine.getCurrentToy().audioProfile;
     const kind = engine.shell.audioKind;
     toy(initialBanks({ audioProfile, bagEnabled: engine.recipe.bagEnabled }), audioProfile);

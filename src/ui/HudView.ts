@@ -37,6 +37,7 @@ export class HudView {
   private readonly cinema = button('👁️', () => this.setZen(true), 'glass cinema');
   private readonly exit = button('👁️ 退出纯享', () => this.setZen(false), 'glass zen-exit');
   private readonly hint = document.createElement('div');
+  private readonly hintText = document.createElement('span');
   private started = false;
   private readonly bottom = document.createElement('div');
   private readonly craft: HTMLButtonElement;
@@ -78,9 +79,9 @@ export class HudView {
 
     this.bottom.className = 'hud-bottom';
     this.hint.className = 'gesture-hint glass';
-    const dismiss = button('✕', this.dismissHint);
+    const dismiss = button('✕', () => this.dismissHint(engine.recipe.shellEnabled));
     dismiss.setAttribute('aria-label', '关闭手势提示');
-    this.hint.append('✨ 轻点黑巧听敲壳 · 按住 0.7s 压塌破壳 · 试试双指捏与拉扯', dismiss);
+    this.hint.append(this.hintText, dismiss);
     this.root.append(top, this.bottom);
     this.toasts.className = 'toast-host';
     this.toasts.setAttribute('role', 'status');
@@ -166,14 +167,16 @@ export class HudView {
     bus.on('gacha:drawn', this.syncCollection);
     bus.on('daily:claimed', this.syncBadge);
     bus.on('tutorial:updated', this.syncHint);
-    bus.on('squish:impulse', this.dismissHint);
-    bus.on('tool:spoon_hit', this.dismissHint);
-    bus.on('tool:stamp_press', this.dismissHint);
-    bus.on('shell:crack', this.dismissHint);
+    bus.on('diy:updated', this.syncHint);
+    for (const event of ['squish:impulse', 'tool:spoon_hit', 'tool:stamp_press'] as const) {
+      bus.on(event, () => this.dismissHint(false));
+    }
+    bus.on('shell:crack', () => this.dismissHint(true));
+    bus.on('shell:shatter', () => this.dismissHint(true));
     bus.on('progress:zen', this.syncWallet);
     bus.on('progress:level_up', ({ zenLevel, bonusCoins }) =>
       this.showToast(`🌸 Zen 等级升至 Lv.${zenLevel} · 🍬 +${bonusCoins}`));
-    bus.on('customer:delivered', ({ result }) => this.notify(deliveryBanner(result)));
+    bus.on('customer:delivered', ({ result, order }) => this.notify(deliveryBanner(result, order.rewardStampId)));
     bus.on('order:completed', ({ def }) => {
       this.showToast(`✓ ${def.title} · 🍬 +${def.rewardCoins}`);
     });
@@ -206,12 +209,18 @@ export class HudView {
     (enabled ? this.exit : this.cinema).focus({ preventScroll: true });
   }
 
-  private dismissHint = () => {
-    if (this.started && !this.engine.tutorial.gestureHintSeen) this.engine.markTutorialSeen('gestureHintSeen');
-  };
+  private dismissHint(shell: boolean) {
+    if (this.hint.hidden || shell !== this.engine.recipe.shellEnabled) return;
+    this.engine.markTutorialSeen(shell ? 'shellHintSeen' : 'gestureHintSeen');
+  }
 
   private syncHint = () => {
-    this.hint.hidden = !this.started || this.engine.tutorial.gestureHintSeen || this.isZen || this.engine.mode === 'craft';
+    const { recipe, tutorial, mode } = this.engine;
+    const seen = recipe.shellEnabled ? tutorial.shellHintSeen : tutorial.gestureHintSeen;
+    this.hint.hidden = !this.started || seen || this.isZen || mode === 'craft';
+    if (!this.hint.hidden) this.hintText.textContent = recipe.shellEnabled
+      ? '🍫 轻点脆壳听敲响 · 长按 0.7s 压塌翘边破壳'
+      : '✨ 隔袋揉捏、双指对捏或拉扯，感受慢回弹与 PVC 袋声';
   };
 
   private syncMode = () => {

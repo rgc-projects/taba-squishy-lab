@@ -2,7 +2,7 @@ import { encodeSaveCode as encodeRaw } from '@rgc/game-kit/core';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultRecipe, savedRecipe, SHELL_STYLES } from '../src/core/data/toys';
 import { GameEngine } from '../src/core/GameEngine';
-import { EconomySystem } from '../src/core/systems/EconomySystem';
+import { EconomySystem, localDayKey } from '../src/core/systems/EconomySystem';
 import type { CustomerOrder, LegacySaveDataV2, SaveDataV1, ShopItemDef } from '../src/core/types';
 import { createDefaultSave, decodeSaveCode, encodeSaveCode, migrateSaveData, ProgressStore } from '../src/platform/ProgressStore';
 
@@ -11,10 +11,12 @@ const premium = {
   'palette:champagne_gold': 80, 'palette:emerald_melon': 80, 'palette:sunset_peach': 95, 'palette:obsidian_aurora': 110,
   'addin:gold_leaf': 90, 'addin:dried_petals': 110,
   'theme:sakura_patisserie': 100, 'theme:midnight_lofi': 140,
+  'dish:sakura_lace': 90, 'dish:celadon_crackle': 130, 'dish:starry_cobalt': 160,
+  'dish:gingham_picnic': 110, 'dish:obsidian_gilt': 210,
 };
 
 describe('Atelier collection', () => {
-  it('starts with all originals, all shell styles and exactly 11 priced items', () => {
+  it('starts with all originals, all shell styles and exactly 16 priced items', () => {
     const game = new GameEngine();
     const catalog = game.economy.getCatalog();
     const free = catalog.filter(item => item.unlocked);
@@ -23,14 +25,15 @@ describe('Atelier collection', () => {
       'palette:peach_sakura', 'palette:strawberry_candy', 'palette:caramel_custard', 'palette:nebula_soda',
       'palette:matcha_cream', 'palette:taro_velvet', 'palette:mango_jelly', 'palette:milk_cloud',
       'palette:blueberry_milk', 'palette:cocoa_waffle', 'addin:none', 'addin:holo_glitter', 'addin:boba_pearls',
-      'addin:sugar_sprinkles', 'addin:star_charms', 'theme:cream_atelier',
+      'addin:sugar_sprinkles', 'addin:star_charms', 'theme:cream_atelier', 'dish:ivory_gold',
     ]);
     expect(free.every(item => item.cost === 0 && item.rarity === 'classic')).toBe(true);
     const locked = catalog.filter(item => !item.unlocked);
     expect(Object.fromEntries(locked.map(item => [item.key, item.cost]))).toEqual(premium);
     for (const item of locked) {
       expect(item.name).toBeTruthy();
-      expect(item.rarity).toBe(item.category === 'palette' ? 'limited' : 'rare');
+      const limited = item.category === 'palette' || ['starry_cobalt', 'obsidian_gilt'].includes(item.id);
+      expect(item.rarity).toBe(limited ? 'limited' : 'rare');
     }
     for (const style of SHELL_STYLES) {
       game.updateRecipe({ shellStyle: style.id, shellEnabled: true });
@@ -121,7 +124,7 @@ describe('Atelier collection', () => {
     expect(economy.drawBlindBox(85, refuse, rng)).toBeNull();
     expect(refuse.mock.calls).toEqual([[160], [85]]);
     expect(rng).not.toHaveBeenCalled();
-    expect(economy.unlockedKeys.size).toBe(22);
+    expect(economy.unlockedKeys.size).toBe(23);
   });
 
   it('charges 85 per new drop until the collection is full, then refunds 60 and grants 25 Zen', () => {
@@ -134,7 +137,7 @@ describe('Atelier collection', () => {
     expect(drawn).not.toHaveBeenCalled();
     const remaining = new Set(Object.keys(premium));
     game.progress.coins = 85 * (remaining.size + 1);
-    for (let i = 0; i < 11; i++) {
+    for (let i = 0; i < Object.keys(premium).length; i++) {
       const result = game.drawBlindBox()!;
       expect(result).toMatchObject({ item: { unlocked: true }, isDuplicateJackpot: false, bonusCoins: 0, bonusZen: 0 });
       expect(remaining.delete(result.item!.key)).toBe(true);
@@ -144,16 +147,17 @@ describe('Atelier collection', () => {
     expect(remaining.size).toBe(0);
     const jackpot = game.drawBlindBox();
     expect(jackpot).toEqual({ item: null, isDuplicateJackpot: true, bonusCoins: 60, bonusZen: 25 });
-    expect(drawn).toHaveBeenCalledTimes(12);
+    expect(drawn).toHaveBeenCalledTimes(Object.keys(premium).length + 1);
     expect(drawn).toHaveBeenLastCalledWith(jackpot);
     expect(game.progress).toMatchObject({ coins: 60, zenPoints: 25 });
   });
 
   it('gives each mold three chances per four for each non-mold in a full prize pool', () => {
     const weights = new Map<string, number>();
-    for (let ticket = 0; ticket < 41; ticket++) {
+    const total = Object.keys(premium).reduce((sum, key) => sum + (key.startsWith('toy:') ? 3 : 4), 0);
+    for (let ticket = 0; ticket < total; ticket++) {
       const economy = new EconomySystem();
-      const prize = economy.drawBlindBox(85, () => true, () => (ticket + .5) / 41)!.item!;
+      const prize = economy.drawBlindBox(85, () => true, () => (ticket + .5) / total)!.item!;
       weights.set(prize.key, (weights.get(prize.key) ?? 0) + 1);
     }
     for (const key of Object.keys(premium)) expect(weights.get(key)).toBe(key.startsWith('toy:') ? 3 : 4);
@@ -162,13 +166,13 @@ describe('Atelier collection', () => {
 
 describe('Daily check-in', () => {
   it('uses the injected clock, rejects repeats and cycles after seven consecutive days', () => {
-    let now = Date.UTC(2028, 1, 26, 21);
-    const game = new GameEngine({ now: () => now });
+    const now = new Date(2028, 1, 26, 21);
+    const game = new GameEngine({ now: () => now.getTime() });
     const claimed = vi.fn();
     game.bus.on('daily:claimed', claimed);
     const rewards = [40, 55, 70, 90, 110, 140, 200, 40];
     for (const [i, coins] of rewards.entries()) {
-      const day = new Date(now).toISOString().slice(0, 10);
+      const day = localDayKey(now.getTime());
       const before = game.progress.coins, zen = game.progress.zenPoints;
       expect(game.economy.getDailyState(day).canClaimToday).toBe(true);
       expect(game.claimDailyCheckIn()).toBe(true);
@@ -178,7 +182,7 @@ describe('Daily check-in', () => {
       expect(game.economy.getDailyState(day)).toEqual({ streak: i % 7 + 1, lastClaimDay: day, canClaimToday: false });
       expect(claimed).toHaveBeenLastCalledWith({ streak: i % 7 + 1, lastClaimDay: day, rewardCoins: coins,
         rewardZen: game.progress.zenPoints - zen });
-      now += 86_400_000;
+      now.setDate(now.getDate() + 1);
     }
     expect(claimed).toHaveBeenCalledTimes(8);
   });
@@ -275,8 +279,9 @@ describe('Unlimited customer orders', () => {
         recipe.shellStyle = order.requireShellStyle;
       }
       const result = game.customerOrders.evaluateDelivery(recipe, order.requireSquishSec ?? 0, 1);
-      expect(result).toMatchObject({ grade: 'S', score: 100, rewardZen: order.baseRewardZen,
-        rewardCoins: Math.round(order.baseRewardCoins * 1.4) + (order.requireShellStyle ? 15 : 10) });
+      const multiplier = order.isDailySignature ? 1.5 : 1;
+      expect(result).toMatchObject({ accepted: true, grade: 'S', score: 100, rewardZen: order.baseRewardZen * multiplier,
+        rewardCoins: order.baseRewardCoins * multiplier + (order.requireShellStyle ? 15 : 10) });
       expect(game.customerOrders.currentOrder.id).not.toBe(order.id);
     }
     expect(game.exportSave().customerCompletedCount).toBe(100);
@@ -297,9 +302,9 @@ describe('Unlimited customer orders', () => {
     game.bus.on('customer:delivered', delivered);
     game.bus.on('customer:updated', updated);
     const result = game.deliverCustomerOrder();
-    expect(result).toMatchObject({ score: 100, grade: 'S', rewardCoins: 150, rewardZen: 25, missedCriteria: [] });
+    expect(result).toMatchObject({ accepted: true, score: 100, grade: 'S', rewardCoins: 110, rewardZen: 25, missedCriteria: [] });
     expect(result.matchedCriteria).toHaveLength(7);
-    expect(game.progress.coins - before.coins).toBe(150);
+    expect(game.progress.coins - before.coins).toBe(110);
     expect(game.progress.zenPoints - before.zenPoints).toBeCloseTo(25);
     expect(game.currentToySquishSec).toBe(0);
     expect(game.customerOrders.completedCount).toBe(1);
@@ -313,21 +318,40 @@ describe('Unlimited customer orders', () => {
     game.customerOrders.currentOrder = { ...brief };
     game.updateRecipe({ paletteId: 'milk_cloud', addin: 'star_charms', shellStyle: 'matcha_choco', shellEnabled: false });
     const result = game.deliverCustomerOrder();
-    expect(result).toMatchObject({ grade: 'A', score: 71, rewardCoins: 100, rewardZen: 25 });
+    expect(result).toMatchObject({ accepted: true, grade: 'A', score: 71, rewardCoins: 85, rewardZen: 21 });
     expect(result.matchedCriteria).toHaveLength(5);
     expect(result.missedCriteria).toEqual([expect.stringContaining('脆壳'), expect.stringContaining('试捏手感')]);
-    expect(game.progress).toMatchObject({ coins: 130, zenPoints: 25 });
+    expect(game.progress).toMatchObject({ coins: 115, zenPoints: 21 });
   });
 
-  it('still pays B for a complete miss and advances to a new order', () => {
+  it('keeps a completely missed order open without paying or emitting a delivery', () => {
     const game = new GameEngine();
-    game.customerOrders.currentOrder = { ...brief };
+    const order = game.customerOrders.currentOrder = { ...brief };
     game.selectToy('waffle_biscuit');
+    const delivered = vi.fn(), updated = vi.fn();
+    game.bus.on('customer:delivered', delivered);
+    game.bus.on('customer:updated', updated);
     const result = game.deliverCustomerOrder();
-    expect(result).toMatchObject({ grade: 'B', score: 0, rewardCoins: 55, rewardZen: 25, matchedCriteria: [] });
+    expect(result).toMatchObject({ accepted: false, grade: 'B', score: 0, rewardCoins: 0, tipCoins: 0,
+      rewardZen: 0, matchedCriteria: [] });
     expect(result.missedCriteria).toHaveLength(7);
-    expect(game.progress).toMatchObject({ coins: 85, zenPoints: 25 });
-    expect(game.customerOrders.currentOrder.id).not.toBe(brief.id);
+    expect(game.progress).toMatchObject({ coins: 30, zenPoints: 0 });
+    expect(game.customerOrders.currentOrder).toBe(order);
+    expect(game.customerOrders.completedCount).toBe(0);
+    expect(delivered).not.toHaveBeenCalled();
+    expect(updated).not.toHaveBeenCalled();
+  });
+
+  it('cannot fund any premium purchase by resubmitting the starter recipe 20 times', () => {
+    const game = new GameEngine();
+    const order = game.customerOrders.currentOrder;
+    for (let i = 0; i < 20; i++) expect(game.deliverCustomerOrder().accepted).toBe(false);
+    const paid = game.economy.getCatalog().filter(item => item.cost > 0);
+    expect(paid).toHaveLength(16);
+    for (const item of paid) expect(game.buyShopItem(item.category, item.id)).toBe(false);
+    expect(game.progress.coins).toBe(30);
+    expect(game.customerOrders.currentOrder).toBe(order);
+    expect(game.economy.getCatalog().filter(item => item.cost && item.unlocked)).toHaveLength(0);
   });
 });
 
@@ -353,7 +377,8 @@ describe('SaveDataV3', () => {
     game.markTutorialSeen('shellHintSeen');
     game.markTutorialSeen('shellHintSeen');
     expect(tutorial).toHaveBeenCalledExactlyOnceWith({ tutorial: { shellHintSeen: true, gestureHintSeen: false } });
-    game.deliverCustomerOrder();
+    game.customerOrders.currentOrder = { ...brief };
+    expect(game.deliverCustomerOrder().accepted).toBe(true);
     game.claimDailyCheckIn('2026-12-12');
     game.claimDailyCheckIn('2026-12-13');
     expect(game.buyShopItem('toy', 'butter_toast')).toBe(true);
@@ -384,7 +409,7 @@ describe('SaveDataV3', () => {
       tutorial: { shellHintSeen: false, gestureHintSeen: false }, daily: { streak: 0, lastClaimDay: null } });
     expect(save.unlockedKeys).toEqual(expect.arrayContaining(['theme:midnight_lofi', 'toy:butter_toast',
       'toy:jelly_bunny', 'palette:champagne_gold', 'palette:sunset_peach', 'addin:gold_leaf', 'addin:dried_petals']));
-    expect(save.unlockedKeys).toHaveLength(29);
+    expect(save.unlockedKeys).toHaveLength(30);
     expect(migrateSaveData(save)).toEqual(save);
     const game = new GameEngine();
     game.hydrateSave(raw);

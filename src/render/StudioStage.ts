@@ -1,6 +1,8 @@
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { SoftBodySculptEngine } from '../core/physics/SoftBodySculptEngine';
+import type { DishSkinId } from '../core/types';
+import { drawDishSurface } from './ProceduralDishTextures';
 import type { StudioVisualProfile } from './profiles/VisualProfileRegistry';
 
 export type SculptBounds = ReturnType<SoftBodySculptEngine['computeBounds']>;
@@ -15,27 +17,11 @@ function paint(size: number, draw: (ctx: CanvasRenderingContext2D) => void) {
   return map;
 }
 
-function surface(profile: StudioVisualProfile, dish = false) {
+function tabletop(profile: StudioVisualProfile) {
   const map = paint(768, c => {
-    c.fillStyle = dish ? profile.dish : profile.table;
+    c.fillStyle = profile.table;
     c.fillRect(0, 0, 768, 768);
-    if (dish) {
-      const gradient = c.createRadialGradient(384, 384, 0, 384, 384, 384);
-      gradient.addColorStop(0, '#ffffff18');
-      gradient.addColorStop(.78, '#ffffff00');
-      gradient.addColorStop(.89, '#75305315');
-      gradient.addColorStop(.97, '#ffffff56');
-      gradient.addColorStop(1, profile.rim);
-      c.fillStyle = gradient;
-      c.fillRect(0, 0, 768, 768);
-      for (const r of [356, 373]) {
-        c.beginPath();
-        c.arc(384, 384, r, 0, Math.PI * 2);
-        c.strokeStyle = profile.rim;
-        c.lineWidth = r === 356 ? 1.6 : 5;
-        c.stroke();
-      }
-    } else if (profile.grain === 'terrazzo') {
+    if (profile.grain === 'terrazzo') {
       for (let i = 0; i < 1100; i++) {
         c.save();
         c.translate(Math.random() * 768, Math.random() * 768);
@@ -60,15 +46,13 @@ function surface(profile: StudioVisualProfile, dish = false) {
     }
     const pixels = c.getImageData(0, 0, 768, 768);
     for (let i = 0; i < pixels.data.length; i += 4) {
-      const noise = (Math.random() - .5) * (dish ? 6 : 13);
+      const noise = (Math.random() - .5) * 13;
       for (let j = 0; j < 3; j++) pixels.data[i + j] += noise;
     }
     c.putImageData(pixels, 0, 0);
   });
-  if (!dish) {
-    map.wrapS = map.wrapT = T.RepeatWrapping;
-    map.repeat.set(18, 18);
-  }
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.repeat.set(18, 18);
   return map;
 }
 
@@ -114,7 +98,8 @@ export class StudioStage {
   private time = 0;
   private smoothing = 1;
 
-  constructor(private scene: T.Scene, private renderer: T.WebGLRenderer, profile: StudioVisualProfile) {
+  constructor(private scene: T.Scene, private renderer: T.WebGLRenderer, profile: StudioVisualProfile,
+    private skin: DishSkinId = 'ivory_gold') {
     const generator = new T.PMREMGenerator(renderer);
     const room = new RoomEnvironment();
     this.env = generator.fromScene(room, .035);
@@ -128,7 +113,7 @@ export class StudioStage {
     this.back.position.set(1.6, 3, -4);
     this.key.castShadow = true;
     const shadow = this.key.shadow;
-    shadow.mapSize.set(1024, 1024);
+    this.setQuality(true);
     Object.assign(shadow.camera, { left: -4, right: 4, bottom: -4, top: 4, near: .2, far: 18 });
     shadow.camera.updateProjectionMatrix();
     shadow.normalBias = .018;
@@ -150,7 +135,31 @@ export class StudioStage {
     this.applyProfile(profile);
   }
 
-  applyProfile(p: StudioVisualProfile) {
+  setQuality(highQuality: boolean) {
+    const shadow = this.key.shadow, size = highQuality ? 1024 : 512;
+    if (shadow.mapSize.x === size) return;
+    shadow.mapSize.set(size, size);
+    // Three keeps the existing render target when only mapSize changes.
+    shadow.map?.setSize(size, size);
+    shadow.needsUpdate = true;
+  }
+
+  applyDish(profile: StudioVisualProfile, skin: DishSkinId) {
+    const material = this.dish.material;
+    const satin = skin === 'obsidian_gilt' || profile.darkUi;
+    material.clearcoat = satin ? .08 : .62;
+    material.roughness = satin ? .64 : .34;
+    material.iridescence = profile.grain === 'terrazzo' && !satin ? .19 : 0;
+    const key = skin === 'ivory_gold' ? `${skin}:${profile.id}` : skin;
+    if (material.map?.name === key) return;
+    this.skin = skin;
+    material.map?.dispose();
+    material.map = paint(768, ctx => drawDishSurface(ctx, 768, profile, skin));
+    material.map.name = key;
+    material.needsUpdate = true;
+  }
+
+  applyProfile(p: StudioVisualProfile, skin = this.skin) {
     this.scene.background = new T.Color(p.backdrop);
     this.scene.fog = new T.Fog(p.backdrop, 9, 22);
     this.scene.environmentIntensity = p.darkUi ? .32 : .52;
@@ -160,14 +169,10 @@ export class StudioStage {
       this[name].intensity = p[name][1];
     }
     this.sky.groundColor.set(p.table);
-    for (const mesh of [this.table, this.dish]) {
-      mesh.material.map?.dispose();
-      mesh.material.map = surface(p, mesh === this.dish);
-      mesh.material.needsUpdate = true;
-    }
-    this.dish.material.clearcoat = p.darkUi ? .08 : .62;
-    this.dish.material.roughness = p.darkUi ? .64 : .34;
-    this.dish.material.iridescence = p.grain === 'terrazzo' ? .19 : 0;
+    this.table.material.map?.dispose();
+    this.table.material.map = tabletop(p);
+    this.table.material.needsUpdate = true;
+    this.applyDish(p, skin);
     this.motes.material.color.set(p.motes);
     this.motes.material.size = p.darkUi ? .108 : .073;
     this.motes.material.opacity = p.darkUi ? .85 : p.grain === 'terrazzo' ? .68 : .4;

@@ -1,5 +1,5 @@
 import type {
-  ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DiyRecipe, EngineTelemetry,
+  ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DishSkinId, DiyRecipe, EngineTelemetry, PostcardStampId,
   GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
   CustomerOrder, GachaResult, OrderDeliveryResult, ShellAudioKind, ShellStyleId, ShopItemDef, StampPatternId, TutorialFlags,
 } from './types';
@@ -71,6 +71,8 @@ export interface GameEventMap {
   'tutorial:updated': { tutorial: TutorialFlags };
   'settings:changed': { settings: GameSettings };
   'profile:changed': { profile: VisualProfileId };
+  'dish:changed': { dishSkin: DishSkinId };
+  'postcard:stamp': { stampId: PostcardStampId };
   'tool:changed': { tool: InteractionTool };
   'stamp:changed': { pattern: StampPatternId };
   'tool:spoon_hit': {

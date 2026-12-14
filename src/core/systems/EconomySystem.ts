@@ -1,5 +1,5 @@
 import {
-  ADDIN_CATALOG, defaultRecipe, FINISH_BY_ID, GLAZE_PALETTES, SHELL_BY_ID, TOY_CATALOG, UNLOCKABLE_THEMES,
+  ADDIN_CATALOG, defaultRecipe, DISH_SKINS, FINISH_BY_ID, GLAZE_PALETTES, SHELL_BY_ID, TOY_CATALOG, UNLOCKABLE_THEMES,
 } from '../data/toys';
 import { EventBus } from '../EventBus';
 import type {
@@ -22,12 +22,13 @@ function entry(category: UnlockCategory, id: string, name: string, cost = 0): Ca
     rarity: !cost ? 'classic' : category === 'palette' ? 'limited' : 'rare' };
 }
 
-const CATALOG = [
+const CATALOG: CatalogEntry[] = [
   ...TOY_CATALOG.map(t => entry('toy', t.id, t.name, t.unlockCost)),
   ...GLAZE_PALETTES.map(p => entry('palette', p.id, p.name, p.unlockCost)),
   ...ADDIN_CATALOG.map(a => entry('addin', a.id, a.name, a.unlockCost)),
   ...Object.entries(UNLOCKABLE_THEMES).map(([id, cost]) =>
     entry('theme', id, THEME_NAMES[id as VisualProfileId], cost)),
+  ...DISH_SKINS.map(dish => ({ ...dish, category: 'dish' as const, key: `dish:${dish.id}` })),
 ];
 const BY_KEY = new Map(CATALOG.map(item => [item.key, item]));
 const FREE_KEYS = CATALOG.filter(item => !item.cost).map(item => item.key);
@@ -40,12 +41,20 @@ export function normalizeUnlockKeys(keys: readonly string[]): UnlockKey[] {
   return [...new Set([...FREE_KEYS, ...keys.filter(key => BY_KEY.has(key))])];
 }
 
-// UTC midnight keeps adjacent calendar dates one day apart, even across daylight-saving changes.
+export function localDayKey(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// Compare calendar labels, not elapsed local hours (a day may be 23 or 25 hours).
 function dayNumber(key: unknown): number {
   if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return NaN;
-  const time = Date.parse(key + 'T00:00:00Z');
-  if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== key) return NaN;
-  return time / 86_400_000;
+  const date = new Date(key + 'T00:00:00Z');
+  if (date.getUTCDate() !== Number(key.slice(-2))) return NaN;
+  return date.getTime() / 86_400_000;
 }
 
 export function normalizeDaily({ streak, lastClaimDay }: { streak?: unknown; lastClaimDay?: unknown }): Daily {
@@ -88,7 +97,8 @@ export class EconomySystem {
     const names: string[] = [];
     for (const key of keys) {
       const item = BY_KEY.get(key);
-      if (!item || item.category === 'theme' || this.unlockedKeys.has(key) || this.trialKeys.has(key)) continue;
+      if (!item || item.category === 'theme' || item.category === 'dish'
+        || this.unlockedKeys.has(key) || this.trialKeys.has(key)) continue;
       this.trialKeys.add(key);
       names.push(item.name);
     }

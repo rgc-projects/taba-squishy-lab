@@ -14,7 +14,7 @@ import { BagContactSystem } from './systems/BagContactSystem';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
 import { CustomerOrderSystem } from './systems/CustomerOrderSystem';
-import { EconomySystem, recipeKeys } from './systems/EconomySystem';
+import { EconomySystem, localDayKey, recipeKeys } from './systems/EconomySystem';
 import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
@@ -67,12 +67,13 @@ export class GameEngine {
     const seed = options.seed ?? 17;
     const rng = new SeededRng(seed), orders = new SeededRng(`orders:${seed}`);
     this.boxRng = new SeededRng(`boxes:${seed}`);
-    this.now = options.now ?? (() => Math.round(this.timeSec * 1000));
+    this.now = options.now ?? Date.now;
     this.shell = new ShellSystem(() => rng.next());
-    this.workshop = new CraftWorkshopSystem(this.bus, this.now);
-    this.customerOrders = new CustomerOrderSystem(this.bus, this.economy, orders);
+    this.workshop = new CraftWorkshopSystem(this.bus, options.now ?? (() => Math.round(this.timeSec * 1000)));
+    this.customerOrders = new CustomerOrderSystem(this.bus, this.economy, orders, this.now);
     this.bus.on('gacha:drawn', ({ bonusCoins, bonusZen }) => this.progress.grantReward(bonusCoins, bonusZen));
     this.bus.on('customer:delivered', ({ result }) => {
+      if (!result.accepted) return;
       this.currentToySquishSec = 0;
       if (!this.sandboxMode) this.progress.grantReward(result.rewardCoins, result.rewardZen);
     });
@@ -96,9 +97,7 @@ export class GameEngine {
     this.sandbox = enabled;
     if (enabled) return;
     if (!this.economy.canUseRecipe(this.recipe, false)) this.selectToy('taba_paw');
-    if (!this.economy.isUnlocked('theme', this.settings.visualProfile)) {
-      this.updateSettings({ visualProfile: DEFAULT_SETTINGS.visualProfile });
-    }
+    this.updateSettings({}); // Revalidate studio previews against permanent ownership.
   }
   get selectedToyId() { return this.recipe.toyId; }
   get mode() { return this.workshop.mode; }
@@ -257,16 +256,20 @@ export class GameEngine {
   }
 
   updateSettings(patch: Partial<GameSettings>): void {
-    const previous = this.settings.visualProfile;
+    const { visualProfile: previous, dishSkin } = this.settings;
     this.settings = { ...this.settings, ...patch };
     this.settings.ambientVolume = normalizeAmbientVolume(this.settings.ambientVolume);
     if (!this.economy.canUse('theme', this.settings.visualProfile, this.sandboxMode)) {
       this.settings.visualProfile = this.economy.isUnlocked('theme', previous) ? previous : DEFAULT_SETTINGS.visualProfile;
     }
+    if (!this.economy.canUse('dish', this.settings.dishSkin, this.sandboxMode)) {
+      this.settings.dishSkin = this.economy.isUnlocked('dish', dishSkin) ? dishSkin : DEFAULT_SETTINGS.dishSkin;
+    }
     if (patch.defaultTool) this.setTool(patch.defaultTool);
     if (previous !== this.settings.visualProfile) {
       this.bus.emit('profile:changed', { profile: this.settings.visualProfile });
     }
+    if (dishSkin !== this.settings.dishSkin) this.bus.emit('dish:changed', { dishSkin: this.settings.dishSkin });
     this.bus.emit('settings:changed', { settings: { ...this.settings } });
   }
 
@@ -416,7 +419,7 @@ export class GameEngine {
     return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next());
   }
 
-  private todayKey() { return new Date(this.now()).toISOString().slice(0, 10); }
+  private todayKey() { return localDayKey(this.now()); }
   getDailyState() { return this.economy.getDailyState(this.todayKey()); }
 
   claimDailyCheckIn(todayKey = this.todayKey()) {
@@ -439,7 +442,7 @@ export class GameEngine {
     const save = migrateSaveData(raw);
     this.exitCraftMode();
     this.economy.hydrate(save.unlockedKeys, save.daily);
-    this.customerOrders.hydrate(save.customerCompletedCount);
+    this.customerOrders.hydrate(save);
     this.tutorial = save.tutorial;
     this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
     this.workshop.hydrate(save.showcase);
@@ -454,8 +457,9 @@ export class GameEngine {
     const activeRecipe = savedRecipe(this.economy.ownsRecipe(this.recipe) ? this.recipe : defaultRecipe('taba_paw'));
     return { schemaVersion: 3, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
       unlockedKeys: [...this.economy.unlockedKeys], daily: { ...this.economy.daily },
-      customerCompletedCount: this.customerOrders.completedCount, tutorial: { ...this.tutorial },
+      ...this.customerOrders.exportState(), tutorial: { ...this.tutorial },
       stats: { ...p.stats }, completedOrderIds: [...p.completedOrderIds], activeOrderIndex: p.activeOrderIndex,
+      activeOrderProgress: p.activeOrder.completed ? 0 : p.activeOrder.progress,
       activeRecipe, showcase: this.showcase, settings: { ...this.settings } };
   }
 }

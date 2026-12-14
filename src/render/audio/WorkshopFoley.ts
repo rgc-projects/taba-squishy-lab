@@ -11,6 +11,8 @@ export class WorkshopFoley {
 
   constructor(private readonly platform: Pick<PlatformBridge, 'vibrate'>, private readonly output: () => FoleyOutput | undefined) {}
 
+  resetClock() { this.nextPour = this.nextSprinkle = this.nextComplete = 0; }
+
   spoon({ pos, intensity, onShell, onSlime, audioProfile }: GameEventMap['tool:spoon_hit'], shellBusy: boolean) {
     const out = this.output();
     if (!out) return;

@@ -1,8 +1,9 @@
+import { POSTCARD_STAMPS } from '../core/data/collection';
 import { savedRecipe } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
 import { decodeRecipeCode, encodeRecipeCode, formatShareMessage } from '../core/RecipeCode';
 import type { ShowcaseCreation } from '../core/types';
-import { button, sheet } from './controls';
+import { button, pressed, sheet } from './controls';
 import { downloadPoster, renderPostcardPoster, type PosterOptions } from './PosterCardGenerator';
 
 interface Actions {
@@ -20,6 +21,7 @@ export class SharePostcardModal {
   private readonly manual = document.createElement('textarea');
   private readonly code = document.createElement('code');
   private readonly preview = document.createElement('div');
+  private readonly stamps = document.createElement('div');
   private readonly placeholder = document.createElement('span');
   private readonly image = document.createElement('img');
   private readonly save = button('📥 保存明信片 PNG', () => this.download(), 'primary');
@@ -48,7 +50,10 @@ export class SharePostcardModal {
     this.manual.readOnly = true;
     this.manual.rows = 3;
     this.manual.setAttribute('aria-label', '手动复制分享内容');
-    controls.append(copyCode, this.save, row, this.manual, this.status, this.redeemForm());
+    this.stamps.className = 'postcard-stamps';
+    this.stamps.setAttribute('role', 'group');
+    this.stamps.setAttribute('aria-label', '限定邮戳');
+    controls.append(this.stamps, copyCode, this.save, row, this.manual, this.status, this.redeemForm());
     content.append(this.preview, controls);
   }
 
@@ -65,22 +70,46 @@ export class SharePostcardModal {
   close() { this.dialog.close(); }
 
   private open(name: string, recipe: PosterOptions['recipe'], photoDataUrl: string | null, squishCount?: number) {
-    const opts = this.current = { name, recipe, photoDataUrl, squishCount,
+    const opts = this.current = { name, recipe, photoDataUrl, squishCount, stampId: this.engine.customerOrders.selectedStamp,
       zenLevel: this.engine.progress.zenLevel, profile: this.engine.settings.visualProfile };
+    this.buildStamps();
     this.code.textContent = encodeRecipeCode(recipe);
     this.input.value = this.error.textContent = this.status.textContent = '';
-    this.manual.hidden = this.save.disabled = this.image.hidden = true;
+    this.manual.hidden = true;
     this.input.setAttribute('aria-invalid', 'false');
     this.image.alt = name + ' · 手作明信片';
-    this.placeholder.hidden = false;
-    this.placeholder.textContent = '✦ 正在制作明信片…';
-    this.preview.classList.add('is-loading');
     if (!this.isOpen()) this.dialog.showModal();
     this.content.scrollTop = 0;
     void this.render(opts);
   }
 
+  private buildStamps() {
+    const orders = this.engine.customerOrders;
+    this.stamps.replaceChildren();
+    this.stamps.hidden = !orders.unlockedStamps.length;
+    if (this.stamps.hidden) return;
+    const choices = [{ id: 'none', name: '无', icon: '无', wax: '' } as const,
+      ...POSTCARD_STAMPS.filter(s => orders.unlockedStamps.includes(s.id))];
+    for (const { id, name, icon, wax } of choices) {
+      const chip = button(icon, () => {
+        if (!this.current || id === this.current.stampId || !orders.selectStamp(id)) return;
+        for (const other of this.stamps.children) pressed(other as HTMLElement, other === chip);
+        this.status.textContent = '';
+        void this.render(this.current = { ...this.current, stampId: id });
+      });
+      chip.title = name;
+      chip.setAttribute('aria-label', name);
+      if (wax) chip.style.setProperty('--wax', wax);
+      pressed(chip, id === orders.selectedStamp);
+      this.stamps.append(chip);
+    }
+  }
+
   private async render(opts: PosterOptions) {
+    this.save.disabled = this.image.hidden = true;
+    this.placeholder.hidden = false;
+    this.placeholder.textContent = '✦ 正在制作明信片…';
+    this.preview.classList.add('is-loading');
     try {
       const png = await renderPostcardPoster(opts);
       if (opts !== this.current || !this.isOpen()) return;

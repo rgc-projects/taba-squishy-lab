@@ -66,7 +66,8 @@ it('hides celebrations in cinema while preserving physical effects and earned pr
     fx.update(0, 0);
     return fx.bursts.group.children.reduce((sum, o) => sum + (o as T.InstancedMesh).count, 0);
   };
-  g.deliverCustomerOrder();
+  g.customerOrders.currentOrder = { ...g.customerOrders.currentOrder, requiredToyId: 'taba_paw', requireBag: true };
+  expect(g.deliverCustomerOrder().accepted).toBe(true);
   expect(count()).toBe(54);
   g.bus.emit('cinema:changed', { enabled: true });
   g.progress.recordSquish(4, g.recipe, 1);

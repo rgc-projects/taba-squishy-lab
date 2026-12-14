@@ -13,7 +13,7 @@ function setup(now?: () => number) {
   const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
   const selection = () => ({
     toy: engine.selectedToyId, palette: engine.recipe.paletteId,
-    addin: engine.recipe.addin, theme: engine.settings.visualProfile,
+    addin: engine.recipe.addin, theme: engine.settings.visualProfile, dish: engine.settings.dishSkin,
   });
   return { host, engine, modal, button, selection };
 }
@@ -23,7 +23,7 @@ it('opens at the lock destination, follows coin changes and enables use after bu
   modal.open('shop', '🔒 前往工坊商店或盲盒机解锁');
   expect(host.querySelector('.shop-notice')!.textContent).toContain('🔒');
   expect(button('#shop-tab-shop').getAttribute('aria-selected')).toBe('true');
-  expect(host.querySelectorAll('article')).toHaveLength(11);
+  expect(host.querySelectorAll('article')).toHaveLength(16);
   const buy = button('#shop-panel-shop').querySelector('button')!;
   expect(buy.textContent).toBe('🍬 120 · 解锁');
   expect(buy.disabled).toBe(true);
@@ -31,7 +31,7 @@ it('opens at the lock destination, follows coin changes and enables use after bu
   expect(buy.disabled).toBe(false);
   buy.click();
   expect(host.querySelector('.shop-balance')!.textContent).toBe('🍬 0');
-  expect(host.querySelector('.shop-collection')!.textContent).toBe('已解锁 1 / 11');
+  expect(host.querySelector('.shop-collection')!.textContent).toBe('已解锁 1 / 16');
   expect(buy.textContent).toBe('已拥有 · 使用');
   buy.click();
   expect(engine.selectedToyId).toBe('butter_toast');
@@ -57,14 +57,14 @@ it('applies each category directly inside the workshop without leaving the curre
   }
 });
 
-it('reveals 11 distinct prizes, applies the revealed item, then shows the jackpot', () => {
+it('reveals 16 distinct prizes, applies the revealed item, then shows the jackpot', () => {
   const { host, engine, modal, button, selection } = setup();
   modal.open();
   const draw = button('#shop-panel-gacha').querySelector('button')!;
   expect(draw.disabled).toBe(true);
-  engine.progress.grantCoins(12 * BLIND_BOX_COST);
+  engine.progress.grantCoins(17 * BLIND_BOX_COST);
   const won = new Set<string>();
-  for (let n = 1; n <= 11; n++) {
+  for (let n = 1; n <= 16; n++) {
     draw.click();
     const unlocked = engine.economy.getCatalog().filter(i => i.cost && i.unlocked && !won.has(i.key));
     expect(unlocked).toHaveLength(1);
@@ -73,7 +73,7 @@ it('reveals 11 distinct prizes, applies the revealed item, then shows the jackpo
     const card = host.querySelector('.gacha-reveal')!;
     expect(card.textContent).toContain(item.name);
     expect(card.textContent).toContain(item.rarity === 'rare' ? '稀有' : '限定');
-    expect(card.querySelector('button')!.textContent).toBe('立即使用');
+    expect(card.querySelector('button')!.textContent).toBe(item.category === 'dish' ? '立即换盘' : '立即使用');
     card.querySelector('button')!.click();
     expect(selection()[item.category]).toBe(item.id);
     expect(modal.isOpen()).toBe(false);

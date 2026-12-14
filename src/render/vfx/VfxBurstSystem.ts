@@ -377,8 +377,8 @@ export class VfxBurstSystem {
     ];
   }
 
-  update(time: number, dt: number) {
-    this.addins.update(time);
+  update(time: number, dt: number, updateAddins = true) {
+    if (updateAddins) this.addins.update(time);
     this.bursts.update(dt);
   }
 

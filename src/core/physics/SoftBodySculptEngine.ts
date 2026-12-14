@@ -74,8 +74,24 @@ export class SoftBodySculptEngine {
   private jiggleField = new Float32Array(0);
   private surfaceY = new Float32Array(0);
   private energy = 0;
+  private compression = 0;
+  private sleeping = true;
+  private version = 0;
+  private previous = new Float32Array(0);
   private center = { x: 0, y: 0, z: 0 };
   private span = { x: 1, y: 1, z: 1 };
+
+  get revision() { return this.version; }
+
+  // Compare the final Float32 surface, not intermediate volume and jiggle corrections.
+  private publish() {
+    for (let i = 0; i < this.pos.length; i++) {
+      if (this.previous[i] === this.pos[i]) continue;
+      this.previous.set(this.pos);
+      this.version++;
+      return;
+    }
+  }
 
   loadMesh(restPositions: Float32Array, indices: Indices, params: SoftBodyMaterialParams): void {
     if (!restPositions.length || restPositions.length % 3 || !restPositions.every(Number.isFinite)
@@ -88,6 +104,7 @@ export class SoftBodySculptEngine {
     this.indices = indices;
     this.restVolume = this.graph.closed ? volume6(this.rest, indices) : 0;
     this.pos = this.rest.slice();
+    this.previous = this.rest.slice();
     this.base = this.rest.slice();
     this.release = this.rest.slice();
     this.jiggleField = new Float32Array(this.pos.length / 3);
@@ -108,6 +125,10 @@ export class SoftBodySculptEngine {
 
   reset(): void {
     this.pos.set(this.rest);
+    this.previous.set(this.rest);
+    this.version++;
+    this.sleeping = true;
+    this.compression = 0;
     this.base.set(this.rest);
     this.grabs.clear();
     this.returning.length = 0;
@@ -189,6 +210,7 @@ export class SoftBodySculptEngine {
     this.deform([{ id: -1, mode: 'knead', pos: origin, pushDir: dir, pressure: clamp(strength),
       radius: .78, vel: { x: 0, y: 0, z: 0 } }]);
     this.pressed = false;
+    this.publish();
   }
 
   // Keep the slap independent of the contact solver. It can ring under a
@@ -204,6 +226,7 @@ export class SoftBodySculptEngine {
       this.jiggleField[i] = q > 12 ? 0 : amplitude * h * (q - 1) * Math.exp(-q);
     }
     this.applyJiggle(0);
+    this.publish();
   }
 
   private removeJiggle(): void {
@@ -228,6 +251,7 @@ export class SoftBodySculptEngine {
   }
 
   private deform(fingers: readonly FingerContact[], dt = 1/60): number {
+    this.sleeping = false;
     if (!this.pressed) this.base.set(this.holdShape ? this.pos : this.rest);
     this.pressed = true;
     this.releasing = false;
@@ -393,14 +417,23 @@ export class SoftBodySculptEngine {
 
   private recover(dt: number): number {
     this.pressed = false;
-    if (this.holdShape) { this.releasing = false; return 0; }
+    if (this.holdShape) { this.sleeping = true; this.releasing = false; return 0; }
+    if (this.sleeping && !this.energy) return 0;
+    this.sleeping = false;
     if (!this.releasing) {
       this.release.set(this.pos);
       this.releaseAge = 0;
       this.releasing = true;
     }
     this.releaseAge += dt;
-    const { factor, envelope } = this.response(this.releaseAge, this.stamped);
+    const { factor, envelope, residual } = this.response(this.releaseAge, this.stamped);
+    // A zero crossing is not rest. Wait for both elastic and slow-rise tails.
+    if (envelope + residual < .0001) {
+      this.pos.set(this.rest);
+      this.sleeping = true;
+      this.releasing = false;
+      return 0;
+    }
     // The stretched tip leads the shoulder. Blend two samples of the same
     // damped curve so slow-rise materials remain monotone at every vertex.
     const lag = this.stretched ? this.response(Math.max(0, this.releaseAge - .042), this.stamped).factor - factor : 0;
@@ -420,10 +453,15 @@ export class SoftBodySculptEngine {
     for (const id of this.grabs.keys()) {
       if (!fingers.some(f => f.mode === 'stretch' && f.id === id)) this.endStretchGrab(id);
     }
+    if (!fingers.length && this.sleeping && this.jiggleAge === Infinity && (this.holdShape || !this.energy)) {
+      return { strainEnergy: this.energy, strainRate: 0, peakCompression: this.compression,
+        stretchAmount: 0, wobbleEnergy: 0, contactPos: { ...this.center } };
+    }
     const age = this.jiggleAge + dt;
     this.removeJiggle();
     const stretchAmount = fingers.length ? this.deform(fingers, dt) : 0;
     const wobbleEnergy = (fingers.length ? 0 : this.recover(dt)) + this.applyJiggle(age);
+    this.publish();
     let sum = 0, peakCompression = 0;
     for (let k = 0; k < this.pos.length; k += 3) {
       const dy = this.rest[k + 1] - this.pos[k + 1];
@@ -433,6 +471,7 @@ export class SoftBodySculptEngine {
     const strainEnergy = Math.sqrt(3 * sum / this.pos.length);
     const strainRate = (strainEnergy - this.energy) / Math.max(dt, 1e-6);
     this.energy = strainEnergy;
+    this.compression = peakCompression;
     return { strainEnergy, strainRate, peakCompression, stretchAmount, wobbleEnergy,
       contactPos: { ...(fingers[0]?.pos ?? this.center) } };
   }
