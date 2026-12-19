@@ -131,7 +131,7 @@ it('fills on hold, pauses on release, and retains the completion message after r
   tick(game, 55);
   pointer('pointerup');
   expect(find('.pour-fill').style.width).toBe('100%');
-  expect(find('.pour-status').textContent).toContain('✨ 灌胶脱模完成！');
+  expect(find('.pour-status').textContent).toContain('✨ 灌胶完成！');
   for (const type of ['pointerleave', 'pointercancel']) {
     pointer('pointerdown');
     pointer(type);

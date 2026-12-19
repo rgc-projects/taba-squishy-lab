@@ -44,7 +44,7 @@ export class SharePostcardModal {
     copyCode.append(this.code);
     const row = document.createElement('div');
     row.className = 'share-actions';
-    row.append(button('📋 复制同款口令', () => this.copy(this.message(), '已复制分享文案和口令')),
+    row.append(button('📋 复制分享文案', () => this.copy(this.message(), '已复制分享文案和口令')),
       button('🎁 分享给好友', () => this.share()));
     this.status.setAttribute('role', 'status');
     this.manual.readOnly = true;

@@ -181,7 +181,7 @@ export class CraftWorkshopDrawer {
       const percent = Math.round(progress * 100);
       fill.style.width = percent + '%';
       meter.setAttribute('aria-valuenow', String(percent));
-      status.textContent = completed ? '✨ 灌胶脱模完成！ 100%' : active ? `灌胶中 ${percent}%...`
+      status.textContent = completed ? '✨ 灌胶完成！ 100%' : active ? `灌胶中 ${percent}%...`
         : percent ? `已暂停 ${percent}%` : '0%';
       pressed(hold, active);
     };
@@ -234,7 +234,7 @@ export class CraftWorkshopDrawer {
       output.value = Math.round((input.valueAsNumber + .5) * 100) + '%';
       upload.disabled = this.engine.isSlimeFluidMode();
       clear.disabled = !this.engine.recipe.customImageDataUrl;
-      note.textContent = upload.disabled ? '史莱姆不支持照片贴图' : '贴图仅供本次试捏，展示架只保留缩略图和配方';
+      note.textContent = upload.disabled ? '史莱姆不支持照片贴图' : '贴图仅本次游玩生效，展示架仅保留缩略图与配方';
     });
     controls.append(slider, file, upload, clear, note);
   }
@@ -267,7 +267,7 @@ export class CraftWorkshopDrawer {
   private buildPackaging() {
     const group = this.group('package', 'package-grid');
     for (const [key, label] of [
-      ['bagEnabled', 'Taba PVC 密封袋'], ['shellEnabled', '薄脆糖壳'], ['holdShape', '定型不回弹'],
+      ['bagEnabled', '🛍️ 密封袋'], ['shellEnabled', '🍬 脆糖壳'], ['holdShape', '🧊 定型不回弹'],
     ] as const) {
       this.choice(group, label, () => {
         const enabled = !this.engine.recipe[key];
@@ -279,7 +279,7 @@ export class CraftWorkshopDrawer {
     group.append(flavors.row);
     this.fields.push(flavors.sync);
     this.buildSealStrip(group);
-    const preview = button('❄️ 急冻淋面预览', () => this.engine.triggerFreezeSpray(), 'freeze-preview');
+    const preview = button('❄️ 急冻厚壳', () => this.engine.triggerFreezeSpray(), 'freeze-preview');
     group.append(preview);
     this.fields.push(() => { preview.hidden = this.engine.isSlimeFluidMode(); });
     const label = document.createElement('label');

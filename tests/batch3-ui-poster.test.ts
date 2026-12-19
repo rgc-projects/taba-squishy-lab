@@ -121,7 +121,7 @@ describe('Postcard sharing and redemption', () => {
     modal.openCurrent();
     const code = encodeRecipeCode(game.recipe);
     const message = formatShareMessage(game.getCurrentToy().name, game.recipe) + '\nhttps://example.test/play/?recipe=' + code;
-    named('📋 复制同款口令').click();
+    named('📋 复制分享文案').click();
     expect(writeText).toHaveBeenCalledWith(message);
     named('🎁 分享给好友').click();
     expect(shareNative).toHaveBeenCalledWith({ title: expect.stringContaining('樱花猫爪'), desc: message, query: 'recipe=' + code });
@@ -139,7 +139,7 @@ describe('Postcard sharing and redemption', () => {
     vi.stubGlobal('location', new URL('file:///index.html'));
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockRejectedValue(Error('blocked')) } });
     modal.openCurrent();
-    named('📋 复制同款口令').click();
+    named('📋 复制分享文案').click();
     await vi.waitFor(() => expect(select).toHaveBeenCalledOnce());
     const manual = host.querySelector('textarea')!;
     expect(manual.hidden).toBe(false);

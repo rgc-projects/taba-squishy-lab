@@ -127,7 +127,7 @@ export const TOY_CATALOG: readonly ToyDefinition[] = [
       transmission: .54, roughness: .13, clearcoat: 1, ior: 1.48, opacity: .94, sheen: .08, defaultFinish: 'translucent_jelly' },
   },
   {
-    id: 'galaxy_slime', shape: 'slime_pool', name: '星河史莱姆', subtitle: '指尖搅动星云和漂浮的小月亮',
+    id: 'galaxy_slime', shape: 'slime_pool', name: '星河史莱姆', subtitle: '指尖搅动星云小月亮，按压挤破啵啵泡泡',
     bounds: { x: 1.65, y: .32, z: 1.65 }, defaultPaletteId: 'nebula_soda',
     defaultShellStyle: 'galaxy_crystal',
     defaultBag: false, defaultShell: false, defaultAddin: 'star_charms', hasBubbles: true, audioProfile: 'slime',

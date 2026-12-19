@@ -103,7 +103,7 @@
   border-color: var(--accent-2);
 }
 .shop-link { position: relative; }
-.shop-link.has-badge::after {
+.shop-link.has-badge::before {
   content: "";
   position: absolute;
   right: 4px;
@@ -313,11 +313,34 @@
   .hud-actions {
     display: grid;
     gap: 4px;
-    grid-template-columns: auto auto repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(9, minmax(0, 1fr));
   }
-  .hud-actions button { min-height: 39px; min-width: 0; padding: 6px 4px; }
-  .hud-actions :is(button:last-child, .cinema, .ambient-toggle) { font-size: 16px; width: 100%; }
-  .hud-actions .compact-action { position: relative; padding-inline: 0; }
+  .hud-actions button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    min-height: 44px;
+    min-width: 0;
+    width: 100%;
+    padding: 3px 1px;
+    border-radius: 13px;
+    font-size: 16px;
+    line-height: 1.1;
+  }
+  .hud-actions button span:not(.count) { display: none; }
+  .hud-actions button[data-short]::after {
+    content: attr(data-short);
+    display: block;
+    font-size: 9.5px;
+    line-height: 1.15;
+    font-weight: 600;
+    opacity: .9;
+    white-space: nowrap;
+  }
+  .hud-actions :is(button:last-child, .cinema, .ambient-toggle) { font-size: 16px; width: 100%; padding: 3px 1px; }
+  .hud-actions .compact-action { position: relative; padding-inline: 1px; }
   .count {
     position: absolute;
     top: -4px;
@@ -356,15 +379,17 @@
 }
 @media (max-width: 480px), (min-width: 761px) and (max-width: 860px) {
   .hud-actions { grid-template-columns: repeat(9, minmax(0, 1fr)); }
-  .hud-actions :is(.primary, .shop-link) { font-size: 16px; padding-inline: 0; min-width: 0; }
+  .hud-actions :is(.primary, .shop-link) { font-size: 16px; min-width: 0; }
   .hud-actions :is(.primary, .shop-link) span { display: none; }
 }
 @media (min-width: 761px) and (max-width: 860px) {
-  .hud-actions :is(.primary, .shop-link) { width: 40px; }
+  .hud-actions :is(.primary, .shop-link) { width: 40px; padding-inline: 0; }
 }
 @media (max-width: 380px) {
   .hud-layer { font-size: 11px; padding-inline: 6px; }
   .hud-actions { gap: 3px; }
+  .hud-actions button { font-size: 14px; min-height: 41px; }
+  .hud-actions button[data-short]::after { font-size: 8.5px; }
   .wallet { padding-inline: 5px; }
   .order-card { padding-inline: 8px; }
   .order-card button { padding-inline: 5px; }
@@ -376,6 +401,8 @@
   .hud-status { flex-direction: column; width: auto; align-items: flex-start; }
   .wallet { flex-direction: row; gap: 8px; }
   .hud-actions { display: flex; width: auto; }
+  .hud-actions button { flex-direction: row; width: auto; border-radius: var(--radius-pill); }
+  .hud-actions button[data-short]::after { display: none; }
   .order-card { min-width: 0; flex: none; width: clamp(184px, 29vw, 253px); padding: 6px 9px; }
   .order-card header { flex-wrap: wrap; }
   .order-card p { margin: 3px 0; font-size: 10px; }

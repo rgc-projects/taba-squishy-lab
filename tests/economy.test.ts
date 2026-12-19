@@ -320,7 +320,7 @@ describe('Unlimited customer orders', () => {
     const result = game.deliverCustomerOrder();
     expect(result).toMatchObject({ accepted: true, grade: 'A', score: 71, rewardCoins: 85, rewardZen: 21 });
     expect(result.matchedCriteria).toHaveLength(5);
-    expect(result.missedCriteria).toEqual([expect.stringContaining('脆壳'), expect.stringContaining('试捏手感')]);
+    expect(result.missedCriteria).toEqual([expect.stringContaining('脆糖壳'), expect.stringContaining('试捏手感')]);
     expect(game.progress).toMatchObject({ coins: 115, zenPoints: 21 });
   });
 

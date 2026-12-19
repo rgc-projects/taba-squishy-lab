@@ -105,7 +105,7 @@ export class ShowcaseModal {
     addTag(FINISH_BY_ID[recipe.finish].name);
     addTag(`揉捏 ${item.squishCount} 次`);
     if (recipe.shellEnabled) addTag(SHELL_BY_ID[recipe.shellStyle].name).className = 'shell-tag';
-    const load = button('载入试捏', () => {
+    const load = button('取出揉捏', () => {
       if (this.engine.loadShowcaseCreation(id)) this.close();
       else if (!this.engine.economy.canUseRecipe(recipe, this.engine.sandboxMode)) this.visitShop();
     }, 'primary');
@@ -170,12 +170,12 @@ export class ShowcaseModal {
       <h3>工坊记录</h3><div class="metrics">
         ${metrics.map(([label, value]) => `<div><strong>${value}</strong>${label}</div>`).join('')}
       </div>
-      <h3>订单簿 · ${completedOrderIds.length} / ${CRAFT_ORDERS.length}</h3>
+      <h3>心愿簿 · ${completedOrderIds.length} / ${CRAFT_ORDERS.length}</h3>
       <ul class="orders">${CRAFT_ORDERS.map(order => {
         const done = completedOrderIds.includes(order.id);
         return `<li><b aria-label="${done ? '已完成' : '未完成'}">${done ? '✓' : '○'}</b>
           <div><strong>${order.title}</strong><p>${order.hint}</p></div>
-          <span>🪙 +${order.rewardCoins}</span></li>`;
+          <span>🍬 +${order.rewardCoins}</span></li>`;
       }).join('')}</ul>`;
     const grid = this.content.querySelector('.catalog-grid')!;
     for (const toy of TOY_CATALOG) {

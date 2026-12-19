@@ -110,7 +110,7 @@ export class SettingsModal {
     this.fields.push(ambient.sync);
     controls.append(this.volumeControl('masterVolume', '主音量'), this.volumeControl('asmrVolume', 'ASMR 音量'),
       group, this.volumeControl('ambientVolume', '氛围音量'));
-    for (const [key, name] of [['hapticsEnabled', '触感反馈'], ['highQuality', '高画质 WebGL']] as const) {
+    for (const [key, name] of [['hapticsEnabled', '触感反馈'], ['highQuality', '高清画质']] as const) {
       const label = document.createElement('label');
       label.textContent = name;
       const toggle = document.createElement('input');
@@ -132,7 +132,7 @@ export class SettingsModal {
   }
 
   private buildSaves() {
-    const saves = this.section('离线存档 · SQ3', 'save-tools');
+    const saves = this.section('本地离线存档', 'save-tools');
     this.code.placeholder = '生成 SQ3 存档码，或粘贴存档码导入（兼容 SQ1/SQ2/SQ3）';
     this.code.setAttribute('aria-label', 'SQ3 存档码，兼容 SQ1/SQ2/SQ3');
     this.code.spellcheck = false;

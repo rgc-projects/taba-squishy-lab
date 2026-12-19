@@ -20,9 +20,10 @@ interface Actions {
   ads?: RewardedAdClient;
 }
 
-function actionButton(icon: string, text: string, action: () => void, className = 'glass compact-action') {
+function actionButton(icon: string, text: string, action: () => void, className = 'glass compact-action', shortLabel = text) {
   const control = button(icon, action, className);
   control.title = text;
+  control.dataset.short = shortLabel;
   control.setAttribute('aria-label', text);
   const label = document.createElement('span');
   label.textContent = ' ' + text;
@@ -69,16 +70,19 @@ export class HudView {
     status.append(wallet, this.order.root);
     const nav = document.createElement('nav');
     nav.className = 'hud-actions';
-    this.craft = actionButton('🧪', 'DIY工坊', actions.onToggleCraft, 'primary');
-    this.shop = actionButton('🎁', '盲盒店', actions.onOpenShop, 'glass shop-link');
-    const showcase = actionButton('🏺', '展示架', actions.onOpenShowcase);
+    this.craft = actionButton('🧪', 'DIY工坊', actions.onToggleCraft, 'primary', '工坊');
+    this.shop = actionButton('🎁', '盲盒店', actions.onOpenShop, 'glass shop-link', '盲盒');
+    const showcase = actionButton('🏺', '展示架', actions.onOpenShowcase, 'glass compact-action', '展示');
     this.count.className = 'count';
     showcase.append(this.count);
     const reset = actionButton('✨', '复原', () => engine.resetShape());
     reset.title = '复原形状 (R)';
     const settings = button('⚙️', actions.onOpenSettings, 'glass');
+    settings.dataset.short = '设置';
     settings.setAttribute('aria-label', '设置');
+    this.ambient.dataset.short = '白噪';
     this.cinema.title = '纯享模式';
+    this.cinema.dataset.short = '纯享';
     this.cinema.setAttribute('aria-label', this.cinema.title);
     nav.append(this.craft, this.shop, actionButton('📸', '收藏', actions.onQuickSnapshot),
       actionButton('💌', '分享', actions.onOpenShare), showcase, reset, this.ambient, this.cinema, settings);
@@ -232,7 +236,7 @@ export class HudView {
     this.hint.hidden = !this.started || seen || this.isZen || mode === 'craft';
     if (!this.hint.hidden) this.hintText.textContent = recipe.shellEnabled
       ? '🍫 连敲或按住 0.5s 咔嚓破壳 · 勺子也能敲碎'
-      : '✨ 隔袋揉捏、双指对捏或拉扯，感受慢回弹与 PVC 袋声';
+      : '✨ 隔袋揉捏、双指对捏或拉扯，感受慢回弹与密封袋脆响';
   };
 
   private syncMode = () => {

@@ -152,8 +152,8 @@ export class CustomerOrderSystem {
     if (requiredPaletteId) check('配色', GLAZE_BY_ID[requiredPaletteId].name, recipe.paletteId === requiredPaletteId);
     if (requiredFinish) check('触感', FINISH_BY_ID[requiredFinish].name, recipe.finish === requiredFinish);
     if (requiredAddin) check('配料', ADDIN_BY_ID[requiredAddin].name, recipe.addin === requiredAddin);
-    if (requireBag !== undefined) check('', requireBag ? '透明袋包装' : '无需包装', recipe.bagEnabled === requireBag);
-    if (requireShellStyle) check('脆壳', SHELL_BY_ID[requireShellStyle].name,
+    if (requireBag !== undefined) check('', requireBag ? '套上密封袋' : '不套密封袋', recipe.bagEnabled === requireBag);
+    if (requireShellStyle) check('脆糖壳', SHELL_BY_ID[requireShellStyle].name,
       recipe.shellEnabled && recipe.shellStyle === requireShellStyle);
     if (requireSquishSec !== undefined) check('试捏手感', `${requireSquishSec} 秒`,
       squishSecOnCurrentToy >= requireSquishSec - 1e-9, requireSquishSec);
