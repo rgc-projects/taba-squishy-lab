@@ -5,6 +5,7 @@ import {
   resolveShellStyle, TOY_CATALOG,
 } from './data/toys';
 import { SHOWCASE_LIMIT } from './systems/CraftWorkshopSystem';
+import { normalizeAdState } from './systems/AdRewardSystem';
 import { normalizeDaily, normalizeUnlockKeys } from './systems/EconomySystem';
 import type { SaveDataV3, SavedRecipe, ShowcaseCreation } from './types';
 
@@ -113,6 +114,7 @@ function sanitize(raw: Fields): SaveDataV3 {
   const dishSkin = choice(settings.dishSkin, DISH_SKINS.map(d => d.id), defaults.dishSkin);
   const stamps = Array.isArray(raw.unlockedStamps) ? raw.unlockedStamps : [];
   const unlockedStamps = POSTCARD_STAMPS.map(s => s.id).filter(id => stamps.includes(id));
+  const ads = normalizeAdState(raw.ads);
   return {
     schemaVersion: 3, unlockedKeys,
     dailySignatureClaimedDay: normalizeDaily({ lastClaimDay: raw.dailySignatureClaimedDay }).lastClaimDay,
@@ -123,6 +125,7 @@ function sanitize(raw: Fields): SaveDataV3 {
       shellHintSeen: bool(tutorial.shellHintSeen, false),
       gestureHintSeen: bool(tutorial.gestureHintSeen, false),
     },
+    ...(ads ? { ads } : {}),
     coins: Math.floor(num(raw.coins, 30)),
     zenPoints: num(raw.zenPoints),
     zenLevel: Math.floor(num(raw.zenLevel, 1, 1, 9999)),

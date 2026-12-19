@@ -232,7 +232,7 @@ describe('Workshop rituals', () => {
 });
 
 describe('Tool routing', () => {
-  it('loads only the struck intact plate at 1.35x force and reaches the toy through a hole', () => {
+  it('loads the struck plate at 1.35x force, breaks through with repeated spoon knocks, and reaches the toy through a hole', () => {
     const game = play('crystal_berry'), { shell } = game;
     const hits = record(game, 'tool:spoon_hit'), taps = record(game, 'shell:tap');
     game.setTool('spoon');
@@ -240,14 +240,17 @@ describe('Tool routing', () => {
     expect(hits).toEqual([{ pos: point(), intensity: .8, onShell: true, onSlime: false, audioProfile: 'crispy' }]);
     expect(taps).toHaveLength(1);
     expect(taps[0].intensity).toBeCloseTo(1.35 * .8);
-    expect(shell.plates[0].stress).toBeCloseTo(.07 * .8 * 1.35);
+    expect(shell.plates[0].stress).toBeCloseTo(.11 * .8 * 1.35);
     expect(game.sculpt.pos).toEqual(game.sculpt.rest);
     game.endFingerContact(1);
-    shell.plates[0].stage = 'shattered';
+    for (let i = 0; i < 6 && !shell.plates[0].shattered; i++) {
+      game.beginFingerContact(1, point(), down, 'knead', .8);
+      game.endFingerContact(1);
+    }
+    expect(shell.plates[0].shattered).toBe(true);
+    const before = hits.length;
     game.beginFingerContact(1, point(), down);
-    expect(hits[1]).toMatchObject({ onShell: false, onSlime: false });
-    expect(taps).toHaveLength(1);
-    expect(shell.plates.slice(1).every(p => !p.stress)).toBe(true);
+    expect(hits[before]).toMatchObject({ onShell: false, onSlime: false });
     expect(game.sculpt.pos[1]).toBeLessThan(game.sculpt.rest[1]);
   });
 

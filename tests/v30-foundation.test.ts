@@ -312,7 +312,7 @@ describe('Contextual onboarding', () => {
     expect(hint.textContent).toContain('隔袋揉捏、双指对捏或拉扯，感受慢回弹与 PVC 袋声');
     expect(hint.hidden).toBe(false);
     game.updateRecipe({ shellEnabled: true });
-    expect(hint.textContent).toContain('轻点脆壳听敲响 · 长按 0.7s 压塌翘边破壳');
+    expect(hint.textContent).toContain('连敲或按住 0.5s 咔嚓破壳 · 勺子也能敲碎');
     game.pokeCenter();
     expect(hint.hidden).toBe(false);
     expect(game.tutorial).toEqual({ gestureHintSeen: false, shellHintSeen: false });

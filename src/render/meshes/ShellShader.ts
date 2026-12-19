@@ -164,7 +164,7 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
             float fleck = shellFlecks(vRest.xyz * 9.5);
             outgoingLight = mix(outgoingLight, uFleckColor * (1. + uTranslucent), fleck * .92);
           }
-          float stress = smoothstep(.55, 1., max(vPlate.x, vFault.y));
+          float stress = smoothstep(.42, .92, max(vPlate.x, vFault.y));
           float width = (.00275 - .0012 * uTranslucent - .0005 * icing) * uCrackWidth;
           float d = abs(vFault.x);
           float line = stress * (1. - smoothstep(width * .27, width + pixel * .8, d));
@@ -174,7 +174,8 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
           ao = max(ao, .36 * vFault.z * (1. - smoothstep(.0, .012, vRest.w)));
           float shadow = max(.48 * web, stress * shoulder * (.64 + .14 * uTranslucent));
           outgoingLight = mix(outgoingLight, uCreviceColor, max(shadow, min(.94, 1.21 * ao)));
-          float flash = uImpactGlow * (1. - smoothstep(.08, .47, distance(vRest.xyz, uImpactPoint)));
+          float flash = uImpactGlow * (1. - smoothstep(.06, .52, distance(vRest.xyz, uImpactPoint)));
+          outgoingLight += uRimColor * flash * (.14 + .16 * uTranslucent) * (1. - .6 * icing);
           vec3 fracture = mix(uCrackColor * .66, uCrackColor * .42, icing);
           fracture = mix(fracture, caustic * (2.35 + .78 * rim), uTranslucent);
           fracture += uRimColor * flash * (.37 - .32 * icing);

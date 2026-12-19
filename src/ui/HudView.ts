@@ -1,6 +1,8 @@
 import type { GameEngine } from '../core/GameEngine';
 import { TOY_CATALOG } from '../core/data/toys';
+import { AD_ORDER_BONUS_COINS } from '../core/systems/AdRewardSystem';
 import { BLIND_BOX_COST } from '../core/systems/EconomySystem';
+import { adOutcomeToast, type RewardedAdClient } from '../platform/RewardedAdService';
 import {
   ambientPresets, button, pressed, segmentedPicker, shellPicker, shopLock, stampPatterns, tools, toyLabel,
 } from './controls';
@@ -15,6 +17,7 @@ interface Actions {
   onOpenShop(): void;
   onLocked(): void;
   onUserGesture(): void;
+  ads?: RewardedAdClient;
 }
 
 function actionButton(icon: string, text: string, action: () => void, className = 'glass compact-action') {
@@ -38,6 +41,9 @@ export class HudView {
   private readonly exit = button('👁️ 退出纯享', () => this.setZen(false), 'glass zen-exit');
   private readonly hint = document.createElement('div');
   private readonly hintText = document.createElement('span');
+  private readonly trialPill = document.createElement('div');
+  private readonly ads?: RewardedAdClient;
+  private trialShownSec = -1;
   private started = false;
   private readonly bottom = document.createElement('div');
   private readonly craft: HTMLButtonElement;
@@ -47,6 +53,7 @@ export class HudView {
   private readonly recoat: HTMLButtonElement;
 
   constructor(parent: HTMLElement, private engine: GameEngine, actions: Actions) {
+    this.ads = actions.ads;
     this.root.className = 'hud-layer';
     this.root.inert = true;
     this.exit.hidden = true;
@@ -79,6 +86,8 @@ export class HudView {
 
     this.bottom.className = 'hud-bottom';
     this.hint.className = 'gesture-hint glass';
+    this.trialPill.className = 'trial-pill glass';
+    this.trialPill.hidden = true;
     const dismiss = button('✕', () => this.dismissHint(engine.recipe.shellEnabled));
     dismiss.setAttribute('aria-label', '关闭手势提示');
     this.hint.append(this.hintText, dismiss);
@@ -152,7 +161,7 @@ export class HudView {
       stamp.row.hidden = engine.tool !== 'stamp' || engine.isSlimeFluidMode();
       options.hidden = flavors.row.hidden && stamp.row.hidden;
     });
-    this.bottom.append(this.hint, options, row, shelf);
+    this.bottom.append(this.trialPill, this.hint, options, row, shelf);
 
     const { bus } = engine;
     bus.on('mode:changed', this.syncMode);
@@ -176,7 +185,12 @@ export class HudView {
     bus.on('progress:zen', this.syncWallet);
     bus.on('progress:level_up', ({ zenLevel, bonusCoins }) =>
       this.showToast(`🌸 Zen 等级升至 Lv.${zenLevel} · 🍬 +${bonusCoins}`));
-    bus.on('customer:delivered', ({ result, order }) => this.notify(deliveryBanner(result, order.rewardStampId)));
+    bus.on('customer:delivered', ({ order, result }) => this.showDelivery(order.id, result, order.rewardStampId));
+    bus.on('ad:trial_state', ({ active }) => {
+      this.syncTrial(true);
+      if (!active) this.showToast('⏳ 试捏体验结束 · 已回到你的手作台');
+    });
+    bus.on('squish:strain', () => this.syncTrial(false));
     bus.on('order:completed', ({ def }) => {
       this.showToast(`✓ ${def.title} · 🍬 +${def.rewardCoins}`);
     });
@@ -219,7 +233,7 @@ export class HudView {
     const seen = recipe.shellEnabled ? tutorial.shellHintSeen : tutorial.gestureHintSeen;
     this.hint.hidden = !this.started || seen || this.isZen || mode === 'craft';
     if (!this.hint.hidden) this.hintText.textContent = recipe.shellEnabled
-      ? '🍫 轻点脆壳听敲响 · 长按 0.7s 压塌翘边破壳'
+      ? '🍫 连敲或按住 0.5s 咔嚓破壳 · 勺子也能敲碎'
       : '✨ 隔袋揉捏、双指对捏或拉扯，感受慢回弹与 PVC 袋声';
   };
 
@@ -294,6 +308,44 @@ export class HudView {
     this.syncCount(this.engine.showcase.length);
   }
 
+  private syncTrial(force: boolean) {
+    const trial = this.engine.adRewards.activeTrial;
+    if (!trial) {
+      this.trialPill.hidden = true;
+      this.trialShownSec = -1;
+      return;
+    }
+    const sec = Math.ceil(trial.remainingSec);
+    if (!force && sec === this.trialShownSec) return;
+    this.trialShownSec = sec;
+    this.trialPill.hidden = false;
+    this.trialPill.textContent = `⏳ 免费试捏中 · ${sec}s`;
+  }
+
+  private showDelivery(orderId: string, result: Parameters<typeof deliveryBanner>[0], stampId?: Parameters<typeof deliveryBanner>[1]) {
+    const ads = this.ads;
+    const canBonus = !!ads && ads.canShow('order_bonus', { orderId });
+    if (canBonus) ads.trackIntent('order_bonus', { orderId });
+    let timer = 0;
+    const banner = deliveryBanner(result, stampId, canBonus ? {
+      label: `🎬 额外 +${AD_ORDER_BONUS_COINS}🍬`,
+      onClick: btn => {
+        window.clearTimeout(timer);
+        btn.disabled = true;
+        btn.textContent = '🎬 加载中…';
+        void ads.watch('order_bonus', { orderId }).then(outcome => {
+          banner.remove();
+          if (outcome === 'rewarded') this.showToast(`🎬 额外小费到账 · 糖果币 +${AD_ORDER_BONUS_COINS}`);
+          else {
+            const msg = adOutcomeToast(outcome);
+            if (msg) this.showToast(msg);
+          }
+        });
+      },
+    } : undefined);
+    timer = this.notify(banner, canBonus ? 6500 : 2600);
+  }
+
   showToast(msg: string): void {
     const toast = document.createElement('div');
     toast.className = 'toast glass';
@@ -301,10 +353,10 @@ export class HudView {
     this.notify(toast);
   }
 
-  private notify(toast: HTMLElement) {
-    if (this.isZen) return;
+  private notify(toast: HTMLElement, durationMs = 2600): number {
+    if (this.isZen) return 0;
     if (this.toasts.childElementCount >= 3) this.toasts.firstElementChild?.remove();
     this.toasts.append(toast);
-    window.setTimeout(() => toast.remove(), 2600);
+    return window.setTimeout(() => toast.remove(), durationMs);
   }
 }

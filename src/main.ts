@@ -11,6 +11,7 @@ import { localDayKey } from './core/systems/EconomySystem';
 import type { SaveDataV3 } from './core/types';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
+import { RewardedAdService } from './platform/RewardedAdService';
 import { createSaveScheduler } from './platform/SaveScheduler';
 import { Telemetry } from './platform/Telemetry';
 import { AsmrAudioEngine } from './render/audio/AsmrAudioEngine';
@@ -38,10 +39,13 @@ engine.hydrateSave(store.load());
 const platform = new PlatformBridge();
 const audio = new AsmrAudioEngine(engine.bus, platform, { observeVisibility: false });
 audio.applySettings(engine.settings);
-const unlock = () => void audio.unlock({
-  audioProfile: engine.getCurrentToy().audioProfile, bagEnabled: engine.recipe.bagEnabled,
-  shellEnabled: engine.recipe.shellEnabled, shellAudioKind: engine.shell.audioKind, mode: engine.mode,
-});
+const unlock = () => {
+  void audio.unlock({
+    audioProfile: engine.getCurrentToy().audioProfile, bagEnabled: engine.recipe.bagEnabled,
+    shellEnabled: engine.recipe.shellEnabled, shellAudioKind: engine.shell.audioKind, mode: engine.mode,
+  });
+  ads.schedulePreload();
+};
 const renderer = new SquishyRenderer(stage, engine, unlock);
 
 function syncTheme() {
@@ -51,7 +55,14 @@ function syncTheme() {
 syncTheme();
 engine.bus.on('profile:changed', syncTheme);
 
-const shop = new ShopGachaModal(app, engine);
+let adActive = false;
+let platformPaused = false;
+const ads = new RewardedAdService({
+  engine,
+  setAdActive: active => { adActive = active; syncLifecycle(); },
+  flushSave: () => saves.flush(),
+});
+const shop = new ShopGachaModal(app, engine, ads, msg => hud.showToast(msg));
 const onLocked = (dish?: string) => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁', dish);
 const share = new SharePostcardModal(app, engine, {
   capturePhoto: () => renderer.captureStudioPhoto(640),
@@ -71,6 +82,7 @@ const settings = new SettingsModal(app, engine, {
   },
 });
 const hud = new HudView(app, engine, {
+  ads,
   onLocked,
   onOpenShop: () => shop.open(),
   onUserGesture: unlock,
@@ -198,7 +210,6 @@ if (import.meta.env.DEV) {
 
 let lastTime = 0;
 let rafId: number | undefined;
-let platformPaused = false;
 function frame(now: number) {
   rafId = requestAnimationFrame(frame);
   const frameMs = Math.max(0, now - lastTime);
@@ -211,7 +222,7 @@ function frame(now: number) {
 }
 
 function syncLifecycle() {
-  if (document.hidden || platformPaused) {
+  if (document.hidden || platformPaused || adActive) {
     renderer.cancelInput();
     saves.flush();
     if (rafId === undefined) return;
@@ -227,7 +238,7 @@ function syncLifecycle() {
 }
 platform.bindLifecycle({
   onPause() { platformPaused = true; syncLifecycle(); },
-  onResume() { platformPaused = false; syncLifecycle(); },
+  onResume() { platformPaused = false; ads.handleResume(); syncLifecycle(); },
 });
 document.addEventListener('visibilitychange', syncLifecycle);
 syncLifecycle();

@@ -37,7 +37,7 @@ export function createSaveScheduler(engine: GameEngine, store: Pick<ProgressStor
     debounce = setTimeout(flush, 900);
   });
   for (const event of ['shop:unlocked', 'daily:claimed', 'gacha:drawn', 'customer:delivered',
-    'craft:completed', 'tutorial:updated', 'postcard:stamp'] as const) {
+    'craft:completed', 'tutorial:updated', 'postcard:stamp', 'ad:reward_claimed'] as const) {
     engine.bus.on(event, () => {
       if (restoring) return;
       changed();

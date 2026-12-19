@@ -247,7 +247,7 @@ export class CrispyGlazeLayer {
       if (p.peel >= 1) mask |= 1 << p.id;
       else if (p.peel > 0) peeling |= 1 << p.id;
       if (p.stage === 'buckled') buckled |= 1 << p.id;
-      u.uStress.value[p.id] = p.cracked ? 1 : Math.min(.5, .5 * p.stress / this.system.tuning.crackThreshold);
+      u.uStress.value[p.id] = p.cracked ? 1 : Math.min(.68, .68 * p.stress / this.system.tuning.crackThreshold);
       moved ||= u.uSink.value[p.id] !== Math.fround(p.sink) || u.uPeel.value[p.id] !== Math.fround(p.peel);
       u.uSink.value[p.id] = p.sink;
       u.uPeel.value[p.id] = p.peel;

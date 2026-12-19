@@ -145,6 +145,17 @@ export interface ActiveOrderState {
 
 export type UnlockCategory = 'toy' | 'palette' | 'addin' | 'theme' | 'dish';
 export type UnlockKey = string;
+export type AdPlacement = 'recipe_trial' | 'order_bonus' | 'gacha_topup';
+
+export interface AdDailyState {
+  dayKey: string;
+  recipeTrialCount: number;
+  orderBonusCount: number;
+  gachaTopupCount: number;
+  triedKeys: UnlockKey[];
+  lastShownAt: Partial<Record<AdPlacement, number>>;
+  claimedRequestIds: string[];
+}
 
 export interface ShopItemDef {
   key: UnlockKey;
@@ -346,6 +357,7 @@ export interface SaveDataV3 extends Omit<LegacySaveDataV2, 'schemaVersion'> {
   unlockedStamps: PostcardStampId[];
   selectedStamp: PostcardStampId;
   tutorial: TutorialFlags;
+  ads?: AdDailyState;
 }
 
 // Existing V2 restore callbacks also receive upgraded snapshots.

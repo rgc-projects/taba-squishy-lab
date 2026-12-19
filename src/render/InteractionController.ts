@@ -113,7 +113,7 @@ export class InteractionController {
   private pressure(e: PointerEvent) {
     if (e.pointerType === 'mouse') return .86;
     if (e.pointerType === 'pen') return .12 + .88 * T.MathUtils.clamp(e.pressure, 0, 1);
-    return Math.min(1, .38 + .78 * (e.pressure || .5));
+    return Math.min(1, .56 + .55 * (e.pressure || .5));
   }
 
   private get macro() { return this.engine.tool === 'spoon' || this.engine.tool === 'stamp'; }
@@ -147,15 +147,18 @@ export class InteractionController {
     const point = hit?.point ?? new T.Vector3();
     const mode = !hit ? 'orbit' : tool === 'stretch' ? 'stretch' : 'knead';
     const pinch = first?.pinch ?? (tool === 'pinch' || (tool === 'knead' && e.shiftKey));
-    const touchRamp = e.pointerType === 'touch' && (!e.pressure || e.pressure === .5);
+    // Android touchscreens often report low contact-area pressure (0.1–0.35);
+    // keep the hold ramp active unless true force sensing exceeds 0.55.
+    const touchRamp = e.pointerType === 'touch' && e.pressure <= .55;
     const ramp = (e.pointerType === 'mouse' || touchRamp) && mode === 'knead' && !this.macro;
     const planeAxis = mode === 'stretch' && !this.engine.isSlimeFluidMode()
       ? this.camera.getWorldDirection(new T.Vector3()) : up;
     const normal = hit?.normal ?? up.clone();
+    const initialPressure = ramp ? .62 : this.pressure(e);
     const drag: Drag = {
       id: e.pointerId, mode, pinch, point, target: point.clone(), normal,
       plane: new T.Plane().setFromNormalAndCoplanarPoint(planeAxis,point),
-      x: e.clientX, y: e.clientY, pressure: ramp ? .46 : this.pressure(e), holdSec: ramp ? 0 : undefined,
+      x: e.clientX, y: e.clientY, pressure: initialPressure, holdSec: ramp ? 0 : undefined,
       touchRamp, initialRadius: Math.hypot(point.x, point.z),
     };
     this.canvas.setPointerCapture(e.pointerId);
@@ -194,7 +197,7 @@ export class InteractionController {
           point.z /= k;
         }
         drag.target.copy(point);
-        if (drag.touchRamp && e.pressure > 0 && e.pressure !== .5) drag.holdSec = undefined;
+        if (drag.touchRamp && e.pressure > .55) drag.holdSec = undefined;
         if (drag.holdSec === undefined) drag.pressure = this.pressure(e);
       }
     }
@@ -256,10 +259,9 @@ export class InteractionController {
     for (const d of this.drags.values()) {
       if (d.mode === 'orbit') continue;
       if (d.holdSec !== undefined) {
-        d.holdSec = Math.min(.65, d.holdSec + dt);
-        const load = T.MathUtils.smoothstep(d.holdSec, 0, .30);
-        d.pressure = d.touchRamp ? .46 + .31 * load + .15 * T.MathUtils.smoothstep(d.holdSec, .30, .65)
-          : .46 + .46 * load;
+        d.holdSec = Math.min(.24, d.holdSec + dt);
+        const load = T.MathUtils.smoothstep(d.holdSec, 0, d.touchRamp ? .22 : .18);
+        d.pressure = .62 + .32 * load;
       }
       const old = d.point.clone();
       d.point.lerp(d.target, this.macro || d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));

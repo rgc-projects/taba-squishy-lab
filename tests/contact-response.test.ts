@@ -73,21 +73,26 @@ it('does not farm regenerated bubbles under a stationary finger', () => {
   expect(ids.length).toBeGreaterThan(count);
 });
 
-it('exposes the filling at a hole without knocking or loading its neighboring plates', () => {
+it('exposes the filling at a hole without knocking or loading its neighboring plates, while rubbing the rim crumbles neighbors', () => {
   const g = play('crystal_berry');
   const taps: boolean[] = [];
   g.bus.on('squish:impulse', e => taps.push(!!e.shellContact));
   g.beginFingerContact(1, point(0, 2), down);
-  tick(g, 80);
+  tick(g, 36);
   g.endFingerContact(1);
+  expect(g.shell.plates[0].shattered).toBe(true);
   const stress = () => g.shell.plates.map(p => p.stress);
   const before = stress();
   g.beginFingerContact(1, point(0, 2), down);
-  tick(g, 65);
+  tick(g, 35);
   expect(taps).toEqual([true, false]);
   expect(stress()).toEqual(before);
   expect(g.shell.localRigidity(point(0, 2))).toBe(0);
-  expect(g.shell.getIntactRatio()).toBeGreaterThan(.75);
+  // Rubbing across the jagged rim crumbles neighboring plates outward.
+  g.moveFingerContact(1, point(.22, 2), down, point(2.2, 0));
+  tick(g, 24);
+  expect(g.shell.getShatteredCount()).toBeGreaterThan(1);
+  g.endFingerContact(1);
 });
 
 it('makes a freshly frozen shell stiffer and slower to break, reset by recoating', () => {
@@ -96,7 +101,7 @@ it('makes a freshly frozen shell stiffer and slower to break, reset by recoating
     g.beginFingerContact(1, point(0, 2), down);
     tick(g, 10);
     const depth = g.telemetry.peakCompression;
-    tick(g, 59);
+    tick(g, 22);
     g.clearAllFingers();
     return depth;
   };

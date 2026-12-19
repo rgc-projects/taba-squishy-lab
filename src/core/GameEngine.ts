@@ -10,6 +10,7 @@ import { ellipsoid, type Indices } from './physics/mesh';
 import { SlimeFluidField } from './physics/SlimeFluidField';
 import { SoftBodySculptEngine } from './physics/SoftBodySculptEngine';
 import { migrateSaveData, normalizeAmbientVolume } from './SaveData';
+import { AdRewardSystem } from './systems/AdRewardSystem';
 import { BagContactSystem } from './systems/BagContactSystem';
 import { BubbleSystem } from './systems/BubbleSystem';
 import { CraftWorkshopSystem } from './systems/CraftWorkshopSystem';
@@ -18,8 +19,8 @@ import { EconomySystem, localDayKey, recipeKeys } from './systems/EconomySystem'
 import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
-  CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
-  SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, Vec3,
+  AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
+  SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, UnlockKey, Vec3,
 } from './types';
 
 export { DEFAULT_SETTINGS };
@@ -44,6 +45,7 @@ export class GameEngine {
   readonly progress = new ProgressSystem(this.bus);
   readonly economy = new EconomySystem(this.bus);
   readonly customerOrders: CustomerOrderSystem;
+  readonly adRewards: AdRewardSystem;
   tutorial: TutorialFlags = { shellHintSeen: false, gestureHintSeen: false };
   currentToySquishSec = 0;
   readonly accumulator = new FixedStepAccumulator();
@@ -71,24 +73,17 @@ export class GameEngine {
     this.shell = new ShellSystem(() => rng.next());
     this.workshop = new CraftWorkshopSystem(this.bus, options.now ?? (() => Math.round(this.timeSec * 1000)));
     this.customerOrders = new CustomerOrderSystem(this.bus, this.economy, orders, this.now);
+    this.adRewards = new AdRewardSystem(this.bus, this.now);
     this.bus.on('gacha:drawn', ({ bonusCoins, bonusZen }) => this.progress.grantReward(bonusCoins, bonusZen));
     this.bus.on('customer:delivered', ({ result }) => {
       if (!result.accepted) return;
       this.currentToySquishSec = 0;
       if (!this.sandboxMode) this.progress.grantReward(result.rewardCoins, result.rewardZen);
     });
-    this.bus.on('shell:shatter', () => {
-      if (!this.sandboxMode) this.progress.recordShellShatter(this.selectedToyId);
-    });
-    this.bus.on('shell:perfect_shatter', ({ bonusCoins }) => {
-      if (!this.sandboxMode) this.progress.recordPerfectShatter(bonusCoins);
-    });
-    this.bus.on('bubble:pop', () => {
-      if (!this.sandboxMode) this.progress.recordBubblePop(this.selectedToyId);
-    });
-    this.bus.on('craft:completed', ({ creation }) => {
-      if (!this.sandboxMode) this.progress.recordCraft(creation.recipe.toyId);
-    });
+    this.bus.on('shell:shatter', () => { if (!this.sandboxMode) this.progress.recordShellShatter(this.selectedToyId); });
+    this.bus.on('shell:perfect_shatter', ({ bonusCoins }) => { if (!this.sandboxMode) this.progress.recordPerfectShatter(bonusCoins); });
+    this.bus.on('bubble:pop', () => { if (!this.sandboxMode) this.progress.recordBubblePop(this.selectedToyId); });
+    this.bus.on('craft:completed', ({ creation }) => { if (!this.sandboxMode) this.progress.recordCraft(creation.recipe.toyId); });
     this.replaceRecipe(this.recipe);
   }
 
@@ -148,7 +143,7 @@ export class GameEngine {
 
   selectToy(toyId: ToyId): boolean {
     if (!this.economy.canUse('toy', toyId, this.sandboxMode)) return false;
-    if (toyId !== this.selectedToyId) this.economy.clearTrial();
+    if (toyId !== this.selectedToyId) { this.economy.clearTrial(); this.adRewards.cancelTrial(); }
     this.workshop.detach();
     this.replaceRecipe(defaultRecipe(toyId));
     return true;
@@ -208,25 +203,15 @@ export class GameEngine {
     return true;
   }
 
-  enterCraftMode(): void {
-    this.clearAllFingers();
-    this.workshop.enterCraftMode();
-  }
-
-  exitCraftMode(): void {
-    this.clearAllFingers();
-    this.workshop.exitCraftMode();
-  }
-
+  enterCraftMode(): void { this.clearAllFingers(); this.workshop.enterCraftMode(); }
+  exitCraftMode(): void { this.clearAllFingers(); this.workshop.exitCraftMode(); }
   setCraftStep(step: CraftStep): void { this.workshop.setCraftStep(step); }
   beginCraftPour(): void { this.workshop.beginPour(this.recipe.paletteId); }
   endCraftPour(): void { this.workshop.endPour(this.recipe.paletteId); }
   setCraftBagSeal(progress: number): void { this.workshop.setBagSealProgress(progress); }
-
   completeCraftToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation | null {
     return this.workshop.complete(this.recipe, name, thumbnail);
   }
-
   saveCurrentToShowcase(name?: string, thumbnail?: string | null): ShowcaseCreation {
     return this.workshop.add(this.recipe, name, thumbnail);
   }
@@ -244,16 +229,8 @@ export class GameEngine {
   renameShowcaseCreation(id: string, name: string): boolean { return this.workshop.rename(id, name); }
   deleteShowcaseCreation(id: string): boolean { return this.workshop.delete(id); }
 
-  setTool(tool: InteractionTool): void {
-    this.clearAllFingers();
-    this.tool = tool;
-    this.bus.emit('tool:changed', { tool });
-  }
-
-  setStampPattern(pattern: StampPatternId): void {
-    this.stampPattern = pattern;
-    this.bus.emit('stamp:changed', { pattern });
-  }
+  setTool(tool: InteractionTool): void { this.clearAllFingers(); this.tool = tool; this.bus.emit('tool:changed', { tool }); }
+  setStampPattern(pattern: StampPatternId): void { this.stampPattern = pattern; this.bus.emit('stamp:changed', { pattern }); }
 
   updateSettings(patch: Partial<GameSettings>): void {
     const { visualProfile: previous, dishSkin } = this.settings;
@@ -372,16 +349,16 @@ export class GameEngine {
     this.tap(pos, intensity);
   }
 
-  update(frameDt: number): number {
-    return this.paused ? 0 : this.accumulator.advance(frameDt, dt => this.stepFixed(dt));
-  }
-
-  stepFixed(dt = this.accumulator.fixedDt): void {
-    this.step(dt);
-  }
+  update(frameDt: number): number { return this.paused ? 0 : this.accumulator.advance(frameDt, dt => this.stepFixed(dt)); }
+  stepFixed(dt = this.accumulator.fixedDt): void { this.step(dt); }
 
   step(dt: number): void {
     this.timeSec += dt;
+    const expired = this.adRewards.stepTrial(dt);
+    if (expired) {
+      this.economy.clearTrial();
+      this.replaceRecipe({ ...expired, customImageDataUrl: null });
+    }
     if (this.workshop.stepPour(dt, this.recipe.paletteId)) {
       this.sculpt.jiggleImpulse({ x: 0, y: .7, z: 0 }, .42);
     }
@@ -414,34 +391,40 @@ export class GameEngine {
   buyShopItem(category: UnlockCategory, id: string) {
     return this.economy.buyItem(category, id, this.progress.coins, cost => this.progress.spendCoins(cost));
   }
-
-  drawBlindBox() {
-    return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next());
-  }
-
+  drawBlindBox() { return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next()); }
   private todayKey() { return localDayKey(this.now()); }
   getDailyState() { return this.economy.getDailyState(this.todayKey()); }
-
   claimDailyCheckIn(todayKey = this.todayKey()) {
     return this.economy.claimDailyReward(todayKey, c => this.progress.grantCoins(c), z => this.progress.addZen(z));
   }
-
-  deliverCustomerOrder() {
-    return this.customerOrders.evaluateDelivery(this.recipe, this.currentToySquishSec, this.shell.getShatteredCount());
-  }
-
+  deliverCustomerOrder() { return this.customerOrders.evaluateDelivery(this.recipe, this.currentToySquishSec, this.shell.getShatteredCount()); }
   skipCustomerOrder() { return this.customerOrders.skipOrder(); }
-
   markTutorialSeen(flag: keyof TutorialFlags): void {
     if (this.tutorial[flag]) return;
     this.tutorial[flag] = true;
     this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
   }
 
+  claimAdReward(requestId: string, placement: AdPlacement, opts: { itemKey?: UnlockKey; orderId?: string } = {}): boolean {
+    const itemUnlocked = opts.itemKey ? this.economy.unlockedKeys.has(opts.itemKey) : false;
+    const res = this.adRewards.claim(requestId, placement, {
+      coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId,
+    });
+    if (!res.ok) return false;
+    if (res.coins > 0) this.progress.grantCoins(res.coins);
+    if (placement === 'recipe_trial' && opts.itemKey) {
+      const ret = savedRecipe(this.economy.ownsRecipe(this.recipe) ? this.recipe : defaultRecipe('taba_paw'));
+      const next = this.adRewards.startTrial(opts.itemKey, this.recipe, ret);
+      if (next) { this.economy.setTrialKeys([opts.itemKey]); this.exitCraftMode(); this.replaceRecipe(next); }
+    }
+    return true;
+  }
+
   hydrateSave(raw: unknown): void {
     const save = migrateSaveData(raw);
     this.exitCraftMode();
     this.economy.hydrate(save.unlockedKeys, save.daily);
+    this.adRewards.hydrate(save.ads);
     this.customerOrders.hydrate(save);
     this.tutorial = save.tutorial;
     this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
@@ -453,11 +436,11 @@ export class GameEngine {
   }
 
   exportSave(): SaveDataV3 {
-    const p = this.progress;
+    const p = this.progress, ads = this.adRewards.exportState();
     const activeRecipe = savedRecipe(this.economy.ownsRecipe(this.recipe) ? this.recipe : defaultRecipe('taba_paw'));
     return { schemaVersion: 3, coins: p.coins, zenPoints: p.zenPoints, zenLevel: p.zenLevel,
       unlockedKeys: [...this.economy.unlockedKeys], daily: { ...this.economy.daily },
-      ...this.customerOrders.exportState(), tutorial: { ...this.tutorial },
+      ...this.customerOrders.exportState(), tutorial: { ...this.tutorial }, ...(ads ? { ads } : {}),
       stats: { ...p.stats }, completedOrderIds: [...p.completedOrderIds], activeOrderIndex: p.activeOrderIndex,
       activeOrderProgress: p.activeOrder.completed ? 0 : p.activeOrder.progress,
       activeRecipe, showcase: this.showcase, settings: { ...this.settings } };

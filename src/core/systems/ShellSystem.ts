@@ -6,7 +6,7 @@ import type { FingerContact, ShellAudioKind, ShellPlateState, ShellShardState, S
 import { createShard, integrateShards, launchShard } from './ShellShards';
 
 export const DEFAULT_SHELL_TUNING: Readonly<ShellTuning> = Object.freeze({
-  crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1, shatterCooldown: .11,
+  crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1, shatterCooldown: .09,
   sinkDepth: .030, shardBounce: .34, crackWidth: 1,
 });
 
@@ -234,11 +234,11 @@ export class ShellSystem {
     return { shellContact, intensity };
   }
 
-  // A spoon only knocks on an intact plate; a finger can also work a cracked one loose.
+  // A spoon knocks and breaks any remaining shell plate, and reaches the filling through a hole.
   tapIntact(pos: Vec3, intensity: number, bus: EventBus): boolean {
     if (!this.enabled) return false;
     const plate = closest(direction(pos, this.center()), this.plates);
-    if (plate?.stage !== 'intact') return false;
+    if (!plate || plate.shattered) return false;
     this.tapPlate(plate, pos, intensity, bus);
     return true;
   }
@@ -273,15 +273,19 @@ export class ShellSystem {
 
   private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus?: EventBus): void {
     if (!plate.cracked) {
-      // Do not erase pressure already accumulated above the tap ceiling.
-      if (plate.stress < .38) plate.stress = Math.min(.38, plate.stress + .07 * intensity);
+      const gain = .11 * intensity;
+      if (plate.stress + gain >= this.tuning.crackThreshold) {
+        this.loadPlate(plate, gain, contactPos, intensity, bus);
+        return;
+      }
+      plate.stress += gain;
       const hit = this.contact(plate, contactPos, intensity);
       bus?.emit('shell:tap', hit);
     } else {
-      this.etch(contactPos, .32 * intensity);
-      const hit = this.contact(plate, contactPos, .32 * intensity);
+      this.etch(contactPos, .36 * intensity);
+      const hit = this.contact(plate, contactPos, .36 * intensity);
       bus?.emit('shell:crack', hit);
-      this.loadPlate(plate, .10 * intensity, contactPos, intensity, bus);
+      this.loadPlate(plate, .18 * intensity, contactPos, intensity, bus);
     }
   }
 
@@ -289,32 +293,35 @@ export class ShellSystem {
     dt: number, bus: EventBus, pinch = 0, frameLoad?: Float64Array): void {
     if (!this.enabled || compression < .08) return;
     const dir = direction(contactPos, toyCenter);
-    // An open hole exposes the filling, not the next nearest intact plate.
-    if (closest(dir, this.plates)?.shattered) return;
-    this.impact(contactPos, compression * .65);
+    const nearest = closest(dir, this.plates);
+    // Poking straight into the center of an open hole reaches the filling;
+    // pressing or rubbing near the jagged rim crumbles adjacent plates outward.
+    if (nearest?.shattered && fingerSpeed <= .35 && dot(nearest.dir, dir) > .92) return;
     let first = -2, second = -2;
     for (const p of this.plates) {
+      if (p.shattered) continue;
       const align = dot(p.dir, dir);
       if (align > first) { second = first; first = align; }
       else if (align > second) second = align;
     }
-    // Touchscreens without force sensing report .77 after input mapping.
-    const pressure = Math.min(1, compression / .77) * (.63 + .3 * compression);
+    if (first < .36) return;
+    this.impact(contactPos, compression * .65);
+    const pressure = Math.min(1, compression / .74) * (.68 + .32 * compression);
+    const rubBoost = 1 + Math.min(.45, fingerSpeed * .25);
     for (const plate of this.plates) {
       if (plate.shattered) continue;
       const align = dot(plate.dir, dir);
-      if (align < .44) continue;
-      // Normalize to the closest site so the valleys between Voronoi sites
-      // respond like the crown. The second plate follows just behind it.
-      const focus = (align - .44) / Math.max(.001, first - .44);
-      const load = align === first ? 1 : align >= second ? .99 * Math.sqrt(focus) : .14 * focus ** 2;
-      const rate = plate.buckled ? (fingerSpeed > .4 ? .91 : .71) : plate.cracked ? .98 : 1.19;
+      if (align < .36) continue;
+      // Normalize to the closest intact site so valleys and broken rims respond cleanly.
+      const focus = (align - .36) / Math.max(.001, first - .36);
+      const load = align === first ? 1 : align >= second ? .99 * Math.sqrt(focus) : .30 * focus ** 2;
+      const rate = plate.buckled ? 1.85 : plate.cracked ? 1.55 : 1.48;
       const force = pressure * load * (1 + .7 * pinch);
       // Coincident fingers share a pad. Only the strongest force at this
       // site counts per tick, so five touches can't pulverize it on a tap.
       const previous = frameLoad?.[plate.id] ?? 0;
       if (force <= previous) continue;
-      const gain = (force - previous) * 1.05 * dt * rate * (this.frozen ? .76 : 1);
+      const gain = (force - previous) * 1.18 * dt * rate * rubBoost * (this.frozen ? .86 : 1);
       if (frameLoad) frameLoad[plate.id] = force;
       this.loadPlate(plate, pressureGain(plate.stress, gain), contactPos, compression, bus);
     }
@@ -339,26 +346,29 @@ export class ShellSystem {
     }
     if (plate.stage === 'cracked' && plate.stress >= buckleThreshold) {
       this.fracture(plate, 'buckle', pos, intensity, bus);
-      this.propagate(plate, pos, bus);
+      this.propagate(plate, pos, bus, false);
     }
     if (plate.buckled) {
       plate.sink = .65 + .35 * Math.max(0, plate.stress - buckleThreshold) / (shatterThreshold - buckleThreshold);
       if (plate.stress >= shatterThreshold && this.shatterCooldown <= 0) {
         this.shatterCooldown = shatterCooldown;
         this.shatterPlate(plate, pos, bus);
-        this.propagate(plate, pos, bus);
+        this.propagate(plate, pos, bus, true);
       }
     }
   }
 
-  private propagate(plate: ShellPlateState, pos: Vec3, bus?: EventBus) {
+  private propagate(plate: ShellPlateState, pos: Vec3, bus?: EventBus, fromShatter = false) {
     let count = 0;
     for (const { id } of neighbors[plate.id]) {
       const next = this.plates[id];
-      if (next.cracked) continue;
-      // A transmitted hairline must not cascade into another buckle at low thresholds.
-      const headroom = this.tuning.crackThreshold - next.stress;
-      this.loadPlate(next, Math.max(0, Math.min(.14, headroom)), pos, .42, bus);
+      if (next.shattered) continue;
+      const impulse = fromShatter ? (next.cracked ? .22 : .16) : (next.cracked ? .10 : .14);
+      const cap = next.cracked
+        ? (fromShatter ? this.tuning.shatterThreshold : this.tuning.buckleThreshold - .01)
+        : (fromShatter ? this.tuning.buckleThreshold - .01 : this.tuning.crackThreshold);
+      const headroom = cap - next.stress;
+      if (headroom > 0) this.loadPlate(next, Math.min(impulse, headroom), pos, .48, bus);
       if (++count === 3) break;
     }
   }

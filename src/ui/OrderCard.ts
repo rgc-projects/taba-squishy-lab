@@ -158,7 +158,8 @@ export class OrderCard {
   };
 }
 
-export function deliveryBanner(result: OrderDeliveryResult, stampId?: PostcardStampId) {
+export function deliveryBanner(result: OrderDeliveryResult, stampId?: PostcardStampId,
+  bonus?: { label: string; onClick: (btn: HTMLButtonElement) => void }) {
   const { grade, score, rewardCoins, tipCoins, rewardZen } = result;
   const banner = document.createElement('div');
   banner.className = 'toast glass rating-banner';
@@ -174,6 +175,10 @@ export function deliveryBanner(result: OrderDeliveryResult, stampId?: PostcardSt
     const reward = document.createElement('p');
     reward.textContent = `🎁 获得限定邮戳 · ${stamp.name}`;
     details.append(reward);
+  }
+  if (bonus) {
+    const btn = button(bonus.label, () => bonus.onClick(btn), 'ad-bonus-btn');
+    details.append(btn);
   }
   banner.append(badge, details);
   return banner;

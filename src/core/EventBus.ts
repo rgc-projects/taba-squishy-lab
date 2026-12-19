@@ -1,5 +1,5 @@
 import type {
-  ActiveOrderState, AddinKind, CraftOrderDef, CraftStep, DishSkinId, DiyRecipe, EngineTelemetry, PostcardStampId,
+  ActiveOrderState, AddinKind, AdPlacement, CraftOrderDef, CraftStep, DishSkinId, DiyRecipe, EngineTelemetry, PostcardStampId,
   GameSettings, InteractionTool, ShowcaseCreation, StudioMode, ToyDefinition, ToyId, Vec3, VisualProfileId,
   CustomerOrder, GachaResult, OrderDeliveryResult, ShellAudioKind, ShellStyleId, ShopItemDef, StampPatternId, TutorialFlags,
 } from './types';
@@ -82,6 +82,8 @@ export interface GameEventMap {
     pos: Vec3; pattern: StampPatternId; intensity: number; audioProfile: ToyDefinition['audioProfile'];
   };
   'tool:freeze_spray': { styleId: ShellStyleId; color: string };
+  'ad:reward_claimed': { placement: AdPlacement; requestId: string; coins: number; itemKey?: string };
+  'ad:trial_state': { active: boolean; itemKey: string; remainingSec: number };
 }
 
 type Listener<T> = (payload: T) => void;

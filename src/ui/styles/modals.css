@@ -348,6 +348,9 @@
 .shop-grid button:enabled { color: var(--accent); background: var(--tint); }
 .shop-grid button.owned { background: var(--surface); }
 .shop-grid button:disabled { opacity: .7; background: var(--line); }
+.shop-grid .ad-trial-btn { margin-top: 4px; font-size: 12px; color: #7a460b; background: linear-gradient(135deg, #fff4d6, #ffe0a8); border: 1px solid #f2c374; }
+.ad-reward-btn { margin-top: 8px; padding: 9px 16px; border-radius: 999px; font-weight: 700; color: #6e3b00; background: linear-gradient(135deg, #fff2c6, #ffd480); border: 1px solid #efb85b; box-shadow: 0 4px 12px #c5841d26; }
+.ad-reward-btn:disabled { opacity: .65; }
 
 .daily-grid {
   display: grid;

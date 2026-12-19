@@ -22,7 +22,10 @@ export default defineRgcConfig({
       platform: 'wechat',
       cloud: 'wechat-cloud',
       appId: 'REPLACE_WITH_WECHAT_APPID',
-      defaultRemoteConfig: { adsEnabled: false },
+      ads: {
+        rewardedDefault: 'REPLACE_WITH_WECHAT_REWARDED_UNIT_ID',
+      },
+      defaultRemoteConfig: { adsEnabled: true },
       gate: {
         maxBundleMB: 2.0,
         requireRelativeBase: true,
@@ -35,7 +38,11 @@ export default defineRgcConfig({
       platform: 'taptap',
       cloud: 'taptap-cloud',
       appId: 'REPLACE_WITH_TAPTAP_APP_ID',
-      defaultRemoteConfig: { adsEnabled: false, allowWebMockFallback: false },
+      ads: {
+        rewardedDefault: 'REPLACE_WITH_TAPTAP_REWARDED_PORTRAIT',
+        rewardedLandscape: 'REPLACE_WITH_TAPTAP_REWARDED_LANDSCAPE',
+      },
+      defaultRemoteConfig: { adsEnabled: true, allowWebMockFallback: false },
       gate: {
         maxBundleMB: 3.5,
         requireRelativeBase: true,

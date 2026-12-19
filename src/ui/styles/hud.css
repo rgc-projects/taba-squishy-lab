@@ -160,6 +160,8 @@
 .rating-banner[data-grade=A] strong { background: #ffdae5; color: #973259; }
 .rating-banner[data-grade=B] strong { background: #dadbff; color: #624295; }
 .rating-banner p { color: var(--text-sub); font-size: 12px; margin-top: 3px; }
+.rating-banner .ad-bonus-btn { pointer-events: auto; margin-top: 6px; padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #6e3b00; background: linear-gradient(135deg, #fff2c6, #ffd480); border: 1px solid #efb85b; }
+.trial-pill { align-self: center; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; color: #7a460b; background: #fff3d1e6; border: 1px solid #f0be6a; pointer-events: none; }
 @keyframes stamp { from { transform: scale(.4) rotate(-40deg); } }
 
 .hud-bottom {

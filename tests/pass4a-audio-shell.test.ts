@@ -191,7 +191,7 @@ it('warms gentle chocolate impacts, bounds jitter, and brightens only the new pe
 it('applies threshold changes live and restores the calibrated 60 Hz pressure sequence', () => {
   const game = play('crystal_berry'), { shell, bus } = game;
   expect(shell.tuning).toEqual({ crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1,
-    shatterCooldown: .11, sinkDepth: .03, shardBounce: .34, crackWidth: 1 });
+    shatterCooldown: .09, sinkDepth: .03, shardBounce: .34, crackWidth: 1 });
   const plate = shell.plates[0], center = point(0, 1.08);
   const press = () => shell.applyPressure(pos, center, .9, 0, dt, bus);
   press();
@@ -216,8 +216,8 @@ it('applies threshold changes live and restores the calibrated 60 Hz pressure se
     bus.on(`shell:${stage}`, e => { if (!e.plateId) frames.push(frame); });
   }
   game.beginFingerContact(1, pos, down);
-  for (frame = 1; frame < 75; frame++) game.stepFixed();
-  expect(frames).toEqual([0, 20, 41, 63]);
+  for (frame = 1; frame < 45; frame++) game.stepFixed();
+  expect(frames).toEqual([0, 12, 23, 30]);
 });
 
 it('advances a single plate without propagating and completes a 220 ms peel after gameplay shatter', () => {
@@ -329,29 +329,36 @@ it('ramps mouse and constant-pressure touch pads while preserving direct pen pre
   const controller = new InteractionController(canvas as unknown as HTMLCanvasElement,
     new T.PerspectiveCamera(45, 1), new T.Scene(), game, () => mesh, () => {});
   controller.frame(0, .8, 5);
-  const pointer = (type: string, pointerType = 'mouse') => canvas.dispatchEvent(Object.assign(new Event(type),
-    { pointerId: 1, pointerType, clientX: 200, clientY: 200, pressure: .5 }));
+  const pointer = (type: string, pointerType = 'mouse', rawPressure = .5) => canvas.dispatchEvent(Object.assign(new Event(type),
+    { pointerId: 1, pointerType, clientX: 200, clientY: 200, pressure: rawPressure }));
   const pressure = () => game.getActiveFingers()[0].pressure;
   for (const tool of ['knead', 'pinch', 'spoon', 'stamp', 'stretch'] as const) {
     game.setTool(tool);
     const ramp = tool === 'knead' || tool === 'pinch';
     pointer('pointerdown');
-    expect(pressure()).toBe(ramp ? .46 : .86);
+    expect(pressure()).toBe(ramp ? .62 : .86);
     pointer('pointermove');
-    controller.update(.15);
-    expect(pressure()).toBeCloseTo(ramp ? .69 : .86);
-    controller.update(.15);
-    expect(pressure()).toBe(ramp ? .92 : .86);
+    controller.update(.09);
+    expect(pressure()).toBeCloseTo(ramp ? .78 : .86);
+    controller.update(.09);
+    expect(pressure()).toBeCloseTo(ramp ? .94 : .86);
     pointer('pointerup');
   }
   game.setTool('knead');
-  pointer('pointerdown', 'touch');
-  expect(pressure()).toBe(.46);
-  controller.update(.3);
-  expect(pressure()).toBe(.77);
-  controller.update(.35);
-  expect(pressure()).toBeCloseTo(.92);
-  pointer('pointerup', 'touch');
+  pointer('pointerdown', 'touch', .5);
+  expect(pressure()).toBe(.62);
+  controller.update(.11);
+  expect(pressure()).toBeCloseTo(.78);
+  controller.update(.11);
+  expect(pressure()).toBeCloseTo(.94);
+  pointer('pointerup', 'touch', .5);
+  // Android screens reporting low touch pressure (e.g. 0.15) still ramp smoothly.
+  pointer('pointerdown', 'touch', .15);
+  expect(pressure()).toBe(.62);
+  pointer('pointermove', 'touch', .15);
+  controller.update(.22);
+  expect(pressure()).toBeCloseTo(.94);
+  pointer('pointerup', 'touch', .15);
   pointer('pointerdown', 'pen');
   controller.update(.7);
   expect(pressure()).toBeCloseTo(.56);
