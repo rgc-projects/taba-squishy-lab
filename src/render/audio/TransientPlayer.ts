@@ -1,3 +1,4 @@
+import { cancelAndHold, isAppleWebKit } from '../../platform/BrowserCompat';
 import type { AudioBank } from './AudioBank';
 import type { Bank } from './MaterialProfiles';
 import type { SpatialMixer } from './SpatialMixer';
@@ -20,6 +21,7 @@ interface Voice {
   recovery: boolean;
   start: number;
   end: number;
+  cleanup: () => void;
 }
 
 export class TransientPlayer {
@@ -58,10 +60,11 @@ export class TransientPlayer {
         this.retire(source, voice, .012);
       }
     }
-    if (this.voices.size >= 8 && options.accent) return false;
+    const maxVoices = isAppleWebKit() ? 6 : 8;
+    if (this.voices.size >= maxVoices && options.accent) return false;
     const buffer = this.bank.pick(bank);
     if (!buffer) return false;
-    if (this.voices.size >= 8) {
+    if (this.voices.size >= maxVoices) {
       // Retire a secondary detail before stealing a primary impact.
       const entries = [...this.voices];
       const [oldest, voice] = entries.find(([, v]) => v.accent) ?? entries[0];
@@ -99,14 +102,23 @@ export class TransientPlayer {
       source.connect(filter).connect(level);
     } else source.connect(level);
     level.connect(path.input);
-    this.voices.set(source, { bank, level, start: when, end, accent: !!options.accent, recovery: !!options.recovery });
-    source.onended = () => {
+    let cleaned = false;
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      if (fallbackTimer !== undefined) { clearTimeout(fallbackTimer); fallbackTimer = undefined; }
       this.voices.delete(source);
       source.disconnect();
       filter?.disconnect();
       level.disconnect();
       path.dispose();
     };
+    this.voices.set(source, { bank, level, start: when, end, accent: !!options.accent, recovery: !!options.recovery, cleanup });
+    source.onended = cleanup;
+    if (typeof setTimeout !== 'undefined') {
+      fallbackTimer = setTimeout(cleanup, Math.min(15000, Math.ceil((end - this.ctx.currentTime + .6) * 1000)));
+    }
     if (options.stroke) {
       // Stay clear of the deck's initial offset and the encoded loop boundary.
       source.start(when, (buffer.duration - duration) * (.55 + Math.random() * .35), duration);
@@ -118,14 +130,9 @@ export class TransientPlayer {
     const now = this.ctx.currentTime;
     const env = voice.level.gain;
     // Cancel future attacks as well as releases, including on older Safari.
-    if (env.cancelAndHoldAtTime) env.cancelAndHoldAtTime(now);
-    else {
-      const held = env.value;
-      env.cancelScheduledValues(now);
-      env.setValueAtTime(held, now);
-    }
+    cancelAndHold(env, now);
     env.setTargetAtTime(0, now, tau);
-    source.stop(now + tau * 4.5);
+    try { source.stop(now + tau * 4.5); } catch { /* already stopped */ }
     this.voices.delete(source);
   }
 
@@ -148,7 +155,10 @@ export class TransientPlayer {
 
   dispose() {
     this.generation++;
-    for (const source of this.voices.keys()) source.stop();
+    for (const [source, voice] of [...this.voices]) {
+      try { source.stop(); } catch { /* already stopped */ }
+      voice.cleanup();
+    }
     this.voices.clear();
   }
 }

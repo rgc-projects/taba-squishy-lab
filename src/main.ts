@@ -9,6 +9,7 @@ import { GameEngine } from './core/GameEngine';
 import { decodeRecipeCode } from './core/RecipeCode';
 import { localDayKey } from './core/systems/EconomySystem';
 import type { SaveDataV3 } from './core/types';
+import { isAppleWebKit } from './platform/BrowserCompat';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
 import { RewardedAdService } from './platform/RewardedAdService';
@@ -52,6 +53,7 @@ function syncTheme() {
   const profile = VISUAL_PROFILES[engine.settings.visualProfile];
   document.documentElement.dataset.theme = profile.darkUi ? 'dark' : 'light';
 }
+if (isAppleWebKit()) document.documentElement.dataset.webkit = 'safari';
 syncTheme();
 engine.bus.on('profile:changed', syncTheme);
 
@@ -183,7 +185,7 @@ window.setInterval(() => {
   if (rafId === undefined) return;
   refreshDay();
   void saves.tick().catch(() => telemetry.track('sync_unavailable'));
-}, 6000);
+}, 20000);
 window.addEventListener('beforeunload', () => saves.flush());
 window.addEventListener('keydown', event => {
   if (welcome || event.isComposing) return;

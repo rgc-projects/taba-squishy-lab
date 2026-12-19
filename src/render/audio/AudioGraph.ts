@@ -58,7 +58,7 @@ export function createGraph(volume: number, highQuality: boolean, profile: Audio
     dispose() {
       bank.dispose();
       ambient.dispose();
-      beds.stop();
+      beds.dispose();
       player.dispose();
       body.dispose();
       mixer.dispose();

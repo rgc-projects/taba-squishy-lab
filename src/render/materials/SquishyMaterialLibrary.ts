@@ -144,6 +144,8 @@ export function applyToyMaterial(mat: T.MeshPhysicalMaterial, preset: ToyMateria
   recipe: DiyRecipe, customMap: T.Texture | null, highQuality = true) {
   const u: ReturnType<typeof uniforms> = mat.userData.studio;
   const flock = recipe.finish === 'velvet_flocking', foam = recipe.finish === 'memory_foam';
+  const prevMap = !!mat.map, prevTrans = mat.transparent;
+  const prevTransmission = mat.transmission > 0, prevSheen = mat.sheen > 0, prevCoat = mat.clearcoat > 0;
   // Vertex pigments already contain the linear palette, including the base.
   mat.color.set(0xffffff);
   mat.vertexColors = true;
@@ -167,5 +169,8 @@ export function applyToyMaterial(mat: T.MeshPhysicalMaterial, preset: ToyMateria
   u.uRimStrength.value = flock ? .39 : foam ? .16 : .47;
   u.uFlockStrength.value = flock ? 1 : foam ? .26 : 0;
   u.uGlitterStrength.value = recipe.addin === 'holo_glitter' ? 1 : 0;
-  mat.needsUpdate = true;
+  if (prevMap !== !!mat.map || prevTrans !== mat.transparent || prevTransmission !== (mat.transmission > 0)
+    || prevSheen !== (mat.sheen > 0) || prevCoat !== (mat.clearcoat > 0)) {
+    mat.needsUpdate = true;
+  }
 }

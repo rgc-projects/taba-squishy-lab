@@ -56,7 +56,7 @@ export function createSaveScheduler(engine: GameEngine, store: Pick<ProgressStor
   }
 
   async function tick() {
-    if (debounce !== undefined || restoring) return;
+    if (debounce !== undefined || restoring || engine.telemetry.isInteracting) return;
     flush();
     if (pushing || cloudRevision === revision) return;
     const status = cloud.getCloudStatus();

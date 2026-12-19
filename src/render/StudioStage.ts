@@ -95,6 +95,7 @@ export class StudioStage {
     map: falloff(true), transparent: true, depthWrite: false, blending: T.AdditiveBlending,
   }));
   private readonly group = new T.Group();
+  private readonly moteTime = { value: 0 };
   private time = 0;
   private smoothing = 1;
 
@@ -108,6 +109,8 @@ export class StudioStage {
     scene.environment = this.env.texture;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     this.key.position.set(-3.8, 6, 3.2);
     this.fill.position.set(4, 2, 2);
     this.back.position.set(1.6, 3, -4);
@@ -125,14 +128,30 @@ export class StudioStage {
     this.shadow.position.y = .008;
     this.shadow.renderOrder = -2;
     const dots = new Float32Array(92 * 3);
-    for (let i = 0; i < dots.length; i += 3) {
-      const a = i * 2.39996, r = 1.9 + Math.random() * 3.2;
-      dots.set([r * Math.cos(a), Math.random() * 3, r * Math.sin(a)], i);
+    const phases = new Float32Array(92);
+    for (let i = 0; i < 92; i++) {
+      const a = i * 3 * 2.39996, r = 1.9 + Math.random() * 3.2;
+      dots.set([r * Math.cos(a), Math.random() * 3, r * Math.sin(a)], i * 3);
+      phases[i] = i;
     }
     this.motes.geometry.setAttribute('position', new T.BufferAttribute(dots, 3));
+    this.motes.geometry.setAttribute('aMotePhase', new T.BufferAttribute(phases, 1));
+    this.motes.material.customProgramCacheKey = () => 'studio-motes-1';
+    this.motes.material.onBeforeCompile = shader => {
+      shader.uniforms.uMoteTime = this.moteTime;
+      shader.vertexShader = 'attribute float aMotePhase;\nuniform float uMoteTime;\n'
+        + shader.vertexShader.replace('#include <begin_vertex>', `
+          #include <begin_vertex>
+          transformed.y = mod(position.y + uMoteTime * .069 + .048 * (cos(aMotePhase) - cos(uMoteTime + aMotePhase)), 3.0);
+        `);
+    };
     this.group.add(this.key, this.fill, this.back, this.sky, this.table, this.dish, this.shadow, this.motes);
     scene.add(this.group);
     this.applyProfile(profile);
+  }
+
+  markShadowDirty() {
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   setQuality(highQuality: boolean) {
@@ -142,6 +161,7 @@ export class StudioStage {
     // Three keeps the existing render target when only mapSize changes.
     shadow.map?.setSize(size, size);
     shadow.needsUpdate = true;
+    this.markShadowDirty();
   }
 
   applyDish(profile: StudioVisualProfile, skin: DishSkinId) {
@@ -176,6 +196,7 @@ export class StudioStage {
     this.motes.material.color.set(p.motes);
     this.motes.material.size = p.darkUi ? .108 : .073;
     this.motes.material.opacity = p.darkUi ? .85 : p.grain === 'terrazzo' ? .68 : .4;
+    this.markShadowDirty();
   }
 
   updateContactShadow(b: SculptBounds) {
@@ -192,11 +213,7 @@ export class StudioStage {
     this.smoothing = 1 - Math.exp(-15 * dtSec);
     this.time += dtSec;
     this.motes.rotation.y = this.time * .041;
-    const p = this.motes.geometry.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      p.setY(i, (p.getY(i) + dtSec * (.069 + .048 * Math.sin(this.time + i))) % 3);
-    }
-    p.needsUpdate = true;
+    this.moteTime.value = this.time;
   }
 
   dispose() {

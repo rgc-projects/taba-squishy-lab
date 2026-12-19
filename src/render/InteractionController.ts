@@ -7,6 +7,13 @@ export const MAX_TOUCH_RINGS = 6;
 const up = new T.Vector3(0,1,0);
 const front = new T.Vector3(0,0,1);
 const mirror = new T.Vector3(-1,1,-1);
+const zeroVel = new T.Vector3();
+const tmpMove = new T.Vector3();
+const tmpPos = new T.Vector3();
+const tmpDir = new T.Vector3();
+const tmpVel = new T.Vector3();
+const tmpOld = new T.Vector3();
+const tmpNormal = new T.Vector3();
 
 interface Drag {
   id: number;
@@ -57,6 +64,8 @@ export class InteractionController {
   private readonly ndc = new T.Vector2();
   private readonly rings = Array.from({ length: MAX_TOUCH_RINGS }, halo);
   private readonly abort = new AbortController();
+  private rect: { left: number; top: number; width: number; height: number } | null = null;
+  private lastHoverPickMs = 0;
   private yaw = 0;
   private pitch = .95;
   private distance = 6.6;
@@ -104,8 +113,10 @@ export class InteractionController {
     this.camera.updateMatrixWorld();
   }
 
+  invalidateBounds() { this.rect = null; }
+
   private aim(e: PointerEvent) {
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.rect ?? (this.rect = this.canvas.getBoundingClientRect());
     this.ndc.set(2 * (e.clientX - rect.left) / rect.width - 1, 1 - 2 * (e.clientY - rect.top) / rect.height);
     this.ray.setFromCamera(this.ndc, this.camera);
   }
@@ -137,6 +148,7 @@ export class InteractionController {
 
   private down = (e: PointerEvent) => {
     if (this.drags.size >= 5 || this.drags.has(e.pointerId)) return;
+    this.rect = this.canvas.getBoundingClientRect();
     const first = this.drags.values().next().value;
     if (first?.mode === 'orbit' || (first?.pinch && this.drags.size >= 2)) return;
     const tool = this.engine.tool;
@@ -165,15 +177,18 @@ export class InteractionController {
     this.drags.set(e.pointerId, drag);
     if (first?.pinch) {
       this.engine.endFingerContact(-first.id - 1);
-      this.contact(first, new T.Vector3(), false);
+      this.contact(first, zeroVel, false);
     }
-    if (hit) this.contact(drag, new T.Vector3(), true);
+    if (hit) this.contact(drag, zeroVel, true);
   };
 
   private move = (e: PointerEvent) => {
     const drag = this.drags.get(e.pointerId);
     if (!drag && this.drags.size) return;
     if (this.macro && drag?.mode !== 'orbit') {
+      const now = typeof performance !== 'undefined' ? performance.now() : 0;
+      if (!drag && now - this.lastHoverPickMs < 32) return;
+      this.lastHoverPickMs = now;
       const hit = this.hoverHit = this.pick(e);
       if (drag && hit) {
         drag.target.copy(hit.point);
@@ -188,7 +203,7 @@ export class InteractionController {
       this.targetPitch = T.MathUtils.clamp(this.targetPitch + (e.clientY - drag.y) * .007,.28,1.32);
     } else {
       this.aim(e);
-      const point = this.ray.ray.intersectPlane(drag.plane, new T.Vector3());
+      const point = this.ray.ray.intersectPlane(drag.plane, tmpMove);
       if (point) {
         if (drag.mode === 'knead' || this.engine.isSlimeFluidMode()) {
           const max = this.engine.isSlimeFluidMode() ? this.engine.slimeField.radius : 2.12;
@@ -207,7 +222,8 @@ export class InteractionController {
 
   private contact(d: Drag, velocity: T.Vector3, start: boolean, restoreMirror = false) {
     if (d.mode === 'orbit') return;
-    const p = d.point.clone(), dir = d.normal.clone().lerp(up,.54).normalize().negate();
+    const p = tmpPos.copy(d.point), dir = tmpDir.copy(d.normal).lerp(up,.54).normalize().negate();
+    const vel = tmpVel.copy(velocity);
     let pressure = d.pressure;
     const mirrored = d.pinch && this.drags.size === 1;
     if (mirrored) {
@@ -223,9 +239,9 @@ export class InteractionController {
     for (let i = 0; i < (mirrored ? 2 : 1); i++) {
       // Pointer IDs can be hundreds apart. Keep the mirror in its own range.
       const id = i ? -d.id - 1 : d.id;
-      if (i) { p.multiply(mirror); dir.multiply(mirror); velocity.multiply(mirror); }
+      if (i) { p.multiply(mirror); dir.multiply(mirror); vel.multiply(mirror); }
       if (start || (i && restoreMirror)) this.engine.beginFingerContact(id,p,dir,d.mode,pressure);
-      else this.engine.moveFingerContact(id,p,dir,velocity,pressure);
+      else this.engine.moveFingerContact(id,p,dir,vel,pressure);
     }
   }
 
@@ -238,7 +254,7 @@ export class InteractionController {
     this.engine.endFingerContact(drag.id);
     if (drag.pinch) {
       const remaining = this.drags.values().next().value;
-      if (remaining) this.contact(remaining, new T.Vector3(), false, true);
+      if (remaining) this.contact(remaining, zeroVel, false, true);
       else this.engine.endFingerContact(-drag.id - 1);
     }
   };
@@ -263,10 +279,10 @@ export class InteractionController {
         const load = T.MathUtils.smoothstep(d.holdSec, 0, d.touchRamp ? .22 : .18);
         d.pressure = .62 + .32 * load;
       }
-      const old = d.point.clone();
+      tmpOld.copy(d.point);
       d.point.lerp(d.target, this.macro || d.mode === 'stretch' ? 1 : 1 - Math.exp(-39 * dt));
-      const velocity = d.point.clone().sub(old).divideScalar(Math.max(.001,dt)).clampLength(0,8);
-      this.contact(d, velocity, false);
+      tmpVel.copy(d.point).sub(tmpOld).divideScalar(Math.max(.001,dt)).clampLength(0,8);
+      this.contact(d, tmpVel, false);
     }
     const fingers = this.engine.getActiveFingers();
     this.rings.forEach((ring, i) => {
@@ -274,10 +290,11 @@ export class InteractionController {
       ring.visible = !!f;
       if (!f) return;
       const primary = this.drags.get(f.id);
-      const normal = (primary ?? this.drags.get(-f.id - 1))?.normal.clone() ?? up.clone();
-      if (!primary) normal.multiply(mirror);
-      ring.position.copy(f.pos).addScaledVector(normal,.026);
-      ring.quaternion.setFromUnitVectors(front, normal);
+      const src = (primary ?? this.drags.get(-f.id - 1))?.normal ?? up;
+      tmpNormal.copy(src);
+      if (!primary) tmpNormal.multiply(mirror);
+      ring.position.copy(f.pos).addScaledVector(tmpNormal,.026);
+      ring.quaternion.setFromUnitVectors(front, tmpNormal);
       ring.material.uniforms.pressure.value = f.pressure;
       ring.scale.setScalar(.17 + f.pressure * .115);
     });

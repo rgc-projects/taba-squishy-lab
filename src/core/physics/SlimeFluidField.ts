@@ -40,6 +40,8 @@ export class SlimeFluidField {
   private readonly zs = grid();
   private colors = [rgb('#6352e8'), rgb('#24e3ff'), rgb('#ff8bf4')];
   private energy = 0;
+  private sleeping = false;
+  private wasHoldShape = false;
 
   constructor() {
     for (let i = 0; i < this.cellCount; i++) {
@@ -65,6 +67,7 @@ export class SlimeFluidField {
 
   reset(): void {
     this.energy = 0;
+    this.sleeping = false;
     this.height.set(this.restHeight);
     this.vertical.fill(0);
     for (const arr of this.channels) arr.fill(0);
@@ -116,6 +119,7 @@ export class SlimeFluidField {
   }
 
   applyPoke(point: Vec3, strength = .55): void {
+    this.sleeping = false;
     this.stir(point, .62, strength, 0, 0, 1);
     this.updateNormals();
   }
@@ -240,6 +244,15 @@ export class SlimeFluidField {
   }
 
   step(dt: number, fingers: readonly FingerContact[]): StepMetrics {
+    if (this.wasHoldShape !== this.holdShape) {
+      this.wasHoldShape = this.holdShape;
+      if (!this.holdShape) this.sleeping = false;
+    }
+    if (fingers.length) this.sleeping = false;
+    if (this.sleeping) {
+      return { strainEnergy: this.energy, strainRate: 0, peakCompression: 0, wobbleEnergy: 0,
+        contactPos: { x: 0, y: .64, z: 0 } };
+    }
     const substeps = Math.max(1, Math.ceil(dt * 60));
     const h = dt / substeps;
     if (fingers.length || !this.holdShape) {
@@ -255,17 +268,26 @@ export class SlimeFluidField {
       }
       this.updateNormals();
     }
-    let peakCompression = 0, sum = 0, wave = 0;
+    let peakCompression = 0, sum = 0, wave = 0, maxVel2 = 0;
     for (const i of this.cells) {
       const d = this.restHeight[i] - this.height[i];
       peakCompression = Math.max(peakCompression, d);
       sum += d * d;
       wave += this.vertical[i] ** 2;
+      const v2 = this.vx[i] * this.vx[i] + this.vz[i] * this.vz[i];
+      if (v2 > maxVel2) maxVel2 = v2;
     }
     const strainEnergy = Math.sqrt(sum / this.cells.length);
     const strainRate = (strainEnergy - this.energy) / Math.max(dt, 1e-6);
+    const wobbleEnergy = this.holdShape ? 0 : Math.sqrt(wave / this.cells.length);
     this.energy = strainEnergy;
-    return { strainEnergy, strainRate, peakCompression, wobbleEnergy: this.holdShape ? 0 : Math.sqrt(wave / this.cells.length),
+    if (!fingers.length && maxVel2 < 1e-5 && (this.holdShape || (strainEnergy < .0004 && wobbleEnergy < .0004))) {
+      this.vx.fill(0);
+      this.vz.fill(0);
+      this.vertical.fill(0);
+      this.sleeping = true;
+    }
+    return { strainEnergy, strainRate, peakCompression, wobbleEnergy,
       contactPos: { ...(fingers[0]?.pos ?? { x: 0, y: .64, z: 0 }) } };
   }
 }

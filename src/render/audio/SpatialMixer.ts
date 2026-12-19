@@ -1,3 +1,4 @@
+import { cancelAndHold, isAppleWebKit } from '../../platform/BrowserCompat';
 import type { MasterChain } from './MasterChain';
 
 export type AudioMixProfile = 'v31_classic' | 'v32_binaural';
@@ -79,6 +80,7 @@ export class SpatialMixer {
   }
 
   private get binaural() {
+    if (isAppleWebKit()) return false;
     return this.quality && this.profile === 'v32_binaural' && typeof this.ctx.createPanner === 'function';
   }
 
@@ -121,7 +123,7 @@ export class SpatialMixer {
     pan.distanceModel = 'inverse';
     pan.refDistance = .5;
     pan.rolloffFactor = 1;
-    let p = nearX(x);
+    let p = nearX(x), lastMove = -1, lastPrune = ctx.currentTime;
     if (pan.positionX) {
       pan.positionX.value = p;
       pan.positionY.value = -.06;
@@ -130,10 +132,15 @@ export class SpatialMixer {
     return {
       input: pan, out: pan, binaural: true, updateDelay() {},
       move(pos: number) {
-        if (p === nearX(pos)) return;
-        p = nearX(pos);
-        if (pan.positionX) pan.positionX.setTargetAtTime(p, ctx.currentTime, .024);
-        else pan.setPosition(p, -.06, -.18);
+        const next = nearX(pos);
+        const now = ctx.currentTime;
+        if (Math.abs(p - next) < .004 || (lastMove >= 0 && now - lastMove < .032)) return;
+        p = next;
+        lastMove = now;
+        if (pan.positionX) {
+          if (now - lastPrune >= .8) { cancelAndHold(pan.positionX, now); lastPrune = now; }
+          pan.positionX.setTargetAtTime(p, now, .024);
+        } else pan.setPosition(p, -.06, -.18);
       },
       dispose: () => pan.disconnect(),
     };
@@ -144,11 +151,11 @@ export class SpatialMixer {
     const pan = ctx.createStereoPanner?.();
     const input = pan ?? ctx.createGain();
     const nodes: AudioNode[] = [input];
-    let p = width(x);
+    let p = width(x), lastMove = -1, lastPrune = ctx.currentTime;
     if (pan) pan.pan.value = p;
     let out: AudioNode = input;
     let left: DelayNode | undefined, right: DelayNode | undefined;
-    if (pan && ctx.createChannelSplitter && ctx.createChannelMerger && ctx.createDelay) {
+    if (!isAppleWebKit() && pan && ctx.createChannelSplitter && ctx.createChannelMerger && ctx.createDelay) {
       // StereoPanner expands mono before the split. Only delay the far ear.
       const split = ctx.createChannelSplitter(2), merge = ctx.createChannelMerger(2);
       left = ctx.createDelay(.001);
@@ -169,9 +176,15 @@ export class SpatialMixer {
         right?.delayTime.setTargetAtTime(this.quality ? delay(-p) : 0, now, .032);
       },
       move(pos: number) {
-        if (p === width(pos)) return;
-        p = width(pos);
-        pan?.pan.setTargetAtTime(p, ctx.currentTime, .024);
+        const next = width(pos);
+        const now = ctx.currentTime;
+        if (Math.abs(p - next) < .004 || (lastMove >= 0 && now - lastMove < .032)) return;
+        p = next;
+        lastMove = now;
+        if (pan) {
+          if (now - lastPrune >= .8) { cancelAndHold(pan.pan, now); lastPrune = now; }
+          pan.pan.setTargetAtTime(p, now, .024);
+        }
         this.updateDelay();
       },
       dispose: () => {

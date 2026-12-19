@@ -22,6 +22,7 @@ export class OrderCard {
   private customerMode = false;
   private allDone = false;
   private trialTick = -1;
+  private lastWishBarMs = -1000;
 
   constructor(private engine: GameEngine) {
     this.root.className = 'order-card glass';
@@ -89,13 +90,22 @@ export class OrderCard {
     const p = this.engine.progress;
     const def = p.getCurrentOrderDef();
     const value = p.activeOrder.progress;
+    let force = false;
     if (this.quote.textContent !== def.hint) {
       this.title.textContent = def.title;
       this.quote.textContent = def.hint;
+      force = true;
     }
     const text = `${Math.floor(value)} / ${def.targetCount}`;
-    if (this.progress.textContent !== text) this.progress.textContent = text;
-    this.fill.style.transform = `scaleX(${value / def.targetCount})`;
+    if (this.progress.textContent !== text) {
+      this.progress.textContent = text;
+      force = true;
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    if (force || value === 0 || value >= def.targetCount || now - this.lastWishBarMs >= 100) {
+      this.lastWishBarMs = now;
+      this.fill.style.transform = `scaleX(${value / def.targetCount})`;
+    }
   };
 
   private submit() {

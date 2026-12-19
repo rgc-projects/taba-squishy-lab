@@ -74,6 +74,9 @@ export class SquishyRenderer {
   private bounds = bowlBounds;
   private appearanceDirty = true;
   private highQuality = true;
+  private lastW = 0;
+  private lastH = 0;
+  private lastDpr = 0;
   private elapsed = 0;
   private crinkle = 0;
   private disposed = false;
@@ -242,9 +245,17 @@ export class SquishyRenderer {
       if (this.toy) this.applySurface();
       else this.pool.refreshAppearance();
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25));
+    const dpr = Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25);
     this.renderer.transmissionResolutionScale = high ? .85 : .5;
-    this.renderer.setSize(w,h,false);
+    if (w !== this.lastW || h !== this.lastH || dpr !== this.lastDpr) {
+      this.lastW = w;
+      this.lastH = h;
+      this.lastDpr = dpr;
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, false);
+      this.input.invalidateBounds();
+      this.stage.markShadowDirty();
+    }
     // A centered camera needs room for the near seal on the widest bag.
     // Without packaging we can move closer while retaining the full silhouette.
     const span = !zen ? Math.max(.37, .356 * h / w) : this.bag.mesh.visible
@@ -284,6 +295,9 @@ export class SquishyRenderer {
     if (this.bag.mesh.visible && refit) {
       this.bag.update(surface,bounds,fingers,this.crinkle,this.time,
         this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip, this.vfx.addins.inclusionPositions);
+    }
+    if (changed || glazeChanged || this.appearanceDirty || this.engine.shell.getActiveShardCount() > 0) {
+      this.stage.markShadowDirty();
     }
     this.appearanceDirty = false;
     this.crinkle *= Math.exp(-8 * dt);
@@ -368,6 +382,7 @@ export class SquishyRenderer {
       return format === 'image/png' ? canvas.toDataURL(format) : canvas.toDataURL(format,.81);
     } catch { return null; }
     finally {
+      canvas.width = canvas.height = 0;
       for (const obj of hidden) obj.visible = true;
       if (original) renderer.setDrawingBufferSize(original.x, original.y, ratio);
       renderer.setViewport(view);
