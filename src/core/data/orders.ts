@@ -26,7 +26,7 @@ export const CRAFT_ORDERS: readonly CraftOrderDef[] = [
     targetType: 'craft_save', targetCount: 1, rewardCoins: 60, rewardZen: 20,
   },
   {
-    id: 'order_sculpt', title: '指尖雕塑', hint: '开启定型，揉捏造型累计 5 秒',
+    id: 'order_sculpt', title: '指尖雕塑', hint: '点亮底部「🧊 定型」（不回弹），塑形累计 5 秒',
     targetType: 'hold_shape', targetCount: 5, rewardCoins: 55, rewardZen: 20,
   },
   {

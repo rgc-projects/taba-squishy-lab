@@ -267,7 +267,7 @@ export class CraftWorkshopDrawer {
   private buildPackaging() {
     const group = this.group('package', 'package-grid');
     for (const [key, label] of [
-      ['bagEnabled', 'Taba PVC 密封袋'], ['shellEnabled', '薄脆糖壳'], ['holdShape', '永久保形'],
+      ['bagEnabled', 'Taba PVC 密封袋'], ['shellEnabled', '薄脆糖壳'], ['holdShape', '定型不回弹'],
     ] as const) {
       this.choice(group, label, () => {
         const enabled = !this.engine.recipe[key];

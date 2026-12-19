@@ -113,7 +113,7 @@ export class HudView {
     const toggles = document.createElement('div');
     toggles.className = 'quick-toggles glass';
     for (const [key, name] of [
-      ['holdShape', '🫧 慢回弹'], ['bagEnabled', '🛍️ 密封袋'], ['shellEnabled', '🍬 脆糖壳'],
+      ['holdShape', '🧊 定型'], ['bagEnabled', '🛍️ 密封袋'], ['shellEnabled', '🍬 脆糖壳'],
     ] as const) {
       const toggle = button(name, () => engine.updateRecipe({ [key]: !engine.recipe[key] }));
       toggles.append(toggle);
@@ -121,9 +121,7 @@ export class HudView {
         const active = engine.recipe[key];
         pressed(toggle, active);
         if (key === 'holdShape') {
-          const label = active ? '🧊 保形' : name;
-          if (toggle.textContent !== label) toggle.textContent = label;
-          toggle.title = active ? '切换为慢回弹' : '切换为永久保形';
+          toggle.title = active ? '已开启定型（捏完不回弹），点击恢复慢回弹' : '开启定型：捏完不回弹，像黏土一样塑形';
         }
       });
     }
