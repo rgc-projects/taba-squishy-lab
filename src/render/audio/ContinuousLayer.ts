@@ -53,8 +53,9 @@ class Bed {
     source.playbackRate.value = rate;
     source.connect(blend).connect(this.filter);
     blend.gain.value = 0;
-    blend.gain.setValueCurveAtTime(fadeIn, when, this.decks.size && when === this.next ? overlap : .025);
-    this.next = when + 1.8 + Math.random() * .4;
+    const start = Math.max(when, this.ctx.currentTime);
+    blend.gain.setValueCurveAtTime(fadeIn, start, this.decks.size && when === this.next ? overlap : .025);
+    this.next = start + 1.8 + Math.random() * .4;
     blend.gain.setValueCurveAtTime(fadeOut, this.next, overlap);
     this.decks.add(source);
     source.onended = () => {
@@ -64,8 +65,8 @@ class Bed {
       if (this.retiring && !this.decks.size) this.disconnect();
     };
     // Avoid crossing possible decoder padding even at the highest playback rate.
-    const room = buffer.duration - (this.next + overlap - when) * 1.08;
-    source.start(when, Math.random() * Math.max(0, room));
+    const room = buffer.duration - (this.next + overlap - start) * 1.08;
+    source.start(start, Math.random() * Math.max(0, room));
     source.stop(this.next + overlap);
   }
 

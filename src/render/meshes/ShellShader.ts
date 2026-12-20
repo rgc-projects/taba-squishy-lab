@@ -42,6 +42,23 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         return fract((h.x + h.y) * h.z) - .5;
       }
 
+      // Lightweight O(1) 2D value noise for jagged radial cracks on mobile (no 3x3 grid loops).
+      float shellHash2(vec2 p) {
+        vec3 h = fract(p.xyx * vec3(.1031, .11369, .13787));
+        h += dot(h, h.yzx + 19.19);
+        return fract((h.x + h.y) * h.z);
+      }
+
+      float shellNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        f = f * f * (3. - 2. * f);
+        float a = shellHash2(i);
+        float b = shellHash2(i + vec2(1., 0.));
+        float c = shellHash2(i + vec2(0., 1.));
+        float d = shellHash2(i + vec2(1., 1.));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+
       // Worley F2 - F1 vanishes at the boundary of two irregular cells.
       float shellVein(vec2 p) {
         vec2 cell = floor(p), f = fract(p);
@@ -59,13 +76,54 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
 
       float shellWeb(vec3 p, float stress, float aa) {
         if (stress < .55) return 0.;
-        // Evaluate the two costly cell fields only once, even where marks overlap.
+        // Early-out outside active impact zones so unbroken/distant shell skips crack math completely.
+        float anyReach = 0.;
+        for (int i = 0; i < ${MAX_IMPACTS}; i++) {
+          vec4 hit = uImpacts[i];
+          if (hit.w <= 0.) continue;
+          float maxR = .42 + .26 * hit.w;
+          vec3 d0 = p - hit.xyz;
+          if (dot(d0, d0) < maxR * maxR * 3.6) { anyReach = 1.; break; }
+        }
+        if (anyReach <= 0.) return 0.;
+
         vec2 uv = p.xz + p.y * vec2(.45, -.57);
         float w = mix(.0029, .00165, uTranslucent) * uCrackWidth;
+
+        // Mobile / low-quality O(1) localized radial starburst + sparse broken cross-arcs (zero honeycomb).
         if (uLowQuality > .5) {
-          float vein = shellVein(uv * 7.6);
-          return .78 * (1. - smoothstep(w * .18, w + aa, vein * .11));
+          float n1 = shellNoise(uv * 9.2);
+          float n2 = shellNoise(uv * 20.5 + vec2(3.7, -2.1));
+          float jag = (n1 - .5) * 1.18 + (n2 - .5) * .46;
+          float web = 0.;
+          for (int i = 0; i < ${MAX_IMPACTS}; i++) {
+            vec4 hit = uImpacts[i];
+            if (hit.w <= 0.) continue;
+            vec3 delta = p - hit.xyz;
+            vec3 axis = hit.xyz - vec3(0., uCenterY, 0.);
+            axis *= inversesqrt(max(.0001, dot(axis, axis)));
+            float depth = dot(delta, axis);
+            vec3 tangent = delta - depth * axis;
+            float reach = 1. - smoothstep(.11, .42 + .26 * hit.w, length(tangent + .53 * depth * axis));
+            if (reach <= 0.) continue;
+            vec2 ray = tangent.xz - tangent.y * axis.xz / max(.2, 1. + axis.y);
+            float r = length(ray);
+            float theta = atan(ray.y, ray.x + .00001);
+            float seed = dot(hit.xyz, vec3(3.1, 7.3, 5.7));
+            // Primary jagged starburst spokes + offset secondary forks (no uniform wheel or grid).
+            float spoke1 = abs(sin(theta * 3. + seed + jag * 1.45)) * r * .26;
+            float spoke2 = abs(sin(theta * 2. + seed * 2.1 - jag * 1.15 + r * 3.4)) * r * .33;
+            float radial = 1. - smoothstep(w * .22, w * 1.05 + aa, min(spoke1, spoke2 + .0018 * (1. - reach)));
+            // Sparse broken cross-fractures bridging between radial spokes near impact center.
+            float ringFrac = abs(fract(r * 6.8 + (n1 - .5) * 1.9 + seed * .17) - .5);
+            float arcMask = smoothstep(.045, .13, r) * smoothstep(.38, .68, n2 + .24 * sin(theta * 2. + seed));
+            float crossCrack = (1. - smoothstep(w * .24, w * 1.05 + aa, ringFrac * .115)) * arcMask * .74;
+            web = max(web, max(radial, crossCrack * reach) * reach * (.66 + .34 * hit.w));
+          }
+          return web;
         }
+
+        // Desktop: evaluate the two costly cell fields only once, even where marks overlap.
         float fine = shellVein(uv * 15.3);
         float cells = shellVein(uv * 5.7 + .16 * fine);
         float hair = min(cells * .13, fine * .074 + .032 * cells);
