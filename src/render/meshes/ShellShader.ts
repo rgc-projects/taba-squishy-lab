@@ -123,11 +123,15 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
           return web;
         }
 
-        // Desktop: evaluate the two costly cell fields only once, even where marks overlap.
-        float fine = shellVein(uv * 15.3);
-        float cells = shellVein(uv * 5.7 + .16 * fine);
-        float hair = min(cells * .13, fine * .074 + .032 * cells);
-        float branch = 1. - smoothstep(w * .18, w * .81 + aa, hair);
+        // Desktop & Mobile unified crack web:
+        // Use fine noise ONLY to organically kink the radial spokes and large plates (never draw a dense 15x micro-grid),
+        // and attenuate sub-pixel hairlines by coverage instead of bloating them at lower mobile DPR.
+        float fine = shellVein(uv * 11.5);
+        float cells = shellVein(uv * 3.6 + .18 * fine);
+        float branchW = w * .72;
+        float branchCov = clamp(branchW / (branchW + aa), .22, 1.);
+        float branch = (1. - smoothstep(branchW * .15, branchW + aa * .65, cells * .16)) * branchCov;
+        float spokeCov = clamp(w / (w + aa * .75), .38, 1.);
         float web = 0.;
         for (int i = 0; i < ${MAX_IMPACTS}; i++) {
           vec4 hit = uImpacts[i];
@@ -137,14 +141,15 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
           axis *= inversesqrt(max(.0001, dot(axis, axis)));
           float depth = dot(delta, axis);
           vec3 tangent = delta - depth * axis;
-          float reach = 1. - smoothstep(.11, .42 + .26 * hit.w, length(tangent + .53 * depth * axis));
+          float reach = 1. - smoothstep(.09, .36 + .22 * hit.w, length(tangent + .53 * depth * axis));
           if (reach <= 0.) continue;
           vec2 ray = tangent.xz - tangent.y * axis.xz / max(.2, 1. + axis.y);
-          // Give each star a fixed rotation. Taper branches toward the fringe.
+          // Give each star a fixed rotation. Taper secondary shards tightly near the impact core.
           float angle = atan(ray.y, ray.x + .00001) * 4. + dot(hit.xyz, vec3(3., 7., 5.));
-          float spoke = abs(sin(angle + 1.03 * cells + .42 * fine)) * length(ray) * .25;
-          float line = 1. - smoothstep(w * .22, w + aa, spoke);
-          web = max(web, max(line, .68 * branch * reach) * reach * (.65 + .35 * hit.w));
+          float spoke = abs(sin(angle + 1.03 * cells + .38 * fine)) * length(ray) * .26;
+          float line = (1. - smoothstep(w * .2, w + aa * .7, spoke)) * spokeCov;
+          float core = reach * reach;
+          web = max(web, max(line * reach, .52 * branch * core) * (.65 + .35 * hit.w));
         }
         return web;
       }
