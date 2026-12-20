@@ -115,6 +115,13 @@ export class InteractionController {
 
   invalidateBounds() { this.rect = null; }
 
+  get isCameraMoving(): boolean {
+    return this.drags.size > 0
+      || Math.abs(this.targetYaw - this.yaw) > .001
+      || Math.abs(this.targetPitch - this.pitch) > .001
+      || Math.abs(this.targetDistance - this.distance) > .01;
+  }
+
   private aim(e: PointerEvent) {
     const rect = this.rect ?? (this.rect = this.canvas.getBoundingClientRect());
     this.ndc.set(2 * (e.clientX - rect.left) / rect.width - 1, 1 - 2 * (e.clientY - rect.top) / rect.height);
@@ -150,9 +157,27 @@ export class InteractionController {
     if (this.drags.size >= 5 || this.drags.has(e.pointerId)) return;
     this.rect = this.canvas.getBoundingClientRect();
     const first = this.drags.values().next().value;
-    if (first?.mode === 'orbit' || (first?.pinch && this.drags.size >= 2)) return;
+    if (first?.mode === 'orbit') return;
     const tool = this.engine.tool;
-    const hit = tool === 'orbit' || e.button === 2 ? null : this.pick(e);
+    let hit = tool === 'orbit' || e.button === 2 ? null : this.pick(e);
+    // When multi-touch pinching/grabbing on mobile, fingers 2-5 often land slightly outside
+    // the 3D toy silhouette; snap them cleanly onto the active grab plane so touches never drop.
+    if (!hit && first && !this.macro) {
+      this.aim(e);
+      const planeHit = this.ray.ray.intersectPlane(first.plane, tmpMove);
+      if (planeHit) {
+        const bounds = this.engine.getCurrentToy().bounds;
+        const max = this.engine.isSlimeFluidMode() ? this.engine.slimeField.radius : Math.max(bounds.x, bounds.z);
+        const dist = Math.hypot(planeHit.x, planeHit.z);
+        if (dist <= max * 1.25) {
+          const k = Math.max(1, dist / max);
+          hit = {
+            point: new T.Vector3(planeHit.x / k, planeHit.y, planeHit.z / k),
+            normal: up.clone(),
+          };
+        }
+      }
+    }
     if (first && !hit) return;
     this.unlock();
     if (this.macro) this.hoverHit = hit;
@@ -175,7 +200,7 @@ export class InteractionController {
     };
     this.canvas.setPointerCapture(e.pointerId);
     this.drags.set(e.pointerId, drag);
-    if (first?.pinch) {
+    if (first?.pinch && this.drags.size === 2) {
       this.engine.endFingerContact(-first.id - 1);
       this.contact(first, zeroVel, false);
     }
@@ -231,9 +256,25 @@ export class InteractionController {
       pressure = T.MathUtils.clamp(pressure + .48 * (d.initialRadius - radius), .12, 1);
       if (radius < .08) p.x = .08;
       dir.set(-p.x,0,-p.z).normalize();
-    } else if (d.pinch) {
+    } else if (d.mode === 'knead' && !this.engine.isSlimeFluidMode() && this.drags.size >= 2) {
+      let cx = 0, cz = 0, others = 0;
       for (const other of this.drags.values()) {
-        if (other !== d) dir.set(other.point.x - p.x, 0, other.point.z - p.z).normalize();
+        if (other !== d && other.mode === 'knead') {
+          cx += other.point.x;
+          cz += other.point.z;
+          others++;
+        }
+      }
+      if (others > 0) {
+        const dx = cx / others - p.x;
+        const dz = cz / others - p.z;
+        const len = Math.hypot(dx, dz);
+        if (len > .04) {
+          tmpNormal.set(dx / len, 0, dz / len);
+          // Blend genuine inward multi-finger squeeze with downward press.
+          dir.lerp(tmpNormal, d.pinch ? 1 : .72).normalize();
+          pressure = T.MathUtils.clamp(pressure + .12, .12, 1);
+        }
       }
     }
     for (let i = 0; i < (mirrored ? 2 : 1); i++) {

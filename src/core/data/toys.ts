@@ -97,7 +97,7 @@ export const ADDIN_BY_ID = byId(ADDIN_CATALOG);
 
 export const TOY_CATALOG: readonly ToyDefinition[] = [
   {
-    id: 'taba_paw', shape: 'cat_paw', name: '樱花猫爪', subtitle: '隔着沙沙响的袋子按下肉垫',
+    id: 'taba_paw', shape: 'cat_paw', name: '樱花猫爪', subtitle: '隔着沙沙响的袋子，咔嚓捏碎黑巧脆糖壳',
     bounds: { x: 1.48, y: .84, z: 1.36 }, defaultPaletteId: 'peach_sakura',
     defaultShellStyle: 'dark_chocolate',
     defaultBag: true, defaultShell: false, defaultAddin: 'holo_glitter', hasBubbles: false, audioProfile: 'silicone',

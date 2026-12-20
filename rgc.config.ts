@@ -37,10 +37,17 @@ export default defineRgcConfig({
       shell: 'web',
       platform: 'taptap',
       cloud: 'taptap-cloud',
-      appId: 'REPLACE_WITH_TAPTAP_APP_ID',
+      appId: '1182973',
+      orientation: 'portrait',
       ads: {
-        rewardedDefault: 'REPLACE_WITH_TAPTAP_REWARDED_PORTRAIT',
-        rewardedLandscape: 'REPLACE_WITH_TAPTAP_REWARDED_LANDSCAPE',
+        rewardedDefault: '1065042',
+        rewardedLandscape: '1065044',
+      },
+      cloudOptions: {
+        taptap: {
+          archiveName: 'taba_squishy_main_v1',
+          autoUploadCooldownMs: 65_000,
+        },
       },
       defaultRemoteConfig: { adsEnabled: true, allowWebMockFallback: false },
       gate: {
@@ -48,6 +55,7 @@ export default defineRgcConfig({
         requireRelativeBase: true,
         extraForbiddenTokens: ['mountDevVfxLab', 'src/dev/'],
         excludeDirs: ['official'],
+        zipFileName: 'taba-squishy-lab-h5.zip',
       },
     },
     android: {

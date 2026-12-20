@@ -150,8 +150,8 @@ function sanitize(raw: Fields): SaveDataV3 {
       visualProfile,
       dishSkin: unlockedKeys.includes(`dish:${dishSkin}`) ? dishSkin : defaults.dishSkin,
       highQuality: bool(settings.highQuality, defaults.highQuality),
-      defaultTool: choice(settings.defaultTool,
-        ['knead', 'pinch', 'stretch', 'spoon', 'stamp', 'orbit'] as const, defaults.defaultTool),
+      defaultTool: choice(settings.defaultTool === 'pinch' ? 'knead' : settings.defaultTool,
+        ['knead', 'stretch', 'spoon', 'stamp', 'orbit'] as const, defaults.defaultTool),
     },
   };
 }

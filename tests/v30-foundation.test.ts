@@ -309,7 +309,7 @@ describe('Contextual onboarding', () => {
     hud.start();
     expect(host.querySelectorAll('.gesture-hint')).toHaveLength(1);
     const hint = host.querySelector<HTMLElement>('.gesture-hint')!;
-    expect(hint.textContent).toContain('隔袋揉捏、双指对捏或拉扯，感受慢回弹与密封袋脆响');
+    expect(hint.textContent).toContain('单指或多指直接揉捏对捏，或切换拉扯，感受慢回弹与密封袋脆响');
     expect(hint.hidden).toBe(false);
     game.updateRecipe({ shellEnabled: true });
     expect(hint.textContent).toContain('连敲或按住 0.5s 咔嚓破壳 · 勺子也能敲碎');

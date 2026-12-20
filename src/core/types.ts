@@ -145,14 +145,17 @@ export interface ActiveOrderState {
 
 export type UnlockCategory = 'toy' | 'palette' | 'addin' | 'theme' | 'dish';
 export type UnlockKey = string;
-export type AdPlacement = 'recipe_trial' | 'order_bonus' | 'gacha_topup';
+export type AdPlacement = 'recipe_trial' | 'order_bonus' | 'gacha_topup' | 'gacha_free' | 'daily_double';
 
 export interface AdDailyState {
   dayKey: string;
   recipeTrialCount: number;
   orderBonusCount: number;
   gachaTopupCount: number;
+  gachaFreeCount?: number;
+  dailyDoubleCount?: number;
   triedKeys: UnlockKey[];
+  trialUnlockProgress?: Record<UnlockKey, number>;
   lastShownAt: Partial<Record<AdPlacement, number>>;
   claimedRequestIds: string[];
 }

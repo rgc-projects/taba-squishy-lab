@@ -1,6 +1,6 @@
 import { GLAZE_BY_ID, TOY_BY_ID } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
-import { AD_GACHA_TOPUP_COINS, AD_TRIAL_DURATION_SEC } from '../core/systems/AdRewardSystem';
+import { AD_DAILY_LIMITS, getRequiredUnlockViews } from '../core/systems/AdRewardSystem';
 import { BLIND_BOX_COST, DAILY_REWARDS } from '../core/systems/EconomySystem';
 import type { AddinKind, DishSkinId, GachaResult, ShopItemDef, ToyId, VisualProfileId } from '../core/types';
 import { adOutcomeToast, type RewardedAdClient } from '../platform/RewardedAdService';
@@ -51,7 +51,7 @@ export class ShopGachaModal {
   private readonly prize = document.createElement('div');
   private readonly draw = button('', () => this.engine.drawBlindBox(), 'primary');
   private readonly hint = document.createElement('p');
-  private readonly topup = button('', () => void this.watchTopup(), 'ad-reward-btn');
+  private readonly freeDraw = button('', () => void this.watchFreeDraw(), 'ad-reward-btn');
   private readonly days = DAILY_REWARDS.map((reward, index) => {
     const day = document.createElement('div');
     day.innerHTML = `<span>第${index + 1}天</span><strong>${reward}🍬</strong>`;
@@ -60,6 +60,8 @@ export class ShopGachaModal {
     return { day, status };
   });
   private readonly claim = button('', () => this.engine.claimDailyCheckIn(), 'primary');
+  private readonly claimDouble = button('', () => void this.watchDailyDouble(), 'ad-reward-btn');
+  private loadingAction: string | null = null;
   private result?: GachaResult;
 
   constructor(parent: HTMLElement, private engine: GameEngine,
@@ -77,14 +79,15 @@ export class ShopGachaModal {
     header.after(this.buildTabs(), this.notice);
     this.prize.className = 'gacha-stage';
     this.prize.setAttribute('aria-live', 'polite');
-    this.topup.hidden = true;
-    this.panels.gacha.append(this.prize, this.draw, this.hint, this.topup);
+    this.freeDraw.hidden = true;
+    this.panels.gacha.append(this.prize, this.draw, this.freeDraw, this.hint);
     const grid = document.createElement('div');
     grid.className = 'daily-grid';
     grid.append(...this.days.map(({ day }) => day));
     this.panels.daily.innerHTML = `<h2>每日一份甜蜜</h2>
       <p>连续签到 ${DAILY_REWARDS.length} 天，领取 ${DAILY_REWARDS.at(-1)} 糖果币大礼</p>`;
-    this.panels.daily.append(grid, this.claim);
+    this.claimDouble.hidden = true;
+    this.panels.daily.append(grid, this.claim, this.claimDouble);
     this.buildShop();
 
     engine.bus.on('progress:coins', () => { if (dialog.open) this.sync(); });
@@ -117,7 +120,8 @@ export class ShopGachaModal {
     if (!this.dialog.open) this.dialog.showModal();
     this.tabs.get(initialTab)!.focus();
     this.ads?.schedulePreload();
-    if (initialTab === 'gacha') this.ads?.trackIntent('gacha_topup');
+    if (initialTab === 'gacha') this.ads?.trackIntent('gacha_free');
+    if (initialTab === 'daily') this.ads?.trackIntent('daily_double');
     if (dish) this.actions.get(`dish:${dish}`)?.parentElement?.scrollIntoView?.({ block: 'center' });
   }
 
@@ -163,36 +167,80 @@ export class ShopGachaModal {
     this.notice.textContent = '';
     this.content.scrollTop = 0;
     if (target === 'shop') paintDishSwatches(this.panels.shop, this.engine.settings.visualProfile);
-    if (target === 'gacha') this.ads?.trackIntent('gacha_topup');
+    if (target === 'gacha') this.ads?.trackIntent('gacha_free');
+    if (target === 'daily') this.ads?.trackIntent('daily_double');
     this.sync();
   }
 
-  private async watchTopup() {
-    if (!this.ads) return;
-    const outcome = await this.ads.watch('gacha_topup');
-    if (outcome === 'rewarded') {
-      const msg = `🎬 补给到账 · 糖果币 +${AD_GACHA_TOPUP_COINS}`;
-      this.notice.textContent = msg;
-      this.showToast?.(msg);
-    } else {
-      const msg = adOutcomeToast(outcome);
-      if (msg) this.notice.textContent = msg;
-    }
+  private async watchFreeDraw() {
+    if (!this.ads || this.loadingAction) return;
+    this.loadingAction = 'gacha_free';
     this.sync();
+    try {
+      const outcome = await this.ads.watch('gacha_free');
+      if (outcome === 'rewarded') {
+        const msg = '🎬 免费盲盒已开启！';
+        this.notice.textContent = msg;
+        this.showToast?.(msg);
+      } else {
+        const msg = adOutcomeToast(outcome);
+        if (msg) this.notice.textContent = msg;
+      }
+    } finally {
+      this.loadingAction = null;
+      this.sync();
+    }
+  }
+
+  private async watchDailyDouble() {
+    if (!this.ads || this.loadingAction) return;
+    this.loadingAction = 'daily_double';
+    this.sync();
+    try {
+      const outcome = await this.ads.watch('daily_double');
+      if (outcome === 'rewarded') {
+        const msg = '🎬 双倍签到奖励已到账！';
+        this.notice.textContent = msg;
+        this.showToast?.(msg);
+      } else {
+        const msg = adOutcomeToast(outcome);
+        if (msg) this.notice.textContent = msg;
+      }
+    } finally {
+      this.loadingAction = null;
+      this.sync();
+    }
   }
 
   private async watchTrial(item: ShopItemDef) {
-    if (!this.ads) return;
-    this.ads.trackIntent('recipe_trial', { itemKey: item.key });
-    const outcome = await this.ads.watch('recipe_trial', { itemKey: item.key });
-    if (outcome === 'rewarded') {
-      this.close();
-      this.showToast?.(`✨ 已开启「${item.name}」${AD_TRIAL_DURATION_SEC} 秒免费试捏`);
-      return;
-    }
-    const msg = adOutcomeToast(outcome);
-    if (msg) this.notice.textContent = msg;
+    if (!this.ads || this.loadingAction) return;
+    const actionKey = `trial:${item.key}`;
+    this.loadingAction = actionKey;
     this.sync();
+    try {
+      this.ads.trackIntent('recipe_trial', { itemKey: item.key });
+      const outcome = await this.ads.watch('recipe_trial', { itemKey: item.key });
+      if (outcome === 'rewarded') {
+        const unlocked = this.engine.economy.isUnlocked(item.category, item.id);
+        if (unlocked) {
+          this.close();
+          this.showToast?.(`🎉 已永久解锁「${item.name}」并切至手作台！`);
+          return;
+        }
+        const views = this.ads.getTrialProgress(item.key);
+        const needed = getRequiredUnlockViews(item.key);
+        const left = Math.max(1, needed - views);
+        const msg = `🎬 解锁进度 ${views}/${needed} · 再看 ${left} 次即可永久解锁「${item.name}」`;
+        this.notice.textContent = msg;
+        this.showToast?.(msg);
+        return;
+      }
+      const msg = adOutcomeToast(outcome);
+      if (msg) this.notice.textContent = msg;
+    } finally {
+      this.loadingAction = null;
+      this.sync();
+    }
   }
 
   private use({ category, id }: ShopItemDef) {
@@ -228,7 +276,7 @@ export class ShopGachaModal {
         this.actions.set(item.key, action);
         card.append(action);
         if (item.category === 'toy' || item.category === 'palette' || item.category === 'addin') {
-          const trial = button(`🎬 试捏 ${AD_TRIAL_DURATION_SEC}s`, () => void this.watchTrial(item), 'ad-trial-btn');
+          const trial = button('🎬 看视频解锁', () => void this.watchTrial(item), 'ad-trial-btn');
           trial.hidden = true;
           this.trials.set(item.key, trial);
           card.append(trial);
@@ -275,8 +323,19 @@ export class ShopGachaModal {
       if (trial) {
         const showTrial = !item.unlocked && !!this.ads?.canShow('recipe_trial', { itemKey: item.key });
         trial.hidden = !showTrial;
-        trial.disabled = !!this.ads?.busy;
-        trial.textContent = this.ads?.busy ? '🎬 加载中…' : `🎬 试捏 ${AD_TRIAL_DURATION_SEC}s`;
+        if (showTrial) {
+          const isThisLoading = this.loadingAction === `trial:${item.key}`;
+          const views = this.ads?.getTrialProgress(item.key) ?? 0;
+          const needed = getRequiredUnlockViews(item.key);
+          trial.disabled = !!this.ads?.busy || this.loadingAction !== null;
+          trial.textContent = isThisLoading
+            ? '🎬 加载中…'
+            : needed <= 1
+              ? '🎬 看视频解锁'
+              : views >= needed - 1
+                ? `🎬 再看1次解锁 (${views}/${needed})`
+                : `🎬 看视频解锁 (${views}/${needed})`;
+        }
       }
     }
 
@@ -292,11 +351,15 @@ export class ShopGachaModal {
     const { streak, canClaimToday } = this.engine.getDailyState();
     this.hint.textContent = this.draw.disabled ?
       `还差 ${BLIND_BOX_COST - progress.coins} 糖果币 · ${canClaimToday ? '试试今日签到' : '完成委托赚糖果币'}` : '';
-    const canTopup = !!this.ads?.canShow('gacha_topup');
-    this.topup.hidden = !canTopup;
-    if (canTopup) {
-      this.topup.disabled = !!this.ads?.busy;
-      this.topup.textContent = this.ads?.busy ? '🎬 正在加载视频…' : `🎬 看视频补 +${AD_GACHA_TOPUP_COINS} 糖果币`;
+    const canFreeDraw = !!this.ads?.canShow('gacha_free');
+    this.freeDraw.hidden = !canFreeDraw;
+    if (canFreeDraw) {
+      const rem = this.ads?.getRemaining('gacha_free') ?? 0;
+      const isLoading = this.loadingAction === 'gacha_free';
+      this.freeDraw.disabled = !!this.ads?.busy || this.loadingAction !== null;
+      this.freeDraw.textContent = isLoading
+        ? '🎬 正在加载视频…'
+        : `🎬 看视频免费抽盲盒（今日 ${rem}/${AD_DAILY_LIMITS.gacha_free}）`;
     }
     this.tabs.get('daily')!.classList.toggle('claimable', canClaimToday);
     const claimed = canClaimToday ? streak % DAILY_REWARDS.length : streak;
@@ -308,5 +371,15 @@ export class ShopGachaModal {
     });
     this.claim.textContent = canClaimToday ? '🎁 领取今日签到好礼' : '✓ 今日已领';
     this.claim.disabled = !canClaimToday;
+    const canDoubleDaily = canClaimToday && !!this.ads?.canShow('daily_double');
+    this.claimDouble.hidden = !canDoubleDaily;
+    if (canDoubleDaily) {
+      const todayReward = DAILY_REWARDS[claimed] ?? DAILY_REWARDS[0];
+      const isLoading = this.loadingAction === 'daily_double';
+      this.claimDouble.disabled = !!this.ads?.busy || this.loadingAction !== null;
+      this.claimDouble.textContent = isLoading
+        ? '🎬 正在加载视频…'
+        : `🎬 看视频双倍领取（🍬 +${todayReward * 2}）`;
+    }
   }
 }

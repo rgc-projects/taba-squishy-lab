@@ -1,4 +1,4 @@
-import { cancelAndHold, isAppleWebKit } from '../../platform/BrowserCompat';
+import { cancelAndHold, isAppleWebKit, isMobileDevice } from '../../platform/BrowserCompat';
 import type { MasterChain } from './MasterChain';
 
 export type AudioMixProfile = 'v31_classic' | 'v32_binaural';
@@ -80,7 +80,7 @@ export class SpatialMixer {
   }
 
   private get binaural() {
-    if (isAppleWebKit()) return false;
+    if (isAppleWebKit() || isMobileDevice()) return false;
     return this.quality && this.profile === 'v32_binaural' && typeof this.ctx.createPanner === 'function';
   }
 

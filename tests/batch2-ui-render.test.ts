@@ -35,19 +35,19 @@ function studio() {
   return { game, drawer, settings, find, buttons };
 }
 
-const toolIds = ['knead', 'pinch', 'stretch', 'spoon', 'stamp', 'orbit'];
+const toolIds = ['knead', 'stretch', 'spoon', 'stamp', 'orbit'];
 
-it('switches all six tools, shows only valid stamp choices and flags cracked shells for freezing', () => {
+it('switches all five tools, shows only valid stamp choices and flags cracked shells for freezing', () => {
   const { game, buttons, find } = studio();
   const tools = buttons('.tool-bar'), picker = find('.stamp-picker');
-  expect(tools).toHaveLength(6);
+  expect(tools).toHaveLength(5);
   for (const [i, tool] of tools.entries()) {
     tool.click();
     expect(game.tool).toBe(toolIds[i]);
     expect(tool.getAttribute('aria-pressed')).toBe('true');
     expect(picker.hidden).toBe(game.tool !== 'stamp');
   }
-  tools[4].click();
+  tools[3].click();
   const pills = buttons('.stamp-picker');
   expect(pills.map(b => b.textContent)).toEqual(['🐾 猫爪', '💗 爱心', '⭐ 星星']);
   for (const [i, pattern] of ['paw', 'heart', 'star'].entries()) {

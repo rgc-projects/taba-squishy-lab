@@ -188,9 +188,8 @@ export class HudView {
     bus.on('progress:level_up', ({ zenLevel, bonusCoins }) =>
       this.showToast(`🌸 Zen 等级升至 Lv.${zenLevel} · 🍬 +${bonusCoins}`));
     bus.on('customer:delivered', ({ order, result }) => this.showDelivery(order.id, result, order.rewardStampId));
-    bus.on('ad:trial_state', ({ active }) => {
+    bus.on('ad:trial_state', () => {
       this.syncTrial(true);
-      if (!active) this.showToast('⏳ 试捏体验结束 · 已回到你的手作台');
     });
     bus.on('squish:strain', () => this.syncTrial(false));
     bus.on('order:completed', ({ def }) => {
@@ -236,7 +235,7 @@ export class HudView {
     this.hint.hidden = !this.started || seen || this.isZen || mode === 'craft';
     if (!this.hint.hidden) this.hintText.textContent = recipe.shellEnabled
       ? '🍫 连敲或按住 0.5s 咔嚓破壳 · 勺子也能敲碎'
-      : '✨ 隔袋揉捏、双指对捏或拉扯，感受慢回弹与密封袋脆响';
+      : '✨ 单指或多指直接揉捏对捏，或切换拉扯，感受慢回弹与密封袋脆响';
   };
 
   private syncMode = () => {
@@ -317,6 +316,13 @@ export class HudView {
       this.trialShownSec = -1;
       return;
     }
+    if (trial.remainingSec <= 0) {
+      if (!force && this.trialShownSec === 0) return;
+      this.trialShownSec = 0;
+      this.trialPill.hidden = false;
+      this.trialPill.textContent = '✨ 本局免费畅玩中（切款后复原）';
+      return;
+    }
     const sec = Math.ceil(trial.remainingSec);
     if (!force && sec === this.trialShownSec) return;
     this.trialShownSec = sec;
@@ -345,7 +351,7 @@ export class HudView {
         });
       },
     } : undefined);
-    timer = this.notify(banner, canBonus ? 6500 : 2600);
+    timer = this.notify(banner, canBonus ? 10000 : 2600);
   }
 
   showToast(msg: string): void {

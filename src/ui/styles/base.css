@@ -99,8 +99,8 @@ button:enabled:active { transform: scale(0.96); }
   -webkit-backdrop-filter: blur(22px) saturate(140%);
   backdrop-filter: blur(22px) saturate(140%);
 }
-/* Avoid 15+ CoreAnimation offscreen blur passes over live WebGL on Apple Safari. */
-:root[data-webkit="safari"] :is(.glass, .modal-sheet, .splash-card) {
+/* Avoid 15+ GPU compositor blur passes over live WebGL on mobile & Safari WebViews. */
+:root:is([data-webkit="safari"], [data-mobile="1"]) :is(.glass, .modal-sheet, .splash-card) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   background: var(--bg-glass-strong);

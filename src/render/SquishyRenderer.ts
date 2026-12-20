@@ -2,6 +2,7 @@ import * as T from 'three';
 import { SHELL_BY_ID } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
 import { InteractionController } from './InteractionController';
+import { isMobileDevice } from '../platform/BrowserCompat';
 import { StudioStage } from './StudioStage';
 import { SquishyMaterialLibrary, applyToyMaterial } from './materials/SquishyMaterialLibrary';
 import { CrispyGlazeLayer } from './meshes/CrispyGlazeLayer';
@@ -76,7 +77,11 @@ export class SquishyRenderer {
   private highQuality = true;
   private lastW = 0;
   private lastH = 0;
+  private readonly mobile = isMobileDevice();
   private lastDpr = 0;
+  private idleSec = 0;
+  private shadowCooldown = 0;
+  private deformTick = 0;
   private elapsed = 0;
   private crinkle = 0;
   private disposed = false;
@@ -89,7 +94,7 @@ export class SquishyRenderer {
   }
 
   constructor(private host: HTMLElement, private engine: GameEngine, unlockAudio: () => void = () => {}) {
-    const renderer = this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false });
+    const renderer = this.renderer = new T.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'default' });
     renderer.outputColorSpace = T.SRGBColorSpace;
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.domElement.className = 'squishy-canvas';
@@ -104,14 +109,15 @@ export class SquishyRenderer {
       () => this.toy ?? this.pool.surface, unlockAudio);
     const { bus } = engine;
     this.off = [
-      bus.on('toy:changed', () => this.rebuild()),
-      bus.on('diy:updated', () => this.refreshAppearance()),
-      bus.on('profile:changed', e => this.stage.applyProfile(VISUAL_PROFILES[e.profile], engine.settings.dishSkin)),
-      bus.on('dish:changed', e => this.stage.applyDish(VISUAL_PROFILES[engine.settings.visualProfile], e.dishSkin)),
-      bus.on('settings:changed', () => this.resize()),
-      bus.on('tool:changed', this.input.cancel),
+      bus.on('toy:changed', () => { this.wakeFromIdle(); this.rebuild(); }),
+      bus.on('diy:updated', () => { this.wakeFromIdle(); this.refreshAppearance(); }),
+      bus.on('profile:changed', e => { this.wakeFromIdle(); this.stage.applyProfile(VISUAL_PROFILES[e.profile], engine.settings.dishSkin); }),
+      bus.on('dish:changed', e => { this.wakeFromIdle(); this.stage.applyDish(VISUAL_PROFILES[engine.settings.visualProfile], e.dishSkin); }),
+      bus.on('settings:changed', () => { this.wakeFromIdle(); this.resize(); }),
+      bus.on('tool:changed', () => { this.wakeFromIdle(); this.input.cancel(); }),
       bus.on('stamp:changed', e => this.toolProp.setPattern(e.pattern)),
       bus.on('mode:changed', () => {
+        this.wakeFromIdle();
         this.input.cancel();
         this.setPourTarget(null);
         this.bag.resetSealSweep();
@@ -151,7 +157,7 @@ export class SquishyRenderer {
     this.setPourTarget(null);
     const toy = this.engine.getCurrentToy();
     if (!this.engine.isSlimeFluidMode()) {
-      const data = this.data = createSculptedToy(toy, this.engine.getMaterialPreset());
+      const data = this.data = createSculptedToy(toy, this.engine.getMaterialPreset(), this.mobile);
       this.engine.bindSculptMesh(data.restPositions, data.indices);
       this.stress = strainField(data);
       const mesh = this.toy = new T.Mesh(data.geometry, this.library.material);
@@ -194,7 +200,7 @@ export class SquishyRenderer {
     if (!this.glaze) {
       this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
         this.engine.getCurrentToy().bounds.y + .03, style);
-      this.glaze.setQuality(this.engine.settings.highQuality);
+      this.glaze.setQuality(this.engine.settings.highQuality && !this.mobile);
       this.scene.add(this.glaze.group);
     } else {
       this.glaze?.setStyle(style);
@@ -205,8 +211,10 @@ export class SquishyRenderer {
   private applySurface() {
     const toy = this.engine.selectedToyId;
     const map = this.photo ?? (toy === 'cloud_bear' ? this.face : toy === 'jelly_bunny' ? this.bunnyFace : null);
+    // Avoid expensive full-scene offscreen transmission double-pass on mobile WebViews;
+    // preserve full clearcoat, SSS glow, rim highlight, glitter, and subtle alpha translucency.
     applyToyMaterial(this.library.material, this.engine.getMaterialPreset(), this.engine.recipe, map,
-      this.engine.settings.highQuality);
+      this.engine.settings.highQuality && !this.mobile);
   }
 
   setCustomPhoto(dataUrl: string | null): void {
@@ -241,12 +249,13 @@ export class SquishyRenderer {
     if (high !== this.highQuality) {
       this.highQuality = high;
       this.stage.setQuality(high);
-      this.glaze?.setQuality(high);
+      this.glaze?.setQuality(high && !this.mobile);
       if (this.toy) this.applySurface();
       else this.pool.refreshAppearance();
     }
-    const dpr = Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25);
-    this.renderer.transmissionResolutionScale = high ? .85 : .5;
+    const maxDpr = this.mobile ? (high ? 1.35 : 1.0) : (high ? 2 : 1.25);
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.renderer.transmissionResolutionScale = this.mobile ? .4 : (high ? .85 : .5);
     if (w !== this.lastW || h !== this.lastH || dpr !== this.lastDpr) {
       this.lastW = w;
       this.lastH = h;
@@ -270,14 +279,18 @@ export class SquishyRenderer {
     const { sculpt } = this.engine;
     const fluidChanged = this.pool.update(this.time,dt);
     const changed = this.data ? sculpt.revision !== this.lastSculptRev : fluidChanged;
+    const fingers = this.engine.getActiveFingers();
     if (this.data && changed) {
       const geometry = this.data.geometry;
       const attr = geometry.attributes.position;
       attr.array.set(sculpt.pos);
       attr.needsUpdate = true;
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
-      this.stress?.(sculpt.pos);
+      const fullMeshUpdate = !this.mobile || this.appearanceDirty || fingers.length === 0 || (this.deformTick++ & 1) === 0;
+      if (fullMeshUpdate) {
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        this.stress?.(sculpt.pos);
+      }
       this.bounds = sculpt.computeBounds();
       this.lastSculptRev = sculpt.revision;
     }
@@ -287,7 +300,6 @@ export class SquishyRenderer {
     const surface = this.data ? sculpt : this.pool.sheet;
     const glazeChanged = this.glaze?.update(surface, dt, changed || this.appearanceDirty);
     this.toolProp.update(this.engine.tool, this.input.getToolPose(), dt);
-    const fingers = this.engine.getActiveFingers();
     const refit = this.appearanceDirty || changed || glazeChanged || fingers.length > 0
       || this.crinkle >= .001 || this.bag.animating;
     // Keep the wrapped inclusions and their supporting film in the same pose while asleep.
@@ -296,13 +308,26 @@ export class SquishyRenderer {
       this.bag.update(surface,bounds,fingers,this.crinkle,this.time,
         this.glaze?.coatingPositions, this.data ? undefined : this.pool.lip, this.vfx.addins.inclusionPositions);
     }
-    if (changed || glazeChanged || this.appearanceDirty || this.engine.shell.getActiveShardCount() > 0) {
-      this.stage.markShadowDirty();
+    if (this.shadowCooldown > 0) this.shadowCooldown = Math.max(0, this.shadowCooldown - dt);
+    const shadowDirty = changed || glazeChanged || this.appearanceDirty || this.engine.shell.getActiveShardCount() > 0;
+    if (shadowDirty) {
+      if (!this.mobile || this.appearanceDirty || this.shadowCooldown <= 0) {
+        this.stage.markShadowDirty();
+        if (this.mobile) this.shadowCooldown = .065;
+      }
     }
+    const active = changed || glazeChanged || this.appearanceDirty || fingers.length > 0
+      || this.crinkle >= .002 || this.bag.animating || this.engine.shell.getActiveShardCount() > 0
+      || this.engine.mode === 'craft' || this.input.isCameraMoving;
+    this.idleSec = active ? 0 : Math.min(10, this.idleSec + dt);
     this.appearanceDirty = false;
     this.crinkle *= Math.exp(-8 * dt);
     this.stage.updateContactShadow(bounds);
   }
+
+  get isThermallyIdle(): boolean { return this.idleSec >= 1.5; }
+
+  wakeFromIdle(): void { this.idleSec = 0; }
 
   sampleInput(dtSec: number) {
     if (!this.disposed) this.input.update(dtSec);

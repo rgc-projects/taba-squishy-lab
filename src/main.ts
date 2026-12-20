@@ -9,7 +9,7 @@ import { GameEngine } from './core/GameEngine';
 import { decodeRecipeCode } from './core/RecipeCode';
 import { localDayKey } from './core/systems/EconomySystem';
 import type { SaveDataV3 } from './core/types';
-import { isAppleWebKit } from './platform/BrowserCompat';
+import { isAppleWebKit, isMobileDevice } from './platform/BrowserCompat';
 import { PlatformBridge } from './platform/PlatformBridge';
 import { decodeSaveCode, ProgressStore } from './platform/ProgressStore';
 import { RewardedAdService } from './platform/RewardedAdService';
@@ -34,9 +34,18 @@ app.append(stage);
 const telemetry = new Telemetry();
 telemetry.installGlobalHandlers();
 telemetry.track('app_boot');
+const mobileRuntime = isMobileDevice();
 const store = new ProgressStore();
-const engine = new GameEngine({ now: Date.now });
-engine.hydrateSave(store.load());
+const engine = new GameEngine({ now: Date.now, slimeGridSize: mobileRuntime ? 64 : 96 });
+function coatFreshOpeningPaw(save: SaveDataV3) {
+  if (save.stats.totalSquishSec === 0 && !save.completedOrderIds.length
+    && save.activeRecipe.toyId === 'taba_paw' && !save.tutorial.shellHintSeen) {
+    engine.updateRecipe({ shellEnabled: true });
+  }
+}
+const initialSave = store.load();
+engine.hydrateSave(initialSave);
+coatFreshOpeningPaw(initialSave);
 const platform = new PlatformBridge();
 const audio = new AsmrAudioEngine(engine.bus, platform, { observeVisibility: false });
 audio.applySettings(engine.settings);
@@ -54,6 +63,7 @@ function syncTheme() {
   document.documentElement.dataset.theme = profile.darkUi ? 'dark' : 'light';
 }
 if (isAppleWebKit()) document.documentElement.dataset.webkit = 'safari';
+if (mobileRuntime) document.documentElement.dataset.mobile = '1';
 syncTheme();
 engine.bus.on('profile:changed', syncTheme);
 
@@ -155,6 +165,7 @@ window.addEventListener('resize', resize);
 
 function restore(data: SaveDataV3, fromCloud = false) {
   saves.restore(data, fromCloud);
+  coatFreshOpeningPaw(data);
   hud.syncAll();
   settings.sync();
   shop.sync();
@@ -210,11 +221,19 @@ if (import.meta.env.DEV) {
   });
 }
 
+app.addEventListener('pointerdown', () => renderer.wakeFromIdle(), { capture: true, passive: true });
 let lastTime = 0;
 let rafId: number | undefined;
 function frame(now: number) {
   rafId = requestAnimationFrame(frame);
+  if (shop.isOpen() || settings.isOpen() || showcase.isOpen() || share.isOpen()) {
+    lastTime = now;
+    return;
+  }
   const frameMs = Math.max(0, now - lastTime);
+  // Never gate active vsync frames (avoids 60Hz->30fps / 90Hz->45fps judder);
+  // only drop to 20/30fps once the scene has settled completely idle for 1.5s.
+  if (renderer.isThermallyIdle && frameMs < (mobileRuntime ? 50 : 33)) return;
   const dtSec = Math.min(.05, frameMs / 1000) * clock.scale;
   lastTime = now;
   renderer.sampleInput(dtSec);

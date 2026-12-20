@@ -122,4 +122,23 @@ describe('Safari & zero-visual-loss performance optimizations', () => {
     await saves.tick();
     expect(save).toHaveBeenCalledOnce();
   });
+
+  it('applies mobile 5x LOD mesh, single-pass shading, 1.35x DPR, 64x64 slime grid, and thermal idle after 1.5s', () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36' });
+    const mobileSlime = new GameEngine({ slimeGridSize: 64 });
+    expect(mobileSlime.slimeField.size).toBe(64);
+    expect(mobileSlime.slimeField.cellCount).toBe(4096);
+    mobileSlime.selectToy('galaxy_slime');
+    mobileSlime.step(1 / 60);
+    const { g, r: studio } = portraitStudio();
+    expect(studio.renderer.getPixelRatio()).toBe(1.35);
+    expect(studio.renderer.transmissionResolutionScale).toBe(0.4);
+    expect(g.sculpt.pos.length / 3).toBeLessThan(5000);
+    expect(studio.isThermallyIdle).toBe(false);
+    for (let i = 0; i < 120; i++) studio.render(1 / 60);
+    expect(studio.isThermallyIdle).toBe(true);
+    studio.wakeFromIdle();
+    expect(studio.isThermallyIdle).toBe(false);
+    studio.dispose();
+  });
 });

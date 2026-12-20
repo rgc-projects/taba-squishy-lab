@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { GameEngine } from '../../core/GameEngine';
 import type { SlimeFluidField } from '../../core/physics/SlimeFluidField';
+import { isMobileDevice } from '../../platform/BrowserCompat';
 import { SquishyMaterialLibrary, applyToyMaterial } from '../materials/SquishyMaterialLibrary';
 import { instances, release, resinCharm, upload } from './ResinCharms';
 
@@ -33,8 +34,8 @@ function grid(field: SlimeFluidField) {
     indices: geometry.index!.array as Uint16Array, pos: position.array };
 }
 
-function lathe(points: number[][]) {
-  return new T.LatheGeometry(points.map(([x,y]) => new T.Vector2(x,y)), 128);
+function lathe(points: number[][], segs = isMobileDevice() ? 64 : 128) {
+  return new T.LatheGeometry(points.map(([x,y]) => new T.Vector2(x,y)), segs);
 }
 
 function charmBatch(kind: 'moon' | 'star' | 'heart') {
@@ -58,7 +59,7 @@ export class SlimePoolRenderer {
     color: 0xe1f6ff, transparent: true, opacity: .32, roughness: .21, clearcoat: 1,
     clearcoatRoughness: .061, ior: 1.52, iridescence: .22, depthWrite: false, side: T.DoubleSide,
   }));
-  private readonly rim = new T.Mesh(new T.TorusGeometry(1.714,.044,14,128),
+  private readonly rim = new T.Mesh(new T.TorusGeometry(1.714,.044,14,isMobileDevice() ? 64 : 128),
     new T.MeshPhysicalMaterial({ color: 0xe4fcff, transparent: true, opacity: .56, clearcoat: 1,
       roughness: .058, iridescence: .32 }));
   private readonly meniscus = new T.Mesh(lathe([
@@ -94,7 +95,8 @@ export class SlimePoolRenderer {
 
   refreshAppearance() {
     const preset = this.engine.getMaterialPreset(), mat = this.surface.material;
-    applyToyMaterial(mat, preset, this.engine.recipe, null, this.engine.settings.highQuality);
+    const useTransmission = this.engine.settings.highQuality && !isMobileDevice();
+    applyToyMaterial(mat, preset, this.engine.recipe, null, useTransmission);
     const jelly = this.engine.recipe.finish === 'translucent_jelly';
     if (jelly) {
       mat.clearcoat = 1;

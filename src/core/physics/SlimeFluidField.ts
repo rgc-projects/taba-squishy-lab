@@ -1,10 +1,7 @@
 import type { FingerContact, FloatingCharmState, StepMetrics, Vec3 } from '../types';
 
-const N = 96;
+const DEFAULT_N = 96;
 const R = 1.65;
-const MID = (N - 1) / 2;
-const DX = R / MID;
-const grid = () => new Float32Array(N * N);
 const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 function rgb(hex: string) {
@@ -14,39 +11,62 @@ function rgb(hex: string) {
 }
 
 export class SlimeFluidField {
-  readonly size = N;
+  readonly size: number;
   readonly radius = R;
-  readonly cellCount = N * N;
-  readonly mask = new Uint8Array(this.cellCount);
-  readonly height = grid();
-  readonly restHeight = grid();
-  readonly smoothHeight = grid();
-  readonly normals = new Float32Array(this.cellCount * 3);
-  readonly vx = grid();
-  readonly vz = grid();
-  readonly dyeR = grid();
-  readonly dyeG = grid();
-  readonly dyeB = grid();
+  readonly cellCount: number;
+  private readonly mid: number;
+  private readonly dx: number;
+  readonly mask: Uint8Array;
+  readonly height: Float32Array;
+  readonly restHeight: Float32Array;
+  readonly smoothHeight: Float32Array;
+  readonly normals: Float32Array;
+  readonly vx: Float32Array;
+  readonly vz: Float32Array;
+  readonly dyeR: Float32Array;
+  readonly dyeG: Float32Array;
+  readonly dyeB: Float32Array;
   readonly charms: FloatingCharmState[] = [];
   holdShape = false;
   softnessBias = 0;
 
-  private readonly vertical = grid();
-  private readonly floor = grid();
-  private readonly channels = [this.vx, this.vz, this.dyeR, this.dyeG, this.dyeB];
-  private readonly next = this.channels.map(grid);
+  private readonly vertical: Float32Array;
+  private readonly floor: Float32Array;
+  private readonly channels: Float32Array[];
+  private readonly next: Float32Array[];
   private readonly cells: number[] = [];
-  private readonly xs = grid();
-  private readonly zs = grid();
+  private readonly xs: Float32Array;
+  private readonly zs: Float32Array;
   private colors = [rgb('#6352e8'), rgb('#24e3ff'), rgb('#ff8bf4')];
   private energy = 0;
   private sleeping = false;
   private wasHoldShape = false;
 
-  constructor() {
+  constructor(size = DEFAULT_N) {
+    this.size = size;
+    this.mid = (size - 1) / 2;
+    this.dx = R / this.mid;
+    this.cellCount = size * size;
+    const grid = () => new Float32Array(this.cellCount);
+    this.mask = new Uint8Array(this.cellCount);
+    this.height = grid();
+    this.restHeight = grid();
+    this.smoothHeight = grid();
+    this.normals = new Float32Array(this.cellCount * 3);
+    this.vx = grid();
+    this.vz = grid();
+    this.dyeR = grid();
+    this.dyeG = grid();
+    this.dyeB = grid();
+    this.vertical = grid();
+    this.floor = grid();
+    this.channels = [this.vx, this.vz, this.dyeR, this.dyeG, this.dyeB];
+    this.next = this.channels.map(grid);
+    this.xs = grid();
+    this.zs = grid();
     for (let i = 0; i < this.cellCount; i++) {
-      const x = this.xs[i] = (i % N - MID) * DX;
-      const z = this.zs[i] = (Math.floor(i / N) - MID) * DX;
+      const x = this.xs[i] = (i % size - this.mid) * this.dx;
+      const z = this.zs[i] = (Math.floor(i / size) - this.mid) * this.dx;
       const r2 = x * x + z * z;
       if (r2 > R * R) continue;
       this.mask[i] = 1;
@@ -94,20 +114,21 @@ export class SlimeFluidField {
   }
 
   worldToGrid(x: number, z: number) {
-    return { gx: x / DX + MID, gz: z / DX + MID };
+    return { gx: x / this.dx + this.mid, gz: z / this.dx + this.mid };
   }
 
   // Clamp backtraces just inside the wall so bilinear weights never draw
   // uninitialized dye from outside the bowl.
   private sample(field: Float32Array, x: number, z: number): number {
-    const limit = R - 1.5 * DX;
+    const n = this.size, dx = this.dx, mid = this.mid;
+    const limit = R - 1.5 * dx;
     const d2 = x * x + z * z;
     const scale = d2 > limit * limit ? limit / Math.sqrt(d2) : 1;
-    const gx = x * scale / DX + MID, gz = z * scale / DX + MID;
-    const ix = Math.floor(gx), iz = Math.floor(gz), i = iz * N + ix;
+    const gx = x * scale / dx + mid, gz = z * scale / dx + mid;
+    const ix = Math.floor(gx), iz = Math.floor(gz), i = iz * n + ix;
     const u = gx - ix, v = gz - iz;
     return (field[i] * (1 - u) + field[i + 1] * u) * (1 - v)
-      + (field[i + N] * (1 - u) + field[i + N + 1] * u) * v;
+      + (field[i + n] * (1 - u) + field[i + n + 1] * u) * v;
   }
 
   sampleHeightWorld(x: number, z: number): number {
@@ -178,6 +199,7 @@ export class SlimeFluidField {
   }
 
   private advect(dt: number): void {
+    const n = this.size;
     const drag = Math.exp(-2.4 * dt);
     for (const i of this.cells) {
       const x = this.xs[i] - this.vx[i] * dt, z = this.zs[i] - this.vz[i] * dt;
@@ -185,7 +207,7 @@ export class SlimeFluidField {
         const field = this.channels[c];
         let value = x === this.xs[i] && z === this.zs[i] ? field[i] : this.sample(field, x, z);
         if (c < 2) {
-          const mean = .25 * (field[i - N] + field[i + N] + field[i - 1] + field[i + 1]);
+          const mean = .25 * (field[i - n] + field[i + n] + field[i - 1] + field[i + 1]);
           value = drag * (.91 * value + .09 * mean);
         }
         this.next[c][i] = value;
@@ -195,6 +217,7 @@ export class SlimeFluidField {
   }
 
   private relax(dt: number): void {
+    const n = this.size;
     const damping = Math.exp(-7 * dt);
     // Integrate all vertical velocities before updating height. Outside cells
     // have zero displacement, pinning the meniscus to the bowl.
@@ -202,7 +225,7 @@ export class SlimeFluidField {
       const h = this.height, rest = this.restHeight;
       const d = h[i] - rest[i];
       const lap = h[i + 1] - rest[i + 1] + h[i - 1] - rest[i - 1]
-        + h[i + N] - rest[i + N] + h[i - N] - rest[i - N] - 4 * d;
+        + h[i + n] - rest[i + n] + h[i - n] - rest[i - n] - 4 * d;
       this.vertical[i] = (this.vertical[i] + dt * (185 * lap - 10 * d)) * damping;
     }
     for (const i of this.cells) {
@@ -211,27 +234,29 @@ export class SlimeFluidField {
   }
 
   private updateNormals(): void {
+    const n = this.size, dx = this.dx;
     const h = this.height, s = this.smoothHeight, m = this.mask;
     for (const i of this.cells) {
-      s[i] = (4 * h[i] + h[i - N] + h[i + N] + h[i - 1] + h[i + 1])
-        / (4 + m[i - N] + m[i + N] + m[i - 1] + m[i + 1]);
+      s[i] = (4 * h[i] + h[i - n] + h[i + n] + h[i - 1] + h[i + 1])
+        / (4 + m[i - n] + m[i + n] + m[i - 1] + m[i + 1]);
     }
     for (const i of this.cells) {
       const x = (s[i - 1] || s[i]) - (s[i + 1] || s[i]);
-      const z = (s[i - N] || s[i]) - (s[i + N] || s[i]);
-      const len = Math.sqrt(x * x + z * z + 4 * DX * DX);
+      const z = (s[i - n] || s[i]) - (s[i + n] || s[i]);
+      const len = Math.sqrt(x * x + z * z + 4 * dx * dx);
       this.normals[3 * i] = x / len;
-      this.normals[3 * i + 1] = 2 * DX / len;
+      this.normals[3 * i + 1] = 2 * dx / len;
       this.normals[3 * i + 2] = z / len;
     }
   }
 
   private drift(dt: number): void {
+    const dx = this.dx;
     for (const charm of this.charms) {
       const { x, z } = charm;
       const { vx, vz } = this.sampleVelocityWorld(x, z);
-      const curl = (this.sample(this.vz, x + DX, z) - this.sample(this.vz, x - DX, z)
-        - this.sample(this.vx, x, z + DX) + this.sample(this.vx, x, z - DX)) / (2 * DX);
+      const curl = (this.sample(this.vz, x + dx, z) - this.sample(this.vz, x - dx, z)
+        - this.sample(this.vx, x, z + dx) + this.sample(this.vx, x, z - dx)) / (2 * dx);
       charm.angularVel += (clamp(.5 * curl + x * vz - z * vx, -9, 9) - charm.angularVel)
         * (1 - Math.exp(-9 * dt));
       charm.angle += charm.angularVel * dt;

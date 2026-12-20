@@ -24,6 +24,7 @@ export interface RewardedAdClient {
   readonly busy: boolean;
   canShow(placement: AdPlacement, opts?: AdWatchOptions): boolean;
   getRemaining(placement: AdPlacement): number;
+  getTrialProgress(itemKey: UnlockKey): number;
   getCooldownSec(placement: AdPlacement): number;
   trackIntent(placement: AdPlacement, opts?: AdWatchOptions): void;
   schedulePreload(): void;
@@ -88,11 +89,16 @@ export class RewardedAdService implements RewardedAdClient {
       itemKey: opts.itemKey,
       itemUnlocked,
       orderId: opts.orderId,
+      canClaimDaily: this.engine.getDailyState().canClaimToday,
     });
   }
 
   getRemaining(placement: AdPlacement): number {
     return this.engine.adRewards.getRemaining(placement);
+  }
+
+  getTrialProgress(itemKey: UnlockKey): number {
+    return this.engine.adRewards.getTrialProgress(itemKey);
   }
 
   getCooldownSec(placement: AdPlacement): number {

@@ -33,7 +33,7 @@ it('ignores the welcome poke, hides the hint in craft or Zen, then remembers the
   expect(hint.hidden).toBe(true);
   hud.start();
   expect(hint.hidden).toBe(false);
-  expect(hint.textContent).toContain('隔袋揉捏');
+  expect(hint.textContent).toContain('单指或多指直接揉捏对捏');
   game.enterCraftMode();
   expect(hint.hidden).toBe(true);
   game.exitCraftMode();

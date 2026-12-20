@@ -1,4 +1,4 @@
-import { isAppleWebKit } from '../../platform/BrowserCompat';
+import { isAppleWebKit, isMobileDevice } from '../../platform/BrowserCompat';
 import type { AudioBank } from './AudioBank';
 import { bag, materials, touchMix, unit, type BedProfile, type Profile } from './MaterialProfiles';
 import type { SpatialMixer, SpatialPath } from './SpatialMixer';
@@ -78,9 +78,10 @@ class Bed {
     // Schedule both sides against the audio clock, ahead of the render frame.
     if (!this.decks.size || now + .24 >= this.next) this.startDeck(Math.max(now, this.next), rate);
     const safari = isAppleWebKit();
-    // On Apple WebKit, throttle AudioParam writes (~30Hz) and periodically prune
-    // prior setTargetAtTime events to prevent WebKit AudioParamTimeline growth.
-    if (!safari || this.lastParamTime < 0 || now - this.lastParamTime >= .032) {
+    const mobile = safari || isMobileDevice();
+    // On mobile & Apple WebKit, throttle AudioParam writes (~30Hz) to cut main-thread churn;
+    // on Apple WebKit also periodically prune prior setTargetAtTime events.
+    if (!mobile || this.lastParamTime < 0 || now - this.lastParamTime >= .032) {
       this.lastParamTime = now;
       const prune = safari && now - this.lastPruneTime >= 1.2;
       if (prune) this.lastPruneTime = now;
@@ -98,7 +99,7 @@ class Bed {
     }
     // Detect stalled simulation frames without interrupting the gain envelope.
     if (typeof window !== 'undefined') {
-      if (safari) {
+      if (mobile) {
         this.lastTouchMs = performance.now();
         if (!this.watchdog) this.armWatchdog();
       } else {

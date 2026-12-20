@@ -2,6 +2,7 @@ import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { SoftBodySculptEngine } from '../core/physics/SoftBodySculptEngine';
 import type { DishSkinId } from '../core/types';
+import { isMobileDevice } from '../platform/BrowserCompat';
 import { drawDishSurface } from './ProceduralDishTextures';
 import type { StudioVisualProfile } from './profiles/VisualProfileRegistry';
 
@@ -68,11 +69,11 @@ function falloff(glow: boolean) {
   });
 }
 
-function porcelain() {
+function porcelain(segs = isMobileDevice() ? 72 : 160) {
   const path = [[0,-.135],[1.72,-.135],[1.76,-.16],[1.94,-.16],[1.98,-.13],
     [2.35,-.065],[2.59,.039],[2.63,.078],[2.62,.107],[2.59,.122],[2.54,.122],
     [2.48,.11],[2.32,.044],[2.23,.015],[2.12,0],[0,0]];
-  const geo = new T.LatheGeometry(path.map(([x,y]) => new T.Vector2(x,y)), 160);
+  const geo = new T.LatheGeometry(path.map(([x,y]) => new T.Vector2(x,y)), segs);
   const { position, uv } = geo.attributes;
   for (let i = 0; i < position.count; i++) {
     uv.setXY(i, .5 + position.getX(i) / 5.26, .5 + position.getZ(i) / 5.26);
@@ -108,7 +109,7 @@ export class StudioStage {
     generator.dispose();
     scene.environment = this.env.texture;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = T.PCFSoftShadowMap;
+    renderer.shadowMap.type = isMobileDevice() ? T.PCFShadowMap : T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     this.key.position.set(-3.8, 6, 3.2);
@@ -155,7 +156,8 @@ export class StudioStage {
   }
 
   setQuality(highQuality: boolean) {
-    const shadow = this.key.shadow, size = highQuality ? 1024 : 512;
+    const mobile = isMobileDevice();
+    const shadow = this.key.shadow, size = mobile ? (highQuality ? 512 : 256) : (highQuality ? 1024 : 512);
     if (shadow.mapSize.x === size) return;
     shadow.mapSize.set(size, size);
     // Three keeps the existing render target when only mapSize changes.

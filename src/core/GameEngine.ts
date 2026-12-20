@@ -19,7 +19,7 @@ import { EconomySystem, localDayKey, recipeKeys } from './systems/EconomySystem'
 import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
-  AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
+  AddinKind, AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
   SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, UnlockKey, Vec3,
 } from './types';
 
@@ -38,7 +38,7 @@ function idleTelemetry(): EngineTelemetry {
 export class GameEngine {
   readonly bus = new EventBus();
   readonly sculpt = new SoftBodySculptEngine();
-  readonly slimeField = new SlimeFluidField();
+  readonly slimeField: SlimeFluidField;
   readonly shell: ShellSystem;
   readonly bubbles = new BubbleSystem();
   readonly workshop: CraftWorkshopSystem;
@@ -64,7 +64,8 @@ export class GameEngine {
   private fingers: FingerContact[] = [];
   private readonly bag = new BagContactSystem();
 
-  constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number } = {}) {
+  constructor(options: { seed?: number; sandboxMode?: boolean; now?: () => number; slimeGridSize?: number } = {}) {
+    this.slimeField = new SlimeFluidField(options.slimeGridSize ?? 96);
     this.sandbox = options.sandboxMode ?? false;
     const seed = options.seed ?? 17;
     const rng = new SeededRng(seed), orders = new SeededRng(`orders:${seed}`);
@@ -154,6 +155,7 @@ export class GameEngine {
     const after = this.economy.resolveRecipePatch(before, patch, this.sandboxMode);
     if ((Object.keys(patch) as (keyof DiyRecipe)[]).every(key => before[key] === after[key])) return;
     if (before.toyId !== after.toyId) {
+      this.adRewards.cancelTrial();
       this.replaceRecipe(after);
     } else {
       this.recipe = after;
@@ -392,30 +394,35 @@ export class GameEngine {
     return this.economy.buyItem(category, id, this.progress.coins, cost => this.progress.spendCoins(cost));
   }
   drawBlindBox() { return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next()); }
+  drawFreeBlindBox() {
+    const res = this.economy.drawFreeBlindBox(() => this.boxRng.next());
+    if (res.bonusCoins > 0) this.progress.grantCoins(res.bonusCoins);
+    if (res.bonusZen > 0) this.progress.addZen(res.bonusZen);
+    return res;
+  }
   private todayKey() { return localDayKey(this.now()); }
   getDailyState() { return this.economy.getDailyState(this.todayKey()); }
-  claimDailyCheckIn(todayKey = this.todayKey()) {
-    return this.economy.claimDailyReward(todayKey, c => this.progress.grantCoins(c), z => this.progress.addZen(z));
-  }
+  claimDailyCheckIn(todayKey = this.todayKey(), mult = 1) { return this.economy.claimDailyReward(todayKey, c => this.progress.grantCoins(c), z => this.progress.addZen(z), mult); }
   deliverCustomerOrder() { return this.customerOrders.evaluateDelivery(this.recipe, this.currentToySquishSec, this.shell.getShatteredCount()); }
   skipCustomerOrder() { return this.customerOrders.skipOrder(); }
-  markTutorialSeen(flag: keyof TutorialFlags): void {
-    if (this.tutorial[flag]) return;
-    this.tutorial[flag] = true;
-    this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } });
-  }
+  markTutorialSeen(flag: keyof TutorialFlags): void { if (!this.tutorial[flag]) { this.tutorial[flag] = true; this.bus.emit('tutorial:updated', { tutorial: { ...this.tutorial } }); } }
 
   claimAdReward(requestId: string, placement: AdPlacement, opts: { itemKey?: UnlockKey; orderId?: string } = {}): boolean {
     const itemUnlocked = opts.itemKey ? this.economy.unlockedKeys.has(opts.itemKey) : false;
     const res = this.adRewards.claim(requestId, placement, {
-      coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId,
+      coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId, canClaimDaily: this.getDailyState().canClaimToday,
     });
     if (!res.ok) return false;
     if (res.coins > 0) this.progress.grantCoins(res.coins);
-    if (placement === 'recipe_trial' && opts.itemKey) {
-      const ret = savedRecipe(this.economy.ownsRecipe(this.recipe) ? this.recipe : defaultRecipe('taba_paw'));
-      const next = this.adRewards.startTrial(opts.itemKey, this.recipe, ret);
-      if (next) { this.economy.setTrialKeys([opts.itemKey]); this.exitCraftMode(); this.replaceRecipe(next); }
+    if (placement === 'daily_double') return this.claimDailyCheckIn(this.todayKey(), 2);
+    if (placement === 'gacha_free') { this.drawFreeBlindBox(); return true; }
+    if (placement === 'recipe_trial' && opts.itemKey && res.unlockedItemKey) {
+      this.economy.unlockFree(res.unlockedItemKey);
+      this.adRewards.cancelTrial();
+      const [cat, id] = res.unlockedItemKey.split(':') as [UnlockCategory, string];
+      this.exitCraftMode();
+      if (cat === 'toy') this.selectToy(id as ToyId);
+      else this.updateRecipe(cat === 'palette' ? { paletteId: id } : { addin: id as AddinKind });
     }
     return true;
   }

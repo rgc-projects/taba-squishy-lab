@@ -1,8 +1,8 @@
 import * as T from 'three';
 import type { FingerContact } from '../../core/types';
+import { isMobileDevice } from '../../platform/BrowserCompat';
 import type { SculptBounds } from '../StudioStage';
 
-const W = 48, H = 36, stride = W + 1, count = stride * (H + 1);
 const smooth = T.MathUtils.smoothstep;
 
 interface Fold { x: number; z: number; nx: number; nz: number; energy: number }
@@ -69,7 +69,8 @@ function film() {
   return { mat, uniforms };
 }
 
-function pouch() {
+function pouch(W: number, H: number) {
+  const stride = W + 1, count = stride * (H + 1);
   const geometry = new T.BufferGeometry();
   const triangles: number[] = [], uv = new Float32Array(count * 4);
   // Share the entire perimeter so the two heat-sealed skins meet exactly.
@@ -88,17 +89,22 @@ function pouch() {
     }
   }
   geometry.setAttribute('position', new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
+  geometry.setAttribute('normal', new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
   geometry.setAttribute('uv', new T.BufferAttribute(uv, 2));
   geometry.setIndex(triangles);
   return geometry;
 }
 
 export class IridescentBagMesh {
+  private readonly w: number;
+  private readonly h: number;
+  private readonly stride: number;
+  private readonly count: number;
   private readonly film = film();
-  readonly mesh = new T.Mesh(pouch(), this.film.mat);
+  readonly mesh: T.Mesh<T.BufferGeometry, T.MeshPhysicalMaterial>;
   private sealed = true;
-  private readonly roof = new Float32Array(count);
-  private readonly envelope = new Float32Array(count);
+  private readonly roof: Float32Array;
+  private readonly envelope: Float32Array;
   private folds = new Map<number, Fold>();
   private lastTime = 0;
   private relaxing = true;
@@ -107,7 +113,14 @@ export class IridescentBagMesh {
     return this.relaxing || this.folds.size > 0 || (this.sealed && this.film.uniforms.uSealGlow.value > 0);
   }
 
-  constructor() {
+  constructor(mobile = isMobileDevice()) {
+    this.w = mobile ? 28 : 48;
+    this.h = mobile ? 20 : 36;
+    this.stride = this.w + 1;
+    this.count = this.stride * (this.h + 1);
+    this.roof = new Float32Array(this.count);
+    this.envelope = new Float32Array(this.count);
+    this.mesh = new T.Mesh(pouch(this.w, this.h), this.film.mat);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 5;
   }
@@ -143,6 +156,7 @@ export class IridescentBagMesh {
       glow.value *= Math.exp(-4.8 * dt);
       if (glow.value < .005) glow.value = 0;
     }
+    const { w: W, h: H, stride, count } = this;
     const cx = (b.maxX + b.minX) / 2, cz = (b.maxZ + b.minZ) / 2;
     // Keep all four support nodes inside the fully open panel (columns 2..46,
     // rows 4..32), even at maximum stretch with the thickest coating or
@@ -215,7 +229,38 @@ export class IridescentBagMesh {
       position.setXYZ(k + count, x, seam + open * ((lip ? .002 : .014) - seam), z);
     }
     position.needsUpdate = true;
-    this.mesh.geometry.computeVertexNormals();
+    const posArr = position.array as Float32Array;
+    const normAttr = this.mesh.geometry.attributes.normal as T.BufferAttribute;
+    const normArr = normAttr.array as Float32Array;
+    for (let j = 0; j <= H; j++) {
+      const upRow = Math.max(0, j - 1) * stride;
+      const dnRow = Math.min(H, j + 1) * stride;
+      const row = j * stride;
+      for (let i = 0; i <= W; i++) {
+        const k = row + i;
+        const l = (row + Math.max(0, i - 1)) * 3;
+        const r = (row + Math.min(W, i + 1)) * 3;
+        const u = (upRow + i) * 3;
+        const d = (dnRow + i) * 3;
+        const tx = posArr[r] - posArr[l], ty = posArr[r + 1] - posArr[l + 1], tz = posArr[r + 2] - posArr[l + 2];
+        const bx = posArr[d] - posArr[u], by = posArr[d + 1] - posArr[u + 1], bz = posArr[d + 2] - posArr[u + 2];
+        const nx = by * tz - bz * ty;
+        const ny = bz * tx - bx * tz;
+        const nz = bx * ty - by * tx;
+        const inv = 1 / Math.max(1e-6, Math.hypot(nx, ny, nz));
+        const o = k * 3;
+        normArr[o] = nx * inv;
+        normArr[o + 1] = ny * inv;
+        normArr[o + 2] = nz * inv;
+        if (i && j && i < W && j < H) {
+          const bo = (k + count) * 3;
+          normArr[bo] = 0;
+          normArr[bo + 1] = -1;
+          normArr[bo + 2] = 0;
+        }
+      }
+    }
+    normAttr.needsUpdate = true;
   }
 
   dispose() {

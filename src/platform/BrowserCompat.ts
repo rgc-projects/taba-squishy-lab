@@ -12,6 +12,19 @@ export function isAppleWebKit(): boolean {
 }
 
 /**
+ * Detects phones/tablets and mini-game containers so rendering can apply
+ * balanced DPR, offscreen transmission scaling, and 60/20fps thermal pacing.
+ */
+export function isMobileDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent ?? '';
+  if (/Mobi|Android|iPhone|iPad|iPod|TapTap|MiniGame/i.test(ua)) return true;
+  if (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1) return true;
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia('(pointer: coarse)').matches;
+}
+
+/**
  * Cancels prior scheduled automation while holding the current rendered value,
  * with a fallback for Safari builds lacking AudioParam.cancelAndHoldAtTime.
  */

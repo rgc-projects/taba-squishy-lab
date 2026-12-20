@@ -174,14 +174,15 @@ function manifold(n: number, visit: (x: number, y: number, z: number) => void) {
   return new Uint16Array(triangles);
 }
 
-function sculpt(shape: ToyDefinition['shape'], samples: Sample[]) {
+function sculpt(shape: ToyDefinition['shape'], samples: Sample[], mobile = false) {
   if (shape === 'slime_pool') throw new Error('Slime requires the masked fluid grid');
-  if (shape === 'macaron') return macaronMesh(samples);
+  if (shape === 'macaron') return macaronMesh(samples, mobile);
   const model = models[shape], square = shape === 'waffle' || shape === 'toast';
   function sphere(a: number, v: number, w: number) {
     return a * sqrt(1 - (v * v + w * w) * .5 + v * v * w * w / 3);
   }
-  const indices = manifold(square || shape === 'bunny' ? 48 : 44, (x, y, z) => {
+  const n = mobile ? (square || shape === 'bunny' ? 28 : 26) : (square || shape === 'bunny' ? 48 : 44);
+  const indices = manifold(n, (x, y, z) => {
     const s = new Sample();
     if (square) model(s, x, y, z);
     else model(s, sphere(x, y, z), sphere(y, z, x), sphere(z, x, y));
@@ -201,10 +202,10 @@ function sculpt(shape: ToyDefinition['shape'], samples: Sample[]) {
   return indices;
 }
 
-export function createSculptedToy(toy: ToyDefinition, preset = toy.material): SculptedToyMeshData {
+export function createSculptedToy(toy: ToyDefinition, preset = toy.material, mobile = false): SculptedToyMeshData {
   const { shape, bounds: b } = toy;
   const samples: Sample[] = [];
-  const indices = sculpt(shape, samples), vertexCount = samples.length;
+  const indices = sculpt(shape, samples, mobile), vertexCount = samples.length;
   const restPositions = new Float32Array(vertexCount * 3), baseColors = new Float32Array(vertexCount * 3);
   const uv = new Float32Array(vertexCount * 2), details = new Float32Array(vertexCount * 2);
   const front = shape === 'cloud_bear' || shape === 'bunny';

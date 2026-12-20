@@ -160,8 +160,17 @@ export class EconomySystem {
     return true;
   }
 
-  drawBlindBox(coins: number, spendCoins: SpendCoins, rng: () => number): GachaResult | null {
-    if (!this.charge(coins, BLIND_BOX_COST, spendCoins)) return null;
+  unlockFree(key: UnlockKey): ShopItemDef | null {
+    const item = BY_KEY.get(key);
+    if (!item || this.unlockedKeys.has(item.key)) return null;
+    this.unlockedKeys.add(item.key);
+    this.trialKeys.delete(item.key);
+    const unlocked: ShopItemDef = { ...item, unlocked: true };
+    this.bus.emit('shop:unlocked', { item: unlocked });
+    return unlocked;
+  }
+
+  private rollBlindBox(rng: () => number): GachaResult {
     const locked = CATALOG.filter(item => !this.unlockedKeys.has(item.key));
     let result: GachaResult;
     if (locked.length) {
@@ -177,6 +186,15 @@ export class EconomySystem {
     return result;
   }
 
+  drawBlindBox(coins: number, spendCoins: SpendCoins, rng: () => number): GachaResult | null {
+    if (!this.charge(coins, BLIND_BOX_COST, spendCoins)) return null;
+    return this.rollBlindBox(rng);
+  }
+
+  drawFreeBlindBox(rng: () => number): GachaResult {
+    return this.rollBlindBox(rng);
+  }
+
   getDailyState(todayKey: string): DailyCheckInState {
     const { streak, lastClaimDay } = this.daily;
     const today = dayNumber(todayKey);
@@ -184,13 +202,14 @@ export class EconomySystem {
     return { streak: elapsed > 1 ? 0 : streak, lastClaimDay, canClaimToday: Number.isFinite(today) && elapsed > 0 };
   }
 
-  claimDailyReward(todayKey: string, grantCoins: (amount: number) => void, grantZen: (amount: number) => void): boolean {
+  claimDailyReward(todayKey: string, grantCoins: (amount: number) => void, grantZen: (amount: number) => void, multiplier = 1): boolean {
     const state = this.getDailyState(todayKey);
     if (!state.canClaimToday) return false;
     const index = state.streak % DAILY_REWARDS.length;
     const claim = { streak: index + 1, lastClaimDay: todayKey };
     this.daily = claim;
-    const rewardCoins = DAILY_REWARDS[index], rewardZen = DAILY_ZEN[index];
+    const mult = multiplier === 2 ? 2 : 1;
+    const rewardCoins = DAILY_REWARDS[index] * mult, rewardZen = DAILY_ZEN[index] * mult;
     grantCoins(rewardCoins);
     grantZen(rewardZen);
     this.bus.emit('daily:claimed', { ...claim, rewardCoins, rewardZen });

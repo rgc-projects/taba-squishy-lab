@@ -5,17 +5,26 @@ import { BLIND_BOX_COST, localDayKey } from './EconomySystem';
 
 export const AD_ORDER_BONUS_COINS = 60;
 export const AD_GACHA_TOPUP_COINS = 60;
-export const AD_TRIAL_DURATION_SEC = 45;
-export const AD_ORDER_BONUS_COOLDOWN_MS = 30 * 60_000;
+export const AD_TRIAL_DURATION_SEC = 0;
+export const AD_TRIAL_UNLOCK_VIEWS = 1;
+export const AD_MOLD_UNLOCK_VIEWS = 2;
+export const AD_ORDER_BONUS_COOLDOWN_MS = 0;
+
+export function getRequiredUnlockViews(itemKey: UnlockKey): number {
+  return itemKey.startsWith('toy:') ? AD_MOLD_UNLOCK_VIEWS : AD_TRIAL_UNLOCK_VIEWS;
+}
 
 export const AD_DAILY_LIMITS: Readonly<Record<AdPlacement, number>> = Object.freeze({
-  recipe_trial: 2,
-  order_bonus: 2,
-  gacha_topup: 1,
+  recipe_trial: 10,
+  order_bonus: 6,
+  gacha_topup: 2,
+  gacha_free: 3,
+  daily_double: 1,
 });
 
 const MAX_CLAIMED_IDS = 32;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const ALL_PLACEMENTS: readonly AdPlacement[] = ['recipe_trial', 'order_bonus', 'gacha_topup', 'gacha_free', 'daily_double'];
 
 function cleanStringList(value: unknown, limit: number): string[] {
   if (!Array.isArray(value)) return [];
@@ -23,6 +32,20 @@ function cleanStringList(value: unknown, limit: number): string[] {
   for (const item of value) {
     if (typeof item === 'string' && item.trim() && !out.includes(item)) out.push(item);
     if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function cleanProgressMap(value: unknown): Record<UnlockKey, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: Record<UnlockKey, number> = {};
+  let count = 0;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (count >= 48) break;
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      out[key] = Math.min(getRequiredUnlockViews(key), Math.floor(raw));
+      count++;
+    }
   }
   return out;
 }
@@ -36,22 +59,27 @@ export function normalizeAdState(raw: unknown): AdDailyState | undefined {
   const rawLast = r.lastShownAt && typeof r.lastShownAt === 'object' && !Array.isArray(r.lastShownAt)
     ? r.lastShownAt as Record<string, unknown> : {};
   const lastShownAt: Partial<Record<AdPlacement, number>> = {};
-  for (const key of ['recipe_trial', 'order_bonus', 'gacha_topup'] as const) {
+  for (const key of ALL_PLACEMENTS) {
     const ts = rawLast[key];
     if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) lastShownAt[key] = Math.floor(ts);
   }
+  const trialUnlockProgress = cleanProgressMap(r.trialUnlockProgress);
   const state: AdDailyState = {
     dayKey,
     recipeTrialCount: count(r.recipeTrialCount, 20),
     orderBonusCount: count(r.orderBonusCount, 20),
     gachaTopupCount: count(r.gachaTopupCount, 20),
+    gachaFreeCount: count(r.gachaFreeCount, 20),
+    dailyDoubleCount: count(r.dailyDoubleCount, 5),
     triedKeys: cleanStringList(r.triedKeys, 32),
+    trialUnlockProgress,
     lastShownAt,
     claimedRequestIds: cleanStringList(r.claimedRequestIds, MAX_CLAIMED_IDS),
   };
   const empty = !state.dayKey && !state.recipeTrialCount && !state.orderBonusCount
-    && !state.gachaTopupCount && !state.triedKeys.length && !state.claimedRequestIds.length
-    && !Object.keys(state.lastShownAt).length;
+    && !state.gachaTopupCount && !state.gachaFreeCount && !state.dailyDoubleCount
+    && !state.triedKeys.length && !state.claimedRequestIds.length
+    && !Object.keys(state.lastShownAt).length && !Object.keys(trialUnlockProgress).length;
   return empty ? undefined : state;
 }
 
@@ -60,6 +88,7 @@ export interface AdEligibilityContext {
   itemKey?: UnlockKey;
   itemUnlocked?: boolean;
   orderId?: string;
+  canClaimDaily?: boolean;
 }
 
 export interface ActiveAdTrial {
@@ -73,7 +102,8 @@ export interface ActiveAdTrial {
 export class AdRewardSystem {
   private state: AdDailyState = {
     dayKey: '', recipeTrialCount: 0, orderBonusCount: 0, gachaTopupCount: 0,
-    triedKeys: [], lastShownAt: {}, claimedRequestIds: [],
+    gachaFreeCount: 0, dailyDoubleCount: 0,
+    triedKeys: [], trialUnlockProgress: {}, lastShownAt: {}, claimedRequestIds: [],
   };
   private claimedOrderIds = new Set<string>();
   private trial: ActiveAdTrial | null = null;
@@ -90,7 +120,8 @@ export class AdRewardSystem {
     if (!clean) {
       this.state = {
         dayKey: '', recipeTrialCount: 0, orderBonusCount: 0, gachaTopupCount: 0,
-        triedKeys: [], lastShownAt: {}, claimedRequestIds: [],
+        gachaFreeCount: 0, dailyDoubleCount: 0,
+        triedKeys: [], trialUnlockProgress: {}, lastShownAt: {}, claimedRequestIds: [],
       };
       this.hasActivity = false;
       return;
@@ -98,6 +129,7 @@ export class AdRewardSystem {
     this.state = {
       ...clean,
       triedKeys: [...clean.triedKeys],
+      trialUnlockProgress: { ...(clean.trialUnlockProgress ?? {}) },
       lastShownAt: { ...clean.lastShownAt },
       claimedRequestIds: [...clean.claimedRequestIds],
     };
@@ -111,6 +143,7 @@ export class AdRewardSystem {
     return {
       ...this.state,
       triedKeys: [...this.state.triedKeys],
+      trialUnlockProgress: { ...(this.state.trialUnlockProgress ?? {}) },
       lastShownAt: { ...this.state.lastShownAt },
       claimedRequestIds: [...this.state.claimedRequestIds],
     };
@@ -123,6 +156,8 @@ export class AdRewardSystem {
     this.state.recipeTrialCount = 0;
     this.state.orderBonusCount = 0;
     this.state.gachaTopupCount = 0;
+    this.state.gachaFreeCount = 0;
+    this.state.dailyDoubleCount = 0;
     this.state.triedKeys = [];
     this.claimedOrderIds.clear();
     return today;
@@ -130,17 +165,25 @@ export class AdRewardSystem {
 
   private countFor(placement: AdPlacement): number {
     this.rollover();
-    if (placement === 'recipe_trial') return this.state.recipeTrialCount;
-    if (placement === 'order_bonus') return this.state.orderBonusCount;
-    return this.state.gachaTopupCount;
+    switch (placement) {
+      case 'recipe_trial': return this.state.recipeTrialCount;
+      case 'order_bonus': return this.state.orderBonusCount;
+      case 'gacha_free': return this.state.gachaFreeCount ?? 0;
+      case 'daily_double': return this.state.dailyDoubleCount ?? 0;
+      default: return this.state.gachaTopupCount;
+    }
   }
 
   getRemaining(placement: AdPlacement): number {
     return Math.max(0, AD_DAILY_LIMITS[placement] - this.countFor(placement));
   }
 
+  getTrialProgress(itemKey: UnlockKey): number {
+    return this.state.trialUnlockProgress?.[itemKey] ?? 0;
+  }
+
   getCooldownSec(placement: AdPlacement): number {
-    if (placement !== 'order_bonus') return 0;
+    if (placement !== 'order_bonus' || AD_ORDER_BONUS_COOLDOWN_MS <= 0) return 0;
     const last = this.state.lastShownAt.order_bonus ?? 0;
     if (!last) return 0;
     return Math.max(0, Math.ceil((last + AD_ORDER_BONUS_COOLDOWN_MS - this.now()) / 1000));
@@ -148,6 +191,8 @@ export class AdRewardSystem {
 
   canShow(placement: AdPlacement, ctx: AdEligibilityContext): boolean {
     if (this.getRemaining(placement) <= 0) return false;
+    if (placement === 'gacha_free') return true;
+    if (placement === 'daily_double') return Boolean(ctx.canClaimDaily);
     if (placement === 'gacha_topup') {
       const gap = BLIND_BOX_COST - ctx.coins;
       return gap > 0 && gap <= AD_GACHA_TOPUP_COINS;
@@ -158,15 +203,18 @@ export class AdRewardSystem {
     }
     if (!ctx.itemKey || ctx.itemUnlocked) return false;
     const [category] = ctx.itemKey.split(':') as [UnlockCategory];
-    if (category !== 'toy' && category !== 'palette' && category !== 'addin') return false;
-    return !this.state.triedKeys.includes(ctx.itemKey);
+    return category === 'toy' || category === 'palette' || category === 'addin';
   }
 
   hasClaimed(requestId: string): boolean {
     return this.state.claimedRequestIds.includes(requestId);
   }
 
-  claim(requestId: string, placement: AdPlacement, ctx: AdEligibilityContext): { ok: boolean; coins: number } {
+  claim(requestId: string, placement: AdPlacement, ctx: AdEligibilityContext): {
+    ok: boolean;
+    coins: number;
+    unlockedItemKey?: UnlockKey;
+  } {
     if (!requestId || this.hasClaimed(requestId) || !this.canShow(placement, ctx)) {
       return { ok: false, coins: 0 };
     }
@@ -178,19 +226,35 @@ export class AdRewardSystem {
     }
     this.state.lastShownAt[placement] = this.now();
     let coins = 0;
+    let unlockedItemKey: UnlockKey | undefined;
     if (placement === 'recipe_trial') {
       this.state.recipeTrialCount++;
-      if (ctx.itemKey && !this.state.triedKeys.includes(ctx.itemKey)) this.state.triedKeys.push(ctx.itemKey);
+      if (ctx.itemKey) {
+        if (!this.state.triedKeys.includes(ctx.itemKey)) this.state.triedKeys.push(ctx.itemKey);
+        const progress = this.state.trialUnlockProgress ?? (this.state.trialUnlockProgress = {});
+        const needed = getRequiredUnlockViews(ctx.itemKey);
+        const next = (progress[ctx.itemKey] ?? 0) + 1;
+        if (next >= needed) {
+          delete progress[ctx.itemKey];
+          unlockedItemKey = ctx.itemKey;
+        } else {
+          progress[ctx.itemKey] = next;
+        }
+      }
     } else if (placement === 'order_bonus') {
       this.state.orderBonusCount++;
       if (ctx.orderId) this.claimedOrderIds.add(ctx.orderId);
       coins = AD_ORDER_BONUS_COINS;
+    } else if (placement === 'gacha_free') {
+      this.state.gachaFreeCount = (this.state.gachaFreeCount ?? 0) + 1;
+    } else if (placement === 'daily_double') {
+      this.state.dailyDoubleCount = (this.state.dailyDoubleCount ?? 0) + 1;
     } else {
       this.state.gachaTopupCount++;
       coins = AD_GACHA_TOPUP_COINS;
     }
     this.bus.emit('ad:reward_claimed', { placement, requestId, coins, itemKey: ctx.itemKey });
-    return { ok: true, coins };
+    return { ok: true, coins, unlockedItemKey };
   }
 
   startTrial(itemKey: UnlockKey, current: DiyRecipe, returnRecipe: SavedRecipe): DiyRecipe | null {
@@ -204,7 +268,7 @@ export class AdRewardSystem {
   }
 
   stepTrial(dt: number): SavedRecipe | null {
-    if (!this.trial) return null;
+    if (!this.trial || this.trial.remainingSec <= 0) return null;
     this.trial.remainingSec = Math.max(0, this.trial.remainingSec - dt);
     if (this.trial.remainingSec > 0) return null;
     const restore = this.trial.returnRecipe;

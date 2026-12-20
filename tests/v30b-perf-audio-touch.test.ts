@@ -242,5 +242,18 @@ it('locks sculpt versus orbit and swaps a pinch helper for the second physical f
   r.sampleInput(dt);
   expect(canvas.hasPointerCapture(73)).toBe(false);
   expect(ids()).toEqual([]);
+
+  // Native multi-finger knead (2 & 3 physical fingers squeeze inward without needing a separate pinch tool)
+  g.setTool('knead');
+  send('pointerdown', 11, 150);
+  send('pointerdown', 12, 240);
+  send('pointerdown', 13, 195);
+  r.sampleInput(dt);
+  expect(ids()).toEqual([11, 12, 13]);
+  const f11 = g.getActiveFingers().find(f => f.id === 11)!;
+  const f12 = g.getActiveFingers().find(f => f.id === 12)!;
+  expect(f11.pushDir.x).toBeGreaterThan(0.25);
+  expect(f12.pushDir.x).toBeLessThan(-0.25);
+  r.cancelInput();
   r.dispose();
 });

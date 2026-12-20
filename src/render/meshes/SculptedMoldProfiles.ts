@@ -128,21 +128,22 @@ function macaron(s: Sample, row: number, a: number) {
   s.y = .5 + .5 * h * Math.sign(row);
 }
 
-export function macaronMesh(samples: Sample[]) {
+export function macaronMesh(samples: Sample[], mobile = false) {
   // One shared vertex at either pole and modular indexing around each ring.
+  const segs = mobile ? 72 : slices;
   const indices: number[] = [];
   for (let row = -halfRows; row <= halfRows; row++) {
     const pole = abs(row) === halfRows, start = samples.length;
-    for (let i = 0; i < (pole ? 1 : slices); i++) {
+    for (let i = 0; i < (pole ? 1 : segs); i++) {
       const sample = new Sample();
-      macaron(sample, row, i * 2 * PI / slices);
+      macaron(sample, row, i * 2 * PI / segs);
       samples.push(sample);
     }
     if (row === -halfRows) continue;
     const first = row === 1 - halfRows;
-    for (let i = 0; i < slices; i++) {
-      const next = (i + 1) % slices;
-      const a = start - slices + i, b = start - slices + next;
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      const a = start - segs + i, b = start - segs + next;
       if (!first) indices.push(a, pole ? start : start + i, b);
       if (!pole) indices.push(first ? 0 : b, start + i, start + next);
     }

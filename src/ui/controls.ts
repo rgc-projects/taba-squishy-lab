@@ -3,7 +3,7 @@ import type { GameEngine } from '../core/GameEngine';
 import type { ToyDefinition, UnlockCategory } from '../core/types';
 
 export const tools = [
-  ['knead', '👆 揉捏'], ['pinch', '🤏 双指捏'], ['stretch', '🧲 拉扯'],
+  ['knead', '👆 揉捏'], ['stretch', '🧲 拉扯'],
   ['spoon', '🥄 甜品勺'], ['stamp', '🐾 压印章'], ['orbit', '🔄 环视'],
 ] as const;
 
