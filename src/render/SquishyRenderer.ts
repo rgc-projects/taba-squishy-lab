@@ -200,7 +200,7 @@ export class SquishyRenderer {
     if (!this.glaze) {
       this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
         this.engine.getCurrentToy().bounds.y + .03, style);
-      this.glaze.setQuality(this.engine.settings.highQuality && !this.mobile);
+      this.glaze.setQuality(this.engine.settings.highQuality);
       this.scene.add(this.glaze.group);
     } else {
       this.glaze?.setStyle(style);
@@ -249,7 +249,7 @@ export class SquishyRenderer {
     if (high !== this.highQuality) {
       this.highQuality = high;
       this.stage.setQuality(high);
-      this.glaze?.setQuality(high && !this.mobile);
+      this.glaze?.setQuality(high);
       if (this.toy) this.applySurface();
       else this.pool.refreshAppearance();
     }
