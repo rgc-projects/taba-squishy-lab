@@ -27,21 +27,21 @@ it('keeps a quick knock intact and separates casual and firm holds', () => {
   expect(gesture('press', 1, 5)).toEqual({ tap: [0], crack: [], buckle: [], shatter: [] });
   for (const pressure of [.77, .86, .9, 1]) {
     const { crack, buckle, shatter } = gesture('press', pressure);
-    expect(crack[0]).toBeGreaterThanOrEqual(.15);
-    expect(crack[0]).toBeLessThanOrEqual(.24);
-    expect(buckle[0]).toBeGreaterThanOrEqual(.32);
-    expect(buckle[0]).toBeLessThanOrEqual(.46);
-    expect(shatter[0]).toBeGreaterThanOrEqual(.44);
-    expect(shatter[0]).toBeLessThanOrEqual(.58);
+    expect(crack[0]).toBeGreaterThanOrEqual(.16);
+    expect(crack[0]).toBeLessThanOrEqual(.30);
+    expect(buckle[0]).toBeGreaterThanOrEqual(.40);
+    expect(buckle[0]).toBeLessThanOrEqual(.60);
+    expect(shatter[0]).toBeGreaterThanOrEqual(.65);
+    expect(shatter[0]).toBeLessThanOrEqual(.92);
   }
 });
 it('allows brisk rubbing and opposing fingers to work plates loose', () => {
   const rub = gesture('rub'), pinch = gesture('pinch');
-  expect(rub.shatter[0]).toBeGreaterThanOrEqual(.30);
+  expect(rub.shatter[0]).toBeGreaterThanOrEqual(.45);
   expect(rub.shatter[0]).toBeLessThan(gesture('press').shatter[0]);
-  expect(pinch.shatter[0]).toBeGreaterThan(.24);
-  expect(pinch.shatter[0]).toBeLessThan(.40);
-  expect(pinch.shatter[1] - pinch.shatter[0]).toBeCloseTo(6 / 60, 5);
+  expect(pinch.shatter[0]).toBeGreaterThan(.40);
+  expect(pinch.shatter[0]).toBeLessThan(.68);
+  expect(pinch.shatter[1] - pinch.shatter[0]).toBeGreaterThanOrEqual(.20 - 1e-5);
 });
 function trail(toy: ToyId) {
   const game = new GameEngine({ sandboxMode: true });

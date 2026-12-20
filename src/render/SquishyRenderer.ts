@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { SHELL_BY_ID } from '../core/data/toys';
+import { shellCenterY } from '../core/systems/ShellSystem';
 import type { GameEngine } from '../core/GameEngine';
 import { InteractionController } from './InteractionController';
 import { isMobileDevice } from '../platform/BrowserCompat';
@@ -199,7 +200,7 @@ export class SquishyRenderer {
     const style = SHELL_BY_ID[this.engine.recipe.shellStyle];
     if (!this.glaze) {
       this.glaze = new CrispyGlazeLayer(this.data ?? this.pool.sheet, this.engine.shell,
-        this.engine.getCurrentToy().bounds.y + .03, style);
+        shellCenterY(this.engine.getCurrentToy().bounds.y), style);
       this.glaze.setQuality(this.engine.settings.highQuality);
       this.scene.add(this.glaze.group);
     } else {

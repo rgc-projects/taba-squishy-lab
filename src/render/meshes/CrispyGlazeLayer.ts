@@ -27,7 +27,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
   }));
   const sources: number[] = [], rest: number[] = [], layer: number[] = [], faults: number[] = [];
   const vertices = new Map<number, number>(), edges = new Map<number, number>();
-  const lips: { a: number; b: number; mask: number; weight: number }[] = [];
+  const lips: { a: number; b: number; idA: number; idB: number; weight: number }[] = [];
   const point = new T.Vector3(), center = new T.Vector3(0, centerY, 0), dir = new T.Vector3();
   let heightMax = 0;
 
@@ -92,7 +92,7 @@ function buildPlates({ restPositions, indices, vertexCount }: Coatable, centerY:
     // Each ordinary seam point has two outgoing half-edges. Relax those teeth
     // toward their chord only when exposed; leave three-way junctions pinned.
     const lip = lips[a];
-    if (!lip) lips[a] = { a: 3 * b, b: -1, mask: (1 << id) | (1 << neighbor), weight: .265 + .06 * Math.sin(73 * a) };
+    if (!lip) lips[a] = { a: 3 * b, b: -1, idA: id, idB: neighbor, weight: .265 + .06 * Math.sin(73 * a) };
     else if (lip.b === -1) lip.b = 3 * b;
     else lip.weight = 0;
     rest[4 * vertex(a, id) + 3] = rest[4 * vertex(b, id) + 3] = 0;
@@ -162,6 +162,8 @@ export class CrispyGlazeLayer {
     uSink: { value: new Float32Array(PLATE_DIRS.length) },
     uStress: { value: new Float32Array(PLATE_DIRS.length) },
     uPeel: { value: new Float32Array(PLATE_DIRS.length) },
+    // Packed (stress, sink, peel) into a single vec3[] uniform so 56 plates use only 56 vertex uniform slots.
+    uPlateState: { value: Array.from({ length: PLATE_DIRS.length }, () => new T.Vector3()) },
     uImpacts: { value: Array.from({ length: MAX_IMPACTS }, () => new T.Vector4(0, 0, 0, 0)) },
     uImpactPoint: { value: new T.Vector3() }, uImpactGlow: { value: 0 }, uCrackWidth: { value: 1 },
   };
@@ -171,9 +173,8 @@ export class CrispyGlazeLayer {
   private readonly crumbs: ReturnType<typeof instances>;
   private readonly tint = new T.Color();
   private readonly tmp = new T.Object3D();
-  private mask = -1;
-  private buckledMask = -1;
-  private peelingMask = -1;
+  private readonly plateState = new Uint8Array(PLATE_DIRS.length);
+  private stateReady = false;
   private style?: ShellStyleDef;
   private coatTime = 1;
   private sinkDepth = -1;
@@ -242,32 +243,36 @@ export class CrispyGlazeLayer {
     u.uCrackWidth.value = this.system.tuning.crackWidth;
     let moved = this.sinkDepth !== this.system.tuning.sinkDepth;
     this.sinkDepth = this.system.tuning.sinkDepth;
-    let mask = 0, buckled = 0, peeling = 0;
+    let topologyChanged = !this.stateReady;
     for (const p of this.system.plates) {
-      if (p.peel >= 1) mask |= 1 << p.id;
-      else if (p.peel > 0) peeling |= 1 << p.id;
-      if (p.stage === 'buckled') buckled |= 1 << p.id;
-      u.uStress.value[p.id] = p.cracked ? 1 : Math.min(.68, .68 * p.stress / this.system.tuning.crackThreshold);
+      const next = (p.peel >= 1 ? 1 : p.peel > 0 ? 2 : 0) | (p.stage === 'buckled' ? 4 : 0);
+      if (this.plateState[p.id] !== next) {
+        this.plateState[p.id] = next;
+        topologyChanged = true;
+      }
+      const stress = p.cracked ? 1 : Math.min(.68, .68 * p.stress / this.system.tuning.crackThreshold);
+      u.uStress.value[p.id] = stress;
       moved ||= u.uSink.value[p.id] !== Math.fround(p.sink) || u.uPeel.value[p.id] !== Math.fround(p.peel);
       u.uSink.value[p.id] = p.sink;
       u.uPeel.value[p.id] = p.peel;
+      u.uPlateState.value[p.id].set(stress, p.sink, p.peel);
     }
-    if (mask === this.mask && buckled === this.buckledMask && peeling === this.peelingMask) return moved;
-    this.peelingMask = peeling;
-    this.buckledMask = buckled;
-    this.mask = mask;
+    if (!topologyChanged) return moved;
+    this.stateReady = true;
     const { plates, geometry } = this.surface;
     const index = geometry.index!;
     let count = 0;
     for (let id = 0; id < plates.length; id++) {
-      if (mask & (1 << id)) continue;
+      const cur = this.plateState[id];
+      if (cur & 1) continue;
       const { faces, walls } = plates[id];
       index.array.set(faces, count);
       count += faces.length;
       for (const [neighbor, wall] of walls) {
-        const exposed = (mask & (1 << neighbor)) || (peeling & ((1 << id) | (1 << neighbor)));
-        if (!exposed && !(buckled & (1 << neighbor))) continue;
-        if (!exposed && (buckled & (1 << id)) && id > neighbor) continue;
+        const nbr = this.plateState[neighbor];
+        const exposed = Boolean((nbr & 1) || ((cur | nbr) & 2));
+        if (!exposed && !(nbr & 4)) continue;
+        if (!exposed && (cur & 4) && id > neighbor) continue;
         const edge = exposed ? wall.cut : wall.seam;
         index.array.set(edge, count);
         count += edge.length;
@@ -313,7 +318,7 @@ export class CrispyGlazeLayer {
         }
         let x = p[k], y = p[k+1], z = p[k+2];
         const lip = lips[sources[i]];
-        if (lip && lip.b >= 0 && (lip.mask & (this.mask | this.peelingMask))) {
+        if (lip && lip.b >= 0 && ((this.plateState[lip.idA] | this.plateState[lip.idB]) & 3)) {
           const { a, b, weight } = lip;
           x += (p[a] + p[b] - 2 * x) * weight;
           y += (p[a+1] + p[b+1] - 2 * y) * weight;

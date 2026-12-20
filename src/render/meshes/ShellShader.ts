@@ -16,16 +16,16 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
       attribute vec4 aRest;
       attribute vec3 aLayer;
       attribute vec2 aFault;
-      uniform float uStress[${PLATE_DIRS.length}];
-      uniform float uSink[${PLATE_DIRS.length}];
-      uniform float uPeel[${PLATE_DIRS.length}];
+      uniform vec3 uPlateState[${PLATE_DIRS.length}];
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       vRest = aRest;
       int plateId = int(aLayer.x);
       int neighbor = int(aFault.y);
-      vFault = vec3(aFault.x, uStress[neighbor] * (1. - uPeel[neighbor]), uSink[neighbor]);
-      vPlate = vec4(uStress[plateId], aLayer.z, uSink[plateId], uPeel[plateId]);
+      vec3 cur = uPlateState[plateId];
+      vec3 nbr = uPlateState[neighbor];
+      vFault = vec3(aFault.x, nbr.x * (1. - nbr.z), nbr.y);
+      vPlate = vec4(cur.x, aLayer.z, cur.y, cur.z);
       vLip = aLayer.y * (1. - .68 * vPlate.z * (1. - vPlate.w));
     `);
     shader.fragmentShader = varyings + `
@@ -153,6 +153,25 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
         }
         return web;
       }
+      // Sub-shard Voronoi breakup used ONLY on the actively peeling plate (vPlate.w > 0.08)
+      // so it visibly shatters into 5-7 small irregular pieces instead of vanishing as one solid chunk.
+      vec2 peelSubShard(vec3 p) {
+        vec2 q = (p.xz + p.y * vec2(.62, -.48)) * 4.4;
+        vec2 cell = floor(q), f = fract(q);
+        float d1 = 8., d2 = 8.;
+        vec2 bestId = cell;
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          vec2 off = vec2(float(i), float(j));
+          vec2 id = cell + off;
+          vec2 rnd = vec2(shellHash2(id), shellHash2(id + vec2(17.3, 9.1)));
+          vec2 d = off + .16 + .68 * rnd - f;
+          float r = dot(d, d);
+          if (r < d1) { d2 = d1; d1 = r; bestId = id; }
+          else if (r < d2) { d2 = r; }
+        }
+        return vec2(sqrt(d2) - sqrt(d1), shellHash2(bestId + vec2(3.7, 11.4)));
+      }
+
       float shellFlecks(vec3 p) {
         vec3 cell = fract(floor(p) * vec3(.1031, .11369, .13787));
         cell += dot(cell, cell.yzx + 19.19);
@@ -245,6 +264,15 @@ export function coatingMaterial(uniforms: Record<string, T.IUniform>) {
           float seam = max(line * (1. - .94 * max(sink, vFault.z)), web * (1. - .52 * ao));
           outgoingLight = mix(outgoingLight, fracture, seam);
           diffuseColor.a = mix(diffuseColor.a, 1., max(max(seam, shadow), max(ao, rim)));
+        }
+        if (vPlate.w > .08) {
+          vec2 sub = peelSubShard(vRest.xyz);
+          float crumble = smoothstep(.18, .96, vPlate.w);
+          if (sub.y < crumble) discard;
+          float splitEdge = 1. - smoothstep(.02, .11, sub.x);
+          float nextSplit = smoothstep(crumble - .04, crumble + .18, sub.y);
+          float glow = splitEdge * (1. - nextSplit * .65) * smoothstep(.08, .28, vPlate.w);
+          outgoingLight = mix(outgoingLight, mix(uCrackColor, uCreviceColor, .25), glow * .85);
         }
         if (uCoatProgress < .999) {
           float drip = .055 * sin(vRest.x * 11. + vRest.z * 3.) + .042 * cos(vRest.z * 9.5 - vRest.x * 4.);

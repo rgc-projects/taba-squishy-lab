@@ -78,7 +78,7 @@ it('exposes the filling at a hole without knocking or loading its neighboring pl
   const taps: boolean[] = [];
   g.bus.on('squish:impulse', e => taps.push(!!e.shellContact));
   g.beginFingerContact(1, point(0, 2), down);
-  tick(g, 36);
+  tick(g, 68);
   g.endFingerContact(1);
   expect(g.shell.plates[0].shattered).toBe(true);
   const stress = () => g.shell.plates.map(p => p.stress);
@@ -90,7 +90,7 @@ it('exposes the filling at a hole without knocking or loading its neighboring pl
   expect(g.shell.localRigidity(point(0, 2))).toBe(0);
   // Rubbing across the jagged rim crumbles neighboring plates outward.
   g.moveFingerContact(1, point(.22, 2), down, point(2.2, 0));
-  tick(g, 24);
+  tick(g, 56);
   expect(g.shell.getShatteredCount()).toBeGreaterThan(1);
   g.endFingerContact(1);
 });
@@ -101,7 +101,7 @@ it('makes a freshly frozen shell stiffer and slower to break, reset by recoating
     g.beginFingerContact(1, point(0, 2), down);
     tick(g, 10);
     const depth = g.telemetry.peakCompression;
-    tick(g, 22);
+    tick(g, 58);
     g.clearAllFingers();
     return depth;
   };

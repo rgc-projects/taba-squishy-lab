@@ -240,10 +240,10 @@ describe('Tool routing', () => {
     expect(hits).toEqual([{ pos: point(), intensity: .8, onShell: true, onSlime: false, audioProfile: 'crispy' }]);
     expect(taps).toHaveLength(1);
     expect(taps[0].intensity).toBeCloseTo(1.35 * .8);
-    expect(shell.plates[0].stress).toBeCloseTo(.11 * .8 * 1.35);
+    expect(shell.plates[0].stress).toBeCloseTo(.13 * .8 * 1.35 * .88);
     expect(game.sculpt.pos).toEqual(game.sculpt.rest);
     game.endFingerContact(1);
-    for (let i = 0; i < 6 && !shell.plates[0].shattered; i++) {
+    for (let i = 0; i < 8 && !shell.plates[0].shattered; i++) {
       game.beginFingerContact(1, point(), down, 'knead', .8);
       game.endFingerContact(1);
     }

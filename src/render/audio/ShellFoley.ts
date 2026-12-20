@@ -28,6 +28,7 @@ const tuning = {
 
 export class ShellFoley {
   private nextImpact = 0;
+  private nextCrack = 0;
   private nextShatter = 0;
   private quietUntil = 0;
   private detail = 0;
@@ -50,7 +51,7 @@ export class ShellFoley {
 
   reset() {
     this.detail++;
-    this.nextImpact = this.nextShatter = this.quietUntil = 0;
+    this.nextImpact = this.nextCrack = this.nextShatter = this.quietUntil = 0;
   }
 
   busy(now: number) { return now < this.quietUntil; }
@@ -72,12 +73,13 @@ export class ShellFoley {
 
   crack({ pos, intensity, audioKind }: Impact) {
     const out = this.output();
-    // Neighboring hairlines must not replace the heavy pulse of a shatter.
-    if (out && out.now < this.nextImpact) return;
+    // Neighboring hairlines must not replace the heavy pulse of a buckle or shatter,
+    // and rapid hairline cracks throttle only other cracks rather than swallowing a buckle.
+    if (out && out.now < Math.max(this.nextImpact, this.nextCrack)) return;
     this.platform.vibrate('crack');
     if (!out) return;
     const { now, player, body } = out;
-    this.nextImpact = now + .038;
+    this.nextCrack = now + .038;
     this.quietUntil = now + .095;
     const shell = shells[audioKind];
     const gain = audioKind === 'choco' ? .24 + .28 * intensity : .22 + .26 * intensity;
@@ -98,7 +100,7 @@ export class ShellFoley {
     const layered = this.profile === 'v32_binaural' && audioKind !== 'choco';
     const primary = layered ? playback(.90, audioKind === 'icing' ? 2400 : 3200) : tuning[audioKind].buckle;
     const gain = layered ? .40 : .46;
-    const played = player.play(shell.buckle, now, pos.x, gain, primary);
+    const played = player.play(shell.buckle, now, pos.x, gain, { ...primary, priority: true });
     if (!played) body.excite(now, pos.x, shell.bands, 8, gain);
     if (audioKind === 'choco') {
       player.play(shell.crack, now + .042, pos.x - .12, .13, { ...tuning.choco.secondary, accent: true });

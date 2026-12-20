@@ -6,13 +6,14 @@ import type { FingerContact, ShellAudioKind, ShellPlateState, ShellShardState, S
 import { createShard, integrateShards, launchShard } from './ShellShards';
 
 export const DEFAULT_SHELL_TUNING: Readonly<ShellTuning> = Object.freeze({
-  crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1, shatterCooldown: .09,
+  crackThreshold: .34, buckleThreshold: .72, shatterThreshold: 1, shatterCooldown: .20,
   sinkDepth: .030, shardBounce: .34, crackWidth: 1,
 });
 
 // Preserve the initial knock and carry fractional overshoot across the
-// calibrated load curve. Live thresholds are compared in stress units only.
-const loadCurve = [.07, .42, .76, 1];
+// calibrated 4-beat ASMR load curve: fast initial crack (~250ms), savory
+// sunken buckle beat (~300ms), then decisive pop shatter (~900ms).
+const loadCurve = [.07, .34, .66, 1];
 const stressCurve = [.07, DEFAULT_SHELL_TUNING.crackThreshold, DEFAULT_SHELL_TUNING.buckleThreshold, 1];
 function remap(value: number, from: number[], to: number[]) {
   if (value <= from[0]) return value;
@@ -26,13 +27,19 @@ function pressureGain(stress: number, load: number) {
   return remap(energy, loadCurve, stressCurve) - stress;
 }
 
-// Spherical Voronoi sites on the exposed cap. The closest plate maximizes
-// the dot product with the normalized center-to-contact vector.
+// Spherical Voronoi sites on the exposed dome (28 clean plates).
+// Paired with a low base-anchored dome origin (shellCenterY) so the entire visible
+// toy — from bottom dish rim and toe sides up to the crown — maps evenly without
+// stretched lower aprons.
 export const PLATE_DIRS: readonly Vec3[] = Array.from({ length: 28 }, (_, i) => {
   const y = 1 - .94 * i / 27;
   const radius = Math.sqrt(1 - y * y), angle = i * 2.39996323;
   return { x: radius * Math.cos(angle), y, z: radius * Math.sin(angle) };
 });
+
+export function shellCenterY(boundsY: number): number {
+  return Math.min(.22, Math.max(.06, boundsY * .24));
+}
 
 export const MAX_IMPACTS = 4;
 const PEEL_SECONDS = .22;
@@ -100,9 +107,9 @@ export class ShellSystem {
         tiltZ: Math.sin(i * 2.39996323 + .64),
       });
     }
-    // Six flakes and one buckle chip per plate. Fine debris never evicts a flake.
+    // Six flakes and one buckle chip per plate, plus generous fine sub-chips during disintegration.
     for (let i = 0; i < PLATE_DIRS.length * 7; i++) this.shards.push(createShard(this.color));
-    for (let i = 0; i < PLATE_DIRS.length * 4; i++) this.crumbs.push(createShard(this.color));
+    for (let i = 0; i < PLATE_DIRS.length * 10; i++) this.crumbs.push(createShard(this.color));
   }
 
   setTuning(patch: Partial<ShellTuning>) {
@@ -222,7 +229,7 @@ export class ShellSystem {
   }
 
   private center() {
-    return { x: 0, y: this.bounds.y + .03, z: 0 };
+    return { x: 0, y: shellCenterY(this.bounds.y), z: 0 };
   }
 
   tapSurface(pos: Vec3, pressure: number, bus: EventBus) {
@@ -271,9 +278,15 @@ export class ShellSystem {
     if (plate && !plate.shattered) this.tapPlate(plate, contactPos, intensity, bus);
   }
 
+  private materialFactor(): number {
+    const flavor = this.audioKind === 'icing' ? 1.12 : this.audioKind === 'sugar' ? .88 : 1;
+    return flavor * (this.frozen ? .68 : 1);
+  }
+
   private tapPlate(plate: ShellPlateState, contactPos: Vec3, intensity: number, bus?: EventBus): void {
+    const scale = this.materialFactor();
     if (!plate.cracked) {
-      const gain = .11 * intensity;
+      const gain = .13 * intensity * scale;
       if (plate.stress + gain >= this.tuning.crackThreshold) {
         this.loadPlate(plate, gain, contactPos, intensity, bus);
         return;
@@ -285,7 +298,7 @@ export class ShellSystem {
       this.etch(contactPos, .36 * intensity);
       const hit = this.contact(plate, contactPos, .36 * intensity);
       bus?.emit('shell:crack', hit);
-      this.loadPlate(plate, .18 * intensity, contactPos, intensity, bus);
+      this.loadPlate(plate, .16 * intensity * scale, contactPos, intensity, bus);
     }
   }
 
@@ -304,24 +317,25 @@ export class ShellSystem {
       if (align > first) { second = first; first = align; }
       else if (align > second) second = align;
     }
-    if (first < .36) return;
+    if (first < .48) return;
     this.impact(contactPos, compression * .65);
     const pressure = Math.min(1, compression / .74) * (.68 + .32 * compression);
-    const rubBoost = 1 + Math.min(.45, fingerSpeed * .25);
+    const rubBoost = 1 + Math.min(.32, fingerSpeed * .20);
+    const matScale = this.materialFactor();
     for (const plate of this.plates) {
       if (plate.shattered) continue;
       const align = dot(plate.dir, dir);
-      if (align < .36) continue;
-      // Normalize to the closest intact site so valleys and broken rims respond cleanly.
-      const focus = (align - .36) / Math.max(.001, first - .36);
-      const load = align === first ? 1 : align >= second ? .99 * Math.sqrt(focus) : .30 * focus ** 2;
-      const rate = plate.buckled ? 1.85 : plate.cracked ? 1.55 : 1.48;
-      const force = pressure * load * (1 + .7 * pinch);
+      if (align < .48) continue;
+      // Keep pressure localized to the plate directly under the fingertip.
+      const focus = (align - .48) / Math.max(.001, first - .48);
+      const load = align === first ? 1 : align >= second ? .68 * Math.sqrt(focus) : .15 * focus ** 2;
+      const rate = plate.buckled ? 1.08 : plate.cracked ? 1.12 : 1.22;
+      const force = pressure * load * (1 + .54 * pinch);
       // Coincident fingers share a pad. Only the strongest force at this
       // site counts per tick, so five touches can't pulverize it on a tap.
       const previous = frameLoad?.[plate.id] ?? 0;
       if (force <= previous) continue;
-      const gain = (force - previous) * 1.18 * dt * rate * rubBoost * (this.frozen ? .86 : 1);
+      const gain = (force - previous) * 1.18 * dt * rate * rubBoost * matScale;
       if (frameLoad) frameLoad[plate.id] = force;
       this.loadPlate(plate, pressureGain(plate.stress, gain), contactPos, compression, bus);
     }
@@ -363,7 +377,7 @@ export class ShellSystem {
     for (const { id } of neighbors[plate.id]) {
       const next = this.plates[id];
       if (next.shattered) continue;
-      const impulse = fromShatter ? (next.cracked ? .22 : .16) : (next.cracked ? .10 : .14);
+      const impulse = fromShatter ? (next.cracked ? .10 : .07) : (next.cracked ? .06 : .08);
       const cap = next.cracked
         ? (fromShatter ? this.tuning.shatterThreshold : this.tuning.buckleThreshold - .01)
         : (fromShatter ? this.tuning.buckleThreshold - .01 : this.tuning.crackThreshold);
@@ -439,8 +453,15 @@ export class ShellSystem {
     this.impactStrength *= Math.exp(-4 * dt);
     for (const plate of this.plates) {
       if (plate.peel > 0 && plate.peel < 1) {
+        const prev = plate.peel;
         const next = plate.peel + .99 * dt / PEEL_SECONDS;
         plate.peel = next >= 1 - 1e-9 ? 1 : next;
+        // Release secondary sub-chips as the peeling plate visibly crumbles into small pieces.
+        if ((prev < .38 && plate.peel >= .38) || (prev < .72 && plate.peel >= .72)) {
+          const b = this.bounds, d = plate.dir;
+          const pos = { x: d.x * b.x * .92, y: Math.max(.18, this.center().y + d.y * b.y * 1.25), z: d.z * b.z * .92 };
+          for (let i = 0; i < 4; i++) launchShard(this.crumbs, this.rng, this.color, pos, d, i + (prev < .5 ? 2 : 6), true);
+        }
       }
     }
     const landing = integrateShards(this.shards, this.bounds, this.tuning.shardBounce, dt);

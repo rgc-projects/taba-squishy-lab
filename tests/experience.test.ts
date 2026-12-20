@@ -99,7 +99,7 @@ it('keeps craft, pop and shell effects bounded and clears them immediately on sw
     g.shell.shatterAll(point(0, 1), g.bus);
     fx.update(0, 0);
     expect(count()).toBe(96);
-    expect(g.shell.getActiveShardCount()).toBe(168);
+    expect(g.shell.getActiveShardCount()).toBe(g.shell.plates.length * 6);
   }
   for (let i = 0; i < 120; i++) fx.update(i / 60, 1 / 60);
   expect(count()).toBe(0);

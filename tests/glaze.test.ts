@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { SHELL_BY_ID, SHELL_STYLES, TOY_CATALOG } from '../src/core/data/toys';
+import { shellCenterY } from '../src/core/systems/ShellSystem';
 import { GameEngine } from '../src/core/GameEngine';
 import { CrispyGlazeLayer } from '../src/render/meshes/CrispyGlazeLayer';
 import { createSculptedToy } from '../src/render/meshes/SculptedToyFactory';
@@ -12,7 +13,7 @@ describe('CrispyGlazeLayer', () => {
     game.selectToy(toy.id);
     const data = createSculptedToy(toy);
     game.bindSculptMesh(data.restPositions, data.indices);
-    const center = { x: 0, y: toy.bounds.y + .03, z: 0 };
+    const center = { x: 0, y: shellCenterY(toy.bounds.y), z: 0 };
     const layer = new CrispyGlazeLayer(data, game.shell, center.y, SHELL_BY_ID[toy.defaultShellStyle]);
     const [surface, pieces] = layer.group.children;
     if (!(surface instanceof T.Mesh) || !(pieces instanceof T.InstancedMesh)) throw Error('Missing shell meshes');
@@ -56,7 +57,7 @@ describe('CrispyGlazeLayer', () => {
         return Math.abs(position.getX(i) - x) < 1e-6 && Math.abs(position.getY(i) - y) < 1e-6
           && Math.abs(position.getZ(i) - z) < 1e-6;
       })).toBe(true);
-      expect(sites.size).toBe(28);
+      expect(sites.size).toBe(game.shell.plates.length);
       expect(seams).toEqual(sites);
       expect(pieces.count).toBe(0);
       for (const mat of [surface.material, pieces.material]) {
@@ -81,13 +82,15 @@ describe('CrispyGlazeLayer', () => {
         layer.update(game.sculpt);
       };
       const plate = game.shell.plates[0];
-      press(16);
+      const f = style.audioKind === 'icing' ? 1.12 : style.audioKind === 'sugar' ? .88 : 1;
+      const frames = (n: number) => Math.ceil(n / f);
+      press(frames(16));
       expect(plate.stage).toBe('cracked');
       expect(u.uStress.value[0]).toBe(1);
       expect(top.every(i => Math.abs(depth(i) - style.thickness) < 1e-5)).toBe(true);
       expect(visibleIndices().some(isWall)).toBe(false);
       expect(pieces.count).toBe(0);
-      press(11);
+      press(frames(16));
       expect(plate.stage).toBe('buckled');
       expect(plate.sink).toBeGreaterThan(0);
       expect(u.uSink.value[0]).toBeCloseTo(plate.sink);
@@ -100,7 +103,7 @@ describe('CrispyGlazeLayer', () => {
         const tilt = T.MathUtils.clamp((x * plate.tiltX + z * plate.tiltZ) * .032, -.018, .018);
         return Math.abs(offsets[k] - style.thickness - (tilt - .03) * plate.sink) < 1e-5;
       })).toBe(true);
-      press(10);
+      press(frames(18));
       expect(plate.stage).toBe('shattered');
       expect(pieces.count).toBeGreaterThanOrEqual(7);
       expect(visibleIndices().some(isWall)).toBe(true);
@@ -111,7 +114,7 @@ describe('CrispyGlazeLayer', () => {
       layer.update(game.sculpt);
       expect(geometry.drawRange.count).toBe(0);
       expect(pieces.count).toBe(game.shell.getActiveShardCount());
-      expect(pieces.count).toBeGreaterThanOrEqual(28 * 6);
+      expect(pieces.count).toBeGreaterThanOrEqual(game.shell.plates.length * 6);
       const shard = game.shell.shards[0], full = scale();
       shard.life = shard.maxLife - .85;
       layer.update(game.sculpt);

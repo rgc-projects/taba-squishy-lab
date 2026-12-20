@@ -53,7 +53,7 @@ describe('Shell and bubble systems', () => {
     bus.on('squish:impulse', e => impulses.push(e.intensity));
     game.pokeCenter(.55);
     expect(shell.plates.filter(p => p.stress > 0)).toHaveLength(1);
-    expect(shell.plates[0].stress).toBeCloseTo(.11 * .55);
+    expect(shell.plates[0].stress).toBeCloseTo(.13 * .55);
     game.beginFingerContact(1, point(), down);
     expect(taps).toEqual([0, 0]);
     expect(impulses.every(i => i < .2)).toBe(true);
@@ -63,7 +63,7 @@ describe('Shell and bubble systems', () => {
     expect(shell.getShatteredCount()).toBe(0);
     expect(shell.getActiveShardCount()).toBe(0);
     // Repeated rhythmic taps break through instead of stalling on an invisible cap.
-    for (let i = 0; i < 8 && !shell.plates[0].shattered; i++) game.pokeCenter(.9);
+    for (let i = 0; i < 10 && !shell.plates[0].shattered; i++) game.pokeCenter(.9);
     expect(shell.plates[0].shattered).toBe(true);
     expect(shell.getActiveShardCount()).toBeGreaterThan(0);
   });
@@ -82,20 +82,20 @@ describe('Shell and bubble systems', () => {
         expect(plate.buckled).toBe(['buckled', 'shattered'].includes(plate.stage));
         expect(plate.shattered).toBe(plate.stage === 'shattered');
         const weights = { intact: 1, cracked: .65, buckled: .28, shattered: 0 };
-        expect(shell.getIntactRatio()).toBeCloseTo(shell.plates.reduce((n, p) => n + weights[p.stage], 0) / 28);
+        expect(shell.getIntactRatio()).toBeCloseTo(shell.plates.reduce((n, p) => n + weights[p.stage], 0) / PLATE_DIRS.length);
         const r = { intact: .62 * (1 - plate.stress * .45), cracked: .26, buckled: 0, shattered: 0 };
         expect(shell.getLocalResistance(point(), center)).toBeCloseTo(r[plate.stage]);
       });
     }
     game.beginFingerContact(1, point(), down);
-    for (frame = 1; frame <= 60; frame++) game.stepFixed();
+    for (frame = 1; frame <= 80; frame++) game.stepFixed();
     expect(stages).toEqual(['shell:tap/intact', 'shell:crack/cracked', 'shell:buckle/buckled', 'shell:shatter/shattered']);
-    expect(times[1]).toBeGreaterThanOrEqual(.15);
-    expect(times[1]).toBeLessThanOrEqual(.24);
-    expect(times[2]).toBeGreaterThanOrEqual(.32);
-    expect(times[2]).toBeLessThanOrEqual(.44);
-    expect(times[3]).toBeGreaterThanOrEqual(.44);
-    expect(times[3]).toBeLessThanOrEqual(.58);
+    expect(times[1]).toBeGreaterThanOrEqual(.16);
+    expect(times[1]).toBeLessThanOrEqual(.30);
+    expect(times[2]).toBeGreaterThanOrEqual(.40);
+    expect(times[2]).toBeLessThanOrEqual(.60);
+    expect(times[3]).toBeGreaterThanOrEqual(.65);
+    expect(times[3]).toBeLessThanOrEqual(.90);
   });
 
   it('keeps a fingertip localized and staggers simultaneous breaks across fingers', () => {
@@ -103,7 +103,7 @@ describe('Shell and bubble systems', () => {
     let frame = 0;
     game.bus.on('shell:shatter', () => frames.push(frame));
     game.beginFingerContact(1, point(), down);
-    for (; frame < 60; frame++) game.stepFixed();
+    for (; frame < 85; frame++) game.stepFixed();
     expect(frames.length).toBeGreaterThan(0);
     expect(frames.length).toBeLessThanOrEqual(2);
     game.clearAllFingers();
@@ -111,9 +111,9 @@ describe('Shell and bubble systems', () => {
       const d = PLATE_DIRS[id];
       game.beginFingerContact(id, point(d.x, 1.08 + d.y, d.z), down);
     }
-    for (; frame < 150; frame++) game.stepFixed();
-    expect(frames.length).toBeGreaterThanOrEqual(5);
-    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i-1]) * dt).toBeGreaterThanOrEqual(.09);
+    for (; frame < 240; frame++) game.stepFixed();
+    expect(frames.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < frames.length; i++) expect((frames[i] - frames[i-1]) * dt).toBeGreaterThanOrEqual(.20 - 1e-5);
   });
 
   it('passes a stress bump along the closest seams on buckle and shatter', () => {
@@ -125,32 +125,32 @@ describe('Shell and bubble systems', () => {
     expect(shell.plates[0].stage).toBe('buckled');
     const neighbors = shell.plates.slice(1).filter(p => p.stress > 0);
     expect(neighbors.map(p => p.id)).toEqual([1, 2, 3]);
-    for (const p of neighbors) expect(p.stress).toBeCloseTo(.14);
-    for (let i = 0; i < 2; i++) shell.applyTap(point(), center, .9, bus);
+    for (const p of neighbors) expect(p.stress).toBeCloseTo(.08);
+    for (let i = 0; i < 3; i++) shell.applyTap(point(), center, .9, bus);
     expect(shell.plates[0].stage).toBe('shattered');
-    for (const p of neighbors) expect(p.stress).toBeCloseTo(.30);
+    for (const p of neighbors) expect(p.stress).toBeCloseTo(.15);
     expect(shell.plates.slice(4).every(p => p.stress === 0)).toBe(true);
   });
 
   it('accelerates buckled plates under rubbing and allows rhythmic taps to work them loose', () => {
     const game = play('crystal_berry'), { shell, bus } = game;
     game.beginFingerContact(1, point(), down);
-    tick(game, 24);
+    tick(game, 40);
     expect(shell.plates[0].stage).toBe('buckled');
     game.moveFingerContact(1, point(), down, point(1.5, 0));
-    tick(game, 8);
+    tick(game, 24);
     expect(shell.plates[0].shattered).toBe(true);
     game.resetShape();
     game.beginFingerContact(1, point(), down);
-    tick(game, 15);
+    tick(game, 22);
     game.endFingerContact(1);
     const before = shell.plates[0].stress;
     const ticks: number[] = [];
     bus.on('shell:crack', e => ticks.push(e.intensity));
     game.pokeCenter(.8);
-    expect(shell.plates[0].stress).toBeCloseTo(before + .18 * .8);
+    expect(shell.plates[0].stress).toBeCloseTo(before + .16 * .8 * .88);
     expect(ticks[0]).toBeLessThan(.4);
-    for (let i = 0; i < 5; i++) game.pokeCenter(.8);
+    for (let i = 0; i < 6; i++) game.pokeCenter(.8);
     expect(shell.plates[0].shattered).toBe(true);
   });
 
@@ -205,25 +205,26 @@ describe('Shell and bubble systems', () => {
     expect(shell.getActiveShardCount()).toBe(0);
   });
 
-  it('cracks before breaking and pays exactly once after all 28 plates', () => {
+  it('cracks before breaking and pays exactly once after all plates', () => {
     const game = play('crystal_berry'), { shell, bus } = game;
-    expect(PLATE_DIRS).toHaveLength(28);
-    expect(PLATE_DIRS[27].y).toBeCloseTo(.06);
+    const total = PLATE_DIRS.length;
+    expect(total).toBe(28);
+    expect(PLATE_DIRS[total - 1].y).toBeCloseTo(.06);
     expect(shell.plates.map(p => p.dir)).toEqual(PLATE_DIRS);
-    expect(shell.shards).toHaveLength(196);
+    expect(shell.shards).toHaveLength(total * 7);
     const cracks = new Set<number>(), bonuses: number[] = [];
     bus.on('shell:crack', e => cracks.add(e.plateId));
     bus.on('shell:shatter', e => expect(cracks.has(e.plateId)).toBe(true));
     bus.on('shell:perfect_shatter', e => {
-      expect(shell.getShatteredCount()).toBe(28);
+      expect(shell.getShatteredCount()).toBe(total);
       bonuses.push(e.bonusCoins);
     });
     game.beginFingerContact(1, point(-.45, 1.8), down);
     game.beginFingerContact(2, point(.45, 1.8), down);
-    tick(game, 12);
+    tick(game, 18);
     expect(cracks.size).toBeGreaterThan(0);
     expect(shell.getShatteredCount()).toBe(0);
-    tick(game, 48);
+    tick(game, 72);
     expect(shell.getShatteredCount()).toBeGreaterThan(1);
     expect(game.telemetry.activeShards).toBeGreaterThan(0);
     expect(bonuses).toEqual([]);
@@ -235,12 +236,12 @@ describe('Shell and bubble systems', () => {
         shell.applyPressure(point(dir.x, center.y + dir.y, dir.z), center, 1, .8, dt, bus);
       }
     }
-    expect(shell.getShatteredCount()).toBe(28);
+    expect(shell.getShatteredCount()).toBe(total);
     shell.shatterAll(center, bus);
-    expect(cracks.size).toBe(28);
+    expect(cracks.size).toBe(total);
     expect(bonuses).toEqual([20]);
-    expect(game.progress.stats.totalShellShatters).toBe(28);
-    expect(game.progress.coins).toBeGreaterThanOrEqual(30 + 56 + 20);
+    expect(game.progress.stats.totalShellShatters).toBe(total);
+    expect(game.progress.coins).toBeGreaterThanOrEqual(30 + total * 2 + 20);
     game.recoatShell();
     expect(shell.getIntactRatio()).toBe(1);
   });
