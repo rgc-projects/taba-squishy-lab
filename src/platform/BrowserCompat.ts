@@ -26,14 +26,22 @@ export function isMobileDevice(): boolean {
 
 /**
  * Cancels prior scheduled automation while holding the current rendered value,
- * with a fallback for Safari builds lacking AudioParam.cancelAndHoldAtTime.
+ * with a safe fallback for Safari builds lacking or throwing on cancelAndHoldAtTime.
  */
 export function cancelAndHold(param: AudioParam, now: number): void {
   if (typeof param.cancelAndHoldAtTime === 'function') {
-    param.cancelAndHoldAtTime(now);
-  } else {
-    const held = param.value;
+    try {
+      param.cancelAndHoldAtTime(now);
+      return;
+    } catch {
+      // Fall through to cancelScheduledValues + anchor when WebKit rejects curve overlap.
+    }
+  }
+  const held = Number.isFinite(param.value) ? param.value : 0;
+  try {
     param.cancelScheduledValues(now);
     param.setValueAtTime(held, now);
+  } catch {
+    // Ignore stale/closed context automation errors.
   }
 }

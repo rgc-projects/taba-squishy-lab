@@ -141,4 +141,63 @@ describe('Safari & zero-visual-loss performance optimizations', () => {
     expect(studio.isThermallyIdle).toBe(false);
     studio.dispose();
   });
+
+  it('hardens iPad/iPhone WebKit audio: playback session, safe limiter/bandpass Q, static transient lanes, and interrupted recovery', async () => {
+    const audioSession = { type: 'ambient' };
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+      platform: 'MacIntel', maxTouchPoints: 5, audioSession,
+    });
+    const listeners = new Map<string, Set<() => void>>();
+    const { ctx, bus, audio } = setup();
+    Object.assign(ctx, {
+      addEventListener: (type: string, fn: () => void) => {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type)!.add(fn);
+      },
+      removeEventListener: (type: string, fn: () => void) => { listeners.get(type)?.delete(fn); },
+    });
+    await audio.unlock({ audioProfile: 'biscuit', shellEnabled: true, shellAudioKind: 'choco' });
+    // iOS / iPadOS playback session and safe WaveShaper oversample.
+    expect(audioSession.type).toBe('playback');
+    const limiter = ctx.createWaveShaper.mock.results[0].value;
+    expect(limiter.oversample).toBe('none');
+
+    // Fire 16 consecutive crispy shell impacts across all stages: all must play and reuse the 5 static panner lanes.
+    const hit = { pos, intensity: .9, styleId: 'dark_chocolate', audioKind: 'choco', plateId: 0 } as const;
+    for (let i = 0; i < 16; i++) {
+      ctx.currentTime = i * .22;
+      const stage = i % 4 === 0 ? 'shell:tap' : i % 4 === 1 ? 'shell:crack' : i % 4 === 2 ? 'shell:buckle' : 'shell:shatter';
+      if (stage === 'shell:shatter') {
+        bus.emit(stage, { ...hit, pos: { ...pos, x: (i % 5 - 2) * .7 }, normal: down, color: '#3b241d', shatteredCount: 1, totalPlates: 28 });
+      } else {
+        bus.emit(stage, { ...hit, pos: { ...pos, x: (i % 5 - 2) * .7 } });
+      }
+    }
+    expect(ctx.samples.length).toBeGreaterThanOrEqual(16);
+    // Static 5-lane stereo bus avoids per-hit StereoPannerNode allocation/teardown churn on WebKit.
+    expect(ctx.createStereoPanner).toHaveBeenCalledTimes(5);
+    // Every WebKit transient has >= 5ms lookahead so short shell envelopes are never clipped behind currentTime.
+    expect(ctx.samples[0].when).toBeGreaterThanOrEqual(.005);
+
+    // Bandpass filter (biscuit partial release) must use strictly positive linear Q (never negative -3).
+    ctx.currentTime = 5;
+    bus.emit('squish:release_wobble', { pos, audioProfile: 'biscuit', bagEnabled: false, shellIntact: 0,
+      stretchAmount: .5, wobbleEnergy: .2, partial: true });
+    const bandpass = ctx.filters.find(f => f.type === 'bandpass');
+    expect(bandpass).toBeDefined();
+    expect(bandpass!.Q.value).toBeGreaterThan(0);
+
+    // iOS / iPadOS 'interrupted' AudioContext state auto-resumes when visible and keeps playing shell hits.
+    ctx.state = 'interrupted';
+    for (const fn of listeners.get('statechange') ?? []) fn();
+    expect(ctx.resume).toHaveBeenCalled();
+    ctx.state = 'running';
+    // Defensive clock-rollback guard in ShellFoley never locks out future taps.
+    const beforeRollback = ctx.samples.length;
+    ctx.currentTime = .1;
+    bus.emit('shell:tap', hit);
+    expect(ctx.samples.length).toBe(beforeRollback + 1);
+    audio.dispose();
+  });
 });

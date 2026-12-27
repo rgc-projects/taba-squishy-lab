@@ -221,7 +221,14 @@ if (import.meta.env.DEV) {
   });
 }
 
-app.addEventListener('pointerdown', () => renderer.wakeFromIdle(), { capture: true, passive: true });
+app.addEventListener('pointerdown', () => {
+  renderer.wakeFromIdle();
+  // Guard against missed focus events on iOS/iPadOS after transient overlays/banners.
+  if (platformPaused && !document.hidden && !adActive) {
+    platformPaused = false;
+    syncLifecycle();
+  }
+}, { capture: true, passive: true });
 let lastTime = 0;
 let rafId: number | undefined;
 function frame(now: number) {

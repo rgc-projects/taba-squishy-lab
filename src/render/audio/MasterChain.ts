@@ -1,3 +1,5 @@
+import { isAppleWebKit } from '../../platform/BrowserCompat';
+
 export interface LevelMeter {
   sample(): { rms: number; peak: number; db: number };
   dispose(): void;
@@ -35,8 +37,10 @@ export class MasterChain {
     this.master.connect(ctx.destination);
     this.nodes.push(comp, this.master);
     // Keep the latency and peak ceiling constant across quality changes.
+    // On Apple WebKit (iOS/iPadOS), '2x' oversampling triggers WaveShaperDSPKernel
+    // dropouts under rapid mobile transients; keep the exact tanh curve at 'none'.
     const limiter = ctx.createWaveShaper();
-    limiter.oversample = '2x';
+    limiter.oversample = isAppleWebKit() ? 'none' : '2x';
     limiter.curve = Float32Array.from({ length: 4097 }, (_, i) => Math.tanh(i / 2048 - 1));
     comp.connect(limiter).connect(this.master);
     this.nodes.push(limiter);

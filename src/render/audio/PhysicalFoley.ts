@@ -23,7 +23,7 @@ export class PhysicalFoley {
     envelope: (gain: AudioParam, start: number) => void, tilt?: BiquadFilterNode) {
     const source = this.ctx.createBufferSource(), level = this.ctx.createGain();
     source.buffer = noiseFor(this.ctx);
-    const path = this.mixer.path(x);
+    const path = this.mixer.transient(x);
     if (tilt) source.connect(tilt).connect(level);
     else source.connect(level);
     for (const filter of filters) level.connect(filter).connect(path.input);

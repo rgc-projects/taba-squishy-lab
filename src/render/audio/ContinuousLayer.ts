@@ -87,15 +87,15 @@ class Bed {
       const prune = safari && now - this.lastPruneTime >= 1.2;
       if (prune) this.lastPruneTime = now;
       for (const source of this.decks) {
-        if (prune) source.playbackRate.cancelAndHoldAtTime?.(now);
+        if (prune) { try { source.playbackRate.cancelAndHoldAtTime?.(now); } catch { /* ignore */ } }
         source.playbackRate.setTargetAtTime(rate, now, .065);
       }
       const brightness = unit(activity * .84 + compression * .16 + 1.55 * pull + load);
-      if (prune) this.filter.frequency.cancelAndHoldAtTime?.(now);
+      if (prune) { try { this.filter.frequency.cancelAndHoldAtTime?.(now); } catch { /* ignore */ } }
       this.filter.frequency.setTargetAtTime(minHz + (maxHz - minHz) * brightness, now, .042);
       this.path.move(x);
       const target = gain * activity ** .62 * (.64 + .36 * compression);
-      if (prune) this.level.gain.cancelAndHoldAtTime?.(now);
+      if (prune) { try { this.level.gain.cancelAndHoldAtTime?.(now); } catch { /* ignore */ } }
       this.level.gain.setTargetAtTime(target, now, .042);
     }
     // Detect stalled simulation frames without interrupting the gain envelope.

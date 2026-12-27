@@ -1,4 +1,5 @@
-import { createGraph, resumeWithWatchdog } from './AudioGraph';
+import { isAppleWebKit } from '../../platform/BrowserCompat';
+import { configureAudioSession, createGraph, resumeWithWatchdog } from './AudioGraph';
 import { initialBanks, type AudioSelection } from './AudioTiers';
 import type { Bank } from './MaterialProfiles';
 
@@ -7,6 +8,7 @@ export class AudioSession {
   graph?: ReturnType<typeof createGraph>;
   private selection: AudioSelection = {};
   private resuming?: ReturnType<typeof resumeWithWatchdog>;
+  private unbindState?: () => void;
   private needsRebuild = false;
   private disposed = false;
   suspended = false;
@@ -18,6 +20,25 @@ export class AudioSession {
     if (this.disposed) return 'closed';
     if (this.needsRebuild) return 'stalled';
     return this.graph?.ctx.state ?? 'locked';
+  }
+
+  private bindStateListener(ctx: AudioContext) {
+    this.unbindState?.();
+    this.unbindState = undefined;
+    if (typeof ctx.addEventListener !== 'function') return;
+    const onState = () => {
+      if (this.disposed || this.suspended || this.graph?.ctx !== ctx) return;
+      // iOS / iPadOS introduces an 'interrupted' AudioContext state during audio route
+      // shifts, notifications, or multitasking. Attempt immediate recovery when visible.
+      const st = ctx.state as AudioContextState | 'interrupted';
+      if (st === 'interrupted' || (isAppleWebKit() && st === 'suspended')) {
+        if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
+        configureAudioSession();
+        void ctx.resume().catch(() => {});
+      }
+    };
+    ctx.addEventListener('statechange', onState);
+    this.unbindState = () => ctx.removeEventListener('statechange', onState);
   }
 
   async suspend() {
@@ -32,6 +53,7 @@ export class AudioSession {
     const ctx = this.graph?.ctx;
     if (!ctx || this.needsRebuild) return;
     if (ctx.state === 'closed') { this.needsRebuild = true; return; }
+    configureAudioSession();
     this.resuming ??= resumeWithWatchdog(ctx, stalled => {
       this.resuming = undefined;
       this.needsRebuild = stalled;
@@ -49,6 +71,8 @@ export class AudioSession {
     if (typeof document !== 'undefined' && (document.hidden || document.visibilityState === 'hidden')) return;
     if (this.graph && (this.needsRebuild || this.graph.ctx.state === 'closed')) {
       this.resuming?.cancel();
+      this.unbindState?.();
+      this.unbindState = undefined;
       this.resetClock();
       this.graph.dispose();
       this.graph = undefined;
@@ -57,6 +81,7 @@ export class AudioSession {
     if (!this.graph) {
       this.graph = this.create();
       if (!this.graph) return;
+      this.bindStateListener(this.graph.ctx);
       if (this.needsRebuild) {
         this.stalledRecoveries++;
         this.needsRebuild = false;
@@ -73,6 +98,8 @@ export class AudioSession {
   dispose() {
     this.disposed = true;
     this.resuming?.cancel();
+    this.unbindState?.();
+    this.unbindState = undefined;
     this.graph?.dispose();
     this.graph = undefined;
   }

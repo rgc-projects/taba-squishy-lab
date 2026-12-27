@@ -54,10 +54,19 @@ export class ShellFoley {
     this.nextImpact = this.nextCrack = this.nextShatter = this.quietUntil = 0;
   }
 
+  private guardClock(now: number) {
+    // Defensive guard: if an AudioContext clock ever jumps backwards on mobile
+    // recovery, never let a stale future gate silence subsequent shell hits.
+    if (Math.max(this.nextImpact, this.nextCrack, this.nextShatter, this.quietUntil) - now > 1) {
+      this.nextImpact = this.nextCrack = this.nextShatter = this.quietUntil = 0;
+    }
+  }
+
   busy(now: number) { return now < this.quietUntil; }
 
   tap({ pos, intensity, audioKind }: Impact) {
     const out = this.output();
+    if (out) this.guardClock(out.now);
     if (out && out.now < this.nextImpact) return;
     this.platform.vibrate('ui');
     if (!out) return;
@@ -73,6 +82,7 @@ export class ShellFoley {
 
   crack({ pos, intensity, audioKind }: Impact) {
     const out = this.output();
+    if (out) this.guardClock(out.now);
     // Neighboring hairlines must not replace the heavy pulse of a buckle or shatter,
     // and rapid hairline cracks throttle only other cracks rather than swallowing a buckle.
     if (out && out.now < Math.max(this.nextImpact, this.nextCrack)) return;
@@ -89,6 +99,7 @@ export class ShellFoley {
 
   buckle({ pos, audioKind }: Impact) {
     const out = this.output();
+    if (out) this.guardClock(out.now);
     if (out && out.now < this.nextImpact) return;
     this.platform.vibrate('crack');
     if (!out) return;
@@ -117,6 +128,7 @@ export class ShellFoley {
 
   shatter({ pos, audioKind }: Pick<Impact, 'pos' | 'audioKind'>) {
     const out = this.output();
+    if (out) this.guardClock(out.now);
     if (out && out.now < this.nextShatter) return;
     this.detail++;
     this.platform.vibrate('shatter');

@@ -60,7 +60,8 @@ export class TransientPlayer {
         this.retire(source, voice, .012);
       }
     }
-    const maxVoices = isAppleWebKit() ? 6 : 8;
+    const safari = isAppleWebKit();
+    const maxVoices = 8;
     if (this.voices.size >= maxVoices && options.accent) return false;
     const buffer = this.bank.pick(bank);
     if (!buffer) return false;
@@ -73,19 +74,34 @@ export class TransientPlayer {
 
     const source = this.ctx.createBufferSource();
     source.buffer = buffer;
-    const rate = (options.rate ?? 1) * (options.fixedRate ? 1 : .95 + Math.random() * .10);
+    const rawRate = (options.rate ?? 1) * (options.fixedRate ? 1 : .95 + Math.random() * .10);
+    const rate = safari ? Math.fround(Math.max(.05, rawRate)) : Math.max(.05, rawRate);
     const rise = options.rise ?? 0;
     // A linear speed sweep consumes the clip at its mean playback rate.
     const duration = Math.min(options.stroke ?? buffer.duration, buffer.duration);
     const length = duration / (rate * (1 + rise / 2));
-    // Graph construction can outlast the attack on a busy mobile device.
-    const path = this.mixer.path(x);
-    when = Math.max(when, this.ctx.currentTime);
+    // Wire the node chain BEFORE sampling ctx.currentTime so WebKit graph
+    // setup cannot push a short shell transient behind the audio render clock.
+    const path = this.mixer.transient(x);
+    const level = this.ctx.createGain();
+    const filter = options.filter && this.ctx.createBiquadFilter();
+    if (filter && options.filter) {
+      const [type, freq] = options.filter;
+      filter.type = type;
+      filter.frequency.value = freq;
+      // Web Audio interprets Q in dB for lowpass/highpass, but strictly positive linear Q for bandpass/notch/peaking.
+      filter.Q.value = type === 'lowpass' || type === 'highpass' ? -3 : .7;
+      source.connect(filter).connect(level);
+    } else source.connect(level);
+    level.connect(path.input);
+
+    const floor = safari ? this.ctx.currentTime + .005 : this.ctx.currentTime;
+    when = Math.max(when, floor);
     const end = when + length;
     source.playbackRate.setValueAtTime(rate, when);
-    if (rise) source.playbackRate.linearRampToValueAtTime(rate * (1 + rise), end);
+    if (rise) source.playbackRate.linearRampToValueAtTime(
+      safari ? Math.fround(Math.max(.05, rate * (1 + rise))) : rate * (1 + rise), end);
 
-    const level = this.ctx.createGain();
     const env = level.gain;
     gain = Math.min(bank === 'silicone_peel' ? .54 : .62, gain);
     env.value = 0;
@@ -94,14 +110,6 @@ export class TransientPlayer {
     env.linearRampToValueAtTime(gain, when + Math.min(attack, length / 4));
     env.setValueAtTime(gain, options.stroke ? when + length * .23 : end - Math.min(.026, length / 2));
     env.linearRampToValueAtTime(0, end);
-    const filter = options.filter && this.ctx.createBiquadFilter();
-    if (filter && options.filter) {
-      filter.type = options.filter[0];
-      filter.frequency.value = options.filter[1];
-      filter.Q.value = -3;
-      source.connect(filter).connect(level);
-    } else source.connect(level);
-    level.connect(path.input);
     let cleaned = false;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {

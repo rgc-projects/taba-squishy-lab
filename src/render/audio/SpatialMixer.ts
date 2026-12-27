@@ -45,11 +45,13 @@ export interface SpatialPath {
 const width = (x: number) => Math.max(-.55, Math.min(.55, x * .36));
 const delay = (p: number) => Math.max(0, p) * (.0004 / .55);
 const nearX = (x: number) => Math.max(-.34, Math.min(.34, x * .24));
+const STATIC_PAN_STOPS = [-.55, -.275, 0, .275, .55] as const;
 
 export class SpatialMixer {
   private readonly routes = new Set<SpatialPath & { refresh(): void }>();
   private readonly send: GainNode;
   private room?: ConvolverNode;
+  private staticLanes?: { pan: number; input: AudioNode; dispose(): void }[];
   private quality = false;
   private profile: AudioMixProfile = 'v32_binaural';
 
@@ -82,6 +84,33 @@ export class SpatialMixer {
   private get binaural() {
     if (isAppleWebKit() || isMobileDevice()) return false;
     return this.quality && this.profile === 'v32_binaural' && typeof this.ctx.createPanner === 'function';
+  }
+
+  /**
+   * Static pan bus for one-shot transients. On Apple WebKit (iOS/iPadOS), reuse a
+   * small set of pre-wired stereo lanes instead of allocating & detaching a new
+   * StereoPannerNode + Convolver fan-in on every rapid shell crack.
+   */
+  transient(x: number): SpatialPath {
+    if (!isAppleWebKit()) return this.path(x);
+    if (!this.staticLanes) {
+      this.staticLanes = STATIC_PAN_STOPS.map(stop => {
+        const pan = this.ctx.createStereoPanner?.();
+        const node = pan ?? this.ctx.createGain();
+        if (pan) pan.pan.value = stop;
+        node.connect(this.master.input);
+        node.connect(this.send);
+        return { pan: stop, input: node, dispose: () => node.disconnect() };
+      });
+    }
+    const target = width(x);
+    let best = this.staticLanes[2];
+    let bestDist = Infinity;
+    for (const lane of this.staticLanes) {
+      const dist = Math.abs(lane.pan - target);
+      if (dist < bestDist) { bestDist = dist; best = lane; }
+    }
+    return { input: best.input, move() {}, dispose() {} };
   }
 
   path(x: number): SpatialPath {
@@ -195,6 +224,10 @@ export class SpatialMixer {
 
   dispose() {
     for (const route of this.routes) route.dispose();
+    if (this.staticLanes) {
+      for (const lane of this.staticLanes) lane.dispose();
+      this.staticLanes = undefined;
+    }
     this.room?.disconnect();
     this.send.disconnect();
   }
