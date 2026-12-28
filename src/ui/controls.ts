@@ -46,13 +46,15 @@ export function shopLock(chip: HTMLButtonElement, engine: GameEngine, category: 
   if (!cost) return () => {};
   const badge = document.createElement('small');
   badge.className = 'lock-price';
-  badge.textContent = `🔒 ${cost}`;
   chip.append(badge);
   const available = () => engine.economy.canUse(category, id, engine.sandboxMode);
   const choose = chip.onclick;
   chip.onclick = event => available() ? choose?.call(chip, event) : onLocked();
   const sync = () => {
     badge.hidden = available();
+    const adOnly = !badge.hidden && engine.economy.isAdExclusive(category, id);
+    badge.textContent = adOnly ? '🎬 解锁' : `🔒 ${cost}`;
+    badge.classList.toggle('is-ad-lock', adOnly);
     chip.classList.toggle('is-locked', !badge.hidden);
   };
   sync();

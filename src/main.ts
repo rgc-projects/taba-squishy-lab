@@ -75,7 +75,11 @@ const ads = new RewardedAdService({
   flushSave: () => saves.flush(),
 });
 const shop = new ShopGachaModal(app, engine, ads, msg => hud.showToast(msg));
-const onLocked = (dish?: string) => shop.open('shop', '🔒 前往工坊商店或盲盒机解锁', dish);
+const onLocked = (dish?: string) => shop.open(
+  'shop',
+  ads.enabled ? '🎬 限定模具与主题看 1 次视频永久解锁，色釉/配料/瓷盘可用糖果币或盲盒解锁' : '🔒 前往工坊商店或盲盒机解锁',
+  dish,
+);
 const share = new SharePostcardModal(app, engine, {
   capturePhoto: () => renderer.captureStudioPhoto(640),
   shareNative: payload => platform.share(payload),

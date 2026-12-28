@@ -1,7 +1,7 @@
 import { GLAZE_BY_ID, TOY_BY_ID } from '../core/data/toys';
 import type { GameEngine } from '../core/GameEngine';
-import { AD_DAILY_LIMITS, getRequiredUnlockViews } from '../core/systems/AdRewardSystem';
-import { BLIND_BOX_COST, DAILY_REWARDS } from '../core/systems/EconomySystem';
+import { AD_DAILY_LIMITS } from '../core/systems/AdRewardSystem';
+import { BLIND_BOX_COST, DAILY_REWARDS, isAdExclusiveCategory } from '../core/systems/EconomySystem';
 import type { AddinKind, DishSkinId, GachaResult, ShopItemDef, ToyId, VisualProfileId } from '../core/types';
 import { adOutcomeToast, type RewardedAdClient } from '../platform/RewardedAdService';
 import { dishSwatch, paintDishSwatches } from './DishSwatch';
@@ -224,15 +224,11 @@ export class ShopGachaModal {
         const unlocked = this.engine.economy.isUnlocked(item.category, item.id);
         if (unlocked) {
           this.close();
-          this.showToast?.(`🎉 已永久解锁「${item.name}」并切至手作台！`);
+          this.showToast?.(item.category === 'theme'
+            ? `🎉 已永久解锁「${item.name}」并立即切换！`
+            : `🎉 已永久解锁「${item.name}」并切至手作台！`);
           return;
         }
-        const views = this.ads.getTrialProgress(item.key);
-        const needed = getRequiredUnlockViews(item.key);
-        const left = Math.max(1, needed - views);
-        const msg = `🎬 解锁进度 ${views}/${needed} · 再看 ${left} 次即可永久解锁「${item.name}」`;
-        this.notice.textContent = msg;
-        this.showToast?.(msg);
         return;
       }
       const msg = adOutcomeToast(outcome);
@@ -275,7 +271,7 @@ export class ShopGachaModal {
         });
         this.actions.set(item.key, action);
         card.append(action);
-        if (item.category === 'toy' || item.category === 'palette' || item.category === 'addin') {
+        if (isAdExclusiveCategory(item.category)) {
           const trial = button('🎬 看视频解锁', () => void this.watchTrial(item), 'ad-trial-btn');
           trial.hidden = true;
           this.trials.set(item.key, trial);
@@ -308,50 +304,50 @@ export class ShopGachaModal {
     const { economy, progress } = this.engine;
     const items = economy.getCatalog().filter(item => item.cost);
     const owned = items.filter(item => item.unlocked).length;
-    const complete = owned === items.length;
     this.balance.textContent = `🍬 ${progress.coins}`;
     this.collection.textContent = `已解锁 ${owned} / ${items.length}`;
     for (const item of items) {
       const action = this.actions.get(item.key)!;
-      const active = item.category === 'dish' && item.id === this.engine.settings.dishSkin;
-      action.textContent = !item.unlocked ? `🍬 ${item.cost} · 解锁` : item.category !== 'dish'
-        ? '已拥有 · 使用' : active ? '使用中' : '立即换盘';
+      const active = (item.category === 'dish' && item.id === this.engine.settings.dishSkin)
+        || (item.category === 'theme' && item.id === this.engine.settings.visualProfile);
+      const adOnly = !item.unlocked && economy.isAdExclusive(item.category, item.id);
+      action.hidden = adOnly;
+      action.textContent = !item.unlocked ? `🍬 ${item.cost} · 解锁`
+        : item.category === 'dish' ? (active ? '使用中' : '立即换盘')
+          : item.category === 'theme' ? (active ? '使用中' : '立即切换')
+            : '已拥有 · 使用';
       action.setAttribute('aria-label', `${item.name} ${action.textContent}`);
       action.classList.toggle('owned', item.unlocked);
       action.disabled = item.unlocked ? active : progress.coins < item.cost;
       const trial = this.trials.get(item.key);
       if (trial) {
-        const showTrial = !item.unlocked && !!this.ads?.canShow('recipe_trial', { itemKey: item.key });
-        trial.hidden = !showTrial;
-        if (showTrial) {
+        trial.hidden = !adOnly;
+        if (adOnly) {
           const isThisLoading = this.loadingAction === `trial:${item.key}`;
-          const views = this.ads?.getTrialProgress(item.key) ?? 0;
-          const needed = getRequiredUnlockViews(item.key);
-          trial.disabled = !!this.ads?.busy || this.loadingAction !== null;
-          trial.textContent = isThisLoading
-            ? '🎬 加载中…'
-            : needed <= 1
-              ? '🎬 看视频解锁'
-              : views >= needed - 1
-                ? `🎬 再看1次解锁 (${views}/${needed})`
-                : `🎬 看视频解锁 (${views}/${needed})`;
+          const canWatch = !!this.ads?.canShow('recipe_trial', { itemKey: item.key });
+          trial.disabled = !canWatch || !!this.ads?.busy || this.loadingAction !== null;
+          trial.textContent = isThisLoading ? '🎬 加载中…' : canWatch ? '🎬 看视频解锁' : '今日视频已达上限';
         }
       }
     }
 
+    const poolComplete = !economy.hasBlindBoxPrizes;
     const prize = this.result?.item;
-    if (this.result && !(prize ? economy.isUnlocked(prize.category, prize.id) : complete)) this.result = undefined;
+    if (this.result && !(prize ? economy.isUnlocked(prize.category, prize.id) : poolComplete)) this.result = undefined;
     if (!this.result) {
+      const poolHint = economy.adExclusiveEnabled
+        ? '每次抽到一件未拥有的色釉、配料或瓷盘藏品'
+        : '每次抽到一件未拥有的工坊藏品';
       this.prize.innerHTML = `<div class="gacha-capsule" aria-hidden="true">★</div>
-        <h2>${complete ? '全套集齐！' : '今天会抽到什么？'}</h2>
-        <p>${complete ? '继续抽取神秘大奖，获得糖果币与 Zen' : '每次抽到一件未拥有的工坊藏品'}</p>`;
+        <h2>${poolComplete ? (economy.adExclusiveEnabled ? '盲盒藏品已集齐！' : '全套集齐！') : '今天会抽到什么？'}</h2>
+        <p>${poolComplete ? '继续抽取神秘大奖，获得糖果币与 Zen' : poolHint}</p>`;
     }
-    this.draw.textContent = `✨ ${BLIND_BOX_COST} 糖果币 · ${complete ? '抽神秘大奖' : '抽盲盒（绝不重复）'}`;
+    this.draw.textContent = `✨ ${BLIND_BOX_COST} 糖果币 · ${poolComplete ? '抽神秘大奖' : '抽盲盒（绝不重复）'}`;
     this.draw.disabled = progress.coins < BLIND_BOX_COST;
     const { streak, canClaimToday } = this.engine.getDailyState();
     this.hint.textContent = this.draw.disabled ?
       `还差 ${BLIND_BOX_COST - progress.coins} 糖果币 · ${canClaimToday ? '试试今日签到' : '完成委托赚糖果币'}` : '';
-    const canFreeDraw = !!this.ads?.canShow('gacha_free');
+    const canFreeDraw = !poolComplete && !!this.ads?.canShow('gacha_free');
     this.freeDraw.hidden = !canFreeDraw;
     if (canFreeDraw) {
       const rem = this.ads?.getRemaining('gacha_free') ?? 0;

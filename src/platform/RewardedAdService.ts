@@ -68,7 +68,11 @@ export class RewardedAdService implements RewardedAdClient {
       },
       onLoadingChange: () => this.notify(),
     });
-    this.offConfig = this.sdk.config.onChange(() => this.notify());
+    this.offConfig = this.sdk.config.onChange(() => {
+      this.engine.setAdExclusiveMode(this.enabled);
+      this.notify();
+    });
+    this.engine.setAdExclusiveMode(this.enabled);
   }
 
   get enabled(): boolean {
@@ -90,6 +94,7 @@ export class RewardedAdService implements RewardedAdClient {
       itemUnlocked,
       orderId: opts.orderId,
       canClaimDaily: this.engine.getDailyState().canClaimToday,
+      hasBlindBoxPrizes: this.engine.economy.hasBlindBoxPrizes,
     });
   }
 
@@ -193,6 +198,7 @@ export class RewardedAdService implements RewardedAdClient {
     }
     this.offConfig();
     this.sdk.ads.setHooks({});
+    this.engine.setAdExclusiveMode(false);
     this.listeners.clear();
   }
 }

@@ -7,18 +7,18 @@ export const AD_ORDER_BONUS_COINS = 60;
 export const AD_GACHA_TOPUP_COINS = 60;
 export const AD_TRIAL_DURATION_SEC = 0;
 export const AD_TRIAL_UNLOCK_VIEWS = 1;
-export const AD_MOLD_UNLOCK_VIEWS = 2;
+export const AD_MOLD_UNLOCK_VIEWS = 1;
 export const AD_ORDER_BONUS_COOLDOWN_MS = 0;
 
-export function getRequiredUnlockViews(itemKey: UnlockKey): number {
-  return itemKey.startsWith('toy:') ? AD_MOLD_UNLOCK_VIEWS : AD_TRIAL_UNLOCK_VIEWS;
+export function getRequiredUnlockViews(_itemKey: UnlockKey): number {
+  return AD_TRIAL_UNLOCK_VIEWS;
 }
 
 export const AD_DAILY_LIMITS: Readonly<Record<AdPlacement, number>> = Object.freeze({
   recipe_trial: 10,
   order_bonus: 6,
   gacha_topup: 2,
-  gacha_free: 3,
+  gacha_free: 1,
   daily_double: 1,
 });
 
@@ -89,6 +89,7 @@ export interface AdEligibilityContext {
   itemUnlocked?: boolean;
   orderId?: string;
   canClaimDaily?: boolean;
+  hasBlindBoxPrizes?: boolean;
 }
 
 export interface ActiveAdTrial {
@@ -191,7 +192,7 @@ export class AdRewardSystem {
 
   canShow(placement: AdPlacement, ctx: AdEligibilityContext): boolean {
     if (this.getRemaining(placement) <= 0) return false;
-    if (placement === 'gacha_free') return true;
+    if (placement === 'gacha_free') return ctx.hasBlindBoxPrizes !== false;
     if (placement === 'daily_double') return Boolean(ctx.canClaimDaily);
     if (placement === 'gacha_topup') {
       const gap = BLIND_BOX_COST - ctx.coins;
@@ -203,7 +204,7 @@ export class AdRewardSystem {
     }
     if (!ctx.itemKey || ctx.itemUnlocked) return false;
     const [category] = ctx.itemKey.split(':') as [UnlockCategory];
-    return category === 'toy' || category === 'palette' || category === 'addin';
+    return category === 'toy' || category === 'theme';
   }
 
   hasClaimed(requestId: string): boolean {

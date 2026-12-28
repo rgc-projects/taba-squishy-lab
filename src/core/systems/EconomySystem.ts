@@ -13,6 +13,17 @@ const THEME_NAMES: Record<VisualProfileId, string> = {
   cream_atelier: '奶油手作台', sakura_patisserie: '樱花甜品屋', midnight_lofi: '深夜治愈棚',
 };
 
+export type UnlockPolicy = 'ad_only' | 'coin';
+
+/**
+ * Scheme C monetization policy: high-impact molds ('toy') and studio themes ('theme')
+ * unlock via 1 rewarded ad on mini-game targets (excluding coins & blind-box pool),
+ * while palettes, add-ins, and dishes stay in the soft-currency + blind-box economy.
+ */
+export function isAdExclusiveCategory(category: UnlockCategory): boolean {
+  return category === 'toy' || category === 'theme';
+}
+
 type CatalogEntry = Omit<ShopItemDef, 'unlocked'>;
 type SpendCoins = (amount: number) => void | boolean;
 type Daily = SaveDataV3['daily'];
@@ -72,6 +83,7 @@ function drawWeight(item: CatalogEntry): number {
 export class EconomySystem {
   readonly unlockedKeys = new Set<UnlockKey>(FREE_KEYS);
   private readonly trialKeys = new Set<UnlockKey>();
+  adExclusiveEnabled = false;
   daily: Daily = { streak: 0, lastClaimDay: null };
   private spending = false;
 
@@ -143,6 +155,19 @@ export class EconomySystem {
 
   get hasLockedItems() { return this.unlockedKeys.size < CATALOG.length; }
 
+  isAdExclusive(category: UnlockCategory, id: string): boolean {
+    if (!this.adExclusiveEnabled || !isAdExclusiveCategory(category)) return false;
+    return this.getPrice(category, id) > 0;
+  }
+
+  getBlindBoxPool(): CatalogEntry[] {
+    return CATALOG.filter(item => !this.unlockedKeys.has(item.key) && !this.isAdExclusive(item.category, item.id));
+  }
+
+  get hasBlindBoxPrizes(): boolean {
+    return this.getBlindBoxPool().length > 0;
+  }
+
   private charge(coins: number, cost: number, spendCoins: SpendCoins): boolean {
     // A synchronous balance listener can try to purchase again while the first debit is in flight.
     if (this.spending || !Number.isFinite(coins) || coins < cost) return false;
@@ -153,7 +178,7 @@ export class EconomySystem {
 
   buyItem(category: UnlockCategory, id: string, coins: number, spendCoins: SpendCoins): boolean {
     const item = BY_KEY.get(`${category}:${id}`);
-    if (!item || this.unlockedKeys.has(item.key) || !this.charge(coins, item.cost, spendCoins)) return false;
+    if (!item || this.unlockedKeys.has(item.key) || this.isAdExclusive(category, id) || !this.charge(coins, item.cost, spendCoins)) return false;
     this.unlockedKeys.add(item.key);
     this.trialKeys.delete(item.key);
     this.bus.emit('shop:unlocked', { item: { ...item, unlocked: true } });
@@ -171,7 +196,7 @@ export class EconomySystem {
   }
 
   private rollBlindBox(rng: () => number): GachaResult {
-    const locked = CATALOG.filter(item => !this.unlockedKeys.has(item.key));
+    const locked = this.getBlindBoxPool();
     let result: GachaResult;
     if (locked.length) {
       let ticket = rng() * locked.reduce((sum, item) => sum + drawWeight(item), 0);

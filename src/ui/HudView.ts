@@ -201,6 +201,7 @@ export class HudView {
     bus.on('shell:perfect_shatter', ({ bonusCoins }) =>
       this.showToast(`🍬 完美破壳 · 糖果币 +${bonusCoins}`));
     bus.on('craft:completed', ({ creation }) => this.showToast(`✨ ${creation.name} 已收入展示架`));
+    this.ads?.subscribe(() => this.syncCollection());
     this.syncAll();
   }
 
@@ -286,7 +287,7 @@ export class HudView {
   syncBadge = () => {
     const { progress, economy } = this.engine;
     const daily = this.engine.getDailyState().canClaimToday;
-    const draw = progress.coins >= BLIND_BOX_COST && economy.hasLockedItems;
+    const draw = progress.coins >= BLIND_BOX_COST && economy.hasBlindBoxPrizes;
     this.shop.classList.toggle('has-badge', daily || draw);
     this.shop.title = daily ? '今日签到好礼待领取' : draw ? '可以抽盲盒啦' : '盲盒店';
   };

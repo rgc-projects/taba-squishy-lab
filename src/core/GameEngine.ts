@@ -21,6 +21,7 @@ import { ShellSystem } from './systems/ShellSystem';
 import type {
   AddinKind, AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
   SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, UnlockKey, Vec3,
+  VisualProfileId,
 } from './types';
 
 export { DEFAULT_SETTINGS };
@@ -390,6 +391,10 @@ export class GameEngine {
       tension: lead ? limit(extension(lead) * (lead.grip ?? 1)) : 0 });
   }
 
+  setAdExclusiveMode(enabled: boolean): void {
+    this.economy.adExclusiveEnabled = enabled;
+  }
+
   buyShopItem(category: UnlockCategory, id: string) {
     return this.economy.buyItem(category, id, this.progress.coins, cost => this.progress.spendCoins(cost));
   }
@@ -410,7 +415,8 @@ export class GameEngine {
   claimAdReward(requestId: string, placement: AdPlacement, opts: { itemKey?: UnlockKey; orderId?: string } = {}): boolean {
     const itemUnlocked = opts.itemKey ? this.economy.unlockedKeys.has(opts.itemKey) : false;
     const res = this.adRewards.claim(requestId, placement, {
-      coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId, canClaimDaily: this.getDailyState().canClaimToday,
+      coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId,
+      canClaimDaily: this.getDailyState().canClaimToday, hasBlindBoxPrizes: this.economy.hasBlindBoxPrizes,
     });
     if (!res.ok) return false;
     if (res.coins > 0) this.progress.grantCoins(res.coins);
@@ -420,9 +426,13 @@ export class GameEngine {
       this.economy.unlockFree(res.unlockedItemKey);
       this.adRewards.cancelTrial();
       const [cat, id] = res.unlockedItemKey.split(':') as [UnlockCategory, string];
-      this.exitCraftMode();
-      if (cat === 'toy') this.selectToy(id as ToyId);
-      else this.updateRecipe(cat === 'palette' ? { paletteId: id } : { addin: id as AddinKind });
+      if (cat === 'theme') {
+        this.updateSettings({ visualProfile: id as VisualProfileId });
+      } else {
+        this.exitCraftMode();
+        if (cat === 'toy') this.selectToy(id as ToyId);
+        else this.updateRecipe(cat === 'palette' ? { paletteId: id } : { addin: id as AddinKind });
+      }
     }
     return true;
   }

@@ -7,7 +7,7 @@ import { createGameSdk } from '@rgc/game-kit/sdk';
 import { GameEngine } from '../src/core/GameEngine';
 import {
   AD_DAILY_LIMITS, AD_GACHA_TOPUP_COINS, AD_MOLD_UNLOCK_VIEWS, AD_ORDER_BONUS_COINS,
-  AD_TRIAL_UNLOCK_VIEWS, getRequiredUnlockViews,
+  getRequiredUnlockViews,
 } from '../src/core/systems/AdRewardSystem';
 import { DAILY_REWARDS } from '../src/core/systems/EconomySystem';
 import { createDefaultSave, decodeSaveCode, encodeSaveCode } from '../src/platform/ProgressStore';
@@ -63,7 +63,8 @@ describe('Headless AdRewardSystem & SQ3 persistence', () => {
     expect(game.progress.coins).toBe(coins0 + DAILY_REWARDS[0] * 2);
     expect(game.claimAdReward('req-daily-2', 'daily_double')).toBe(false);
 
-    // 2. Free blind box draws 3/day sustainably without spending coins.
+    // 2. Free blind box draws 1/day sustainably without spending coins (Scheme C).
+    expect(AD_DAILY_LIMITS.gacha_free).toBe(1);
     const coinsBeforeGacha = game.progress.coins;
     for (let i = 0; i < AD_DAILY_LIMITS.gacha_free; i++) {
       expect(game.claimAdReward(`req-gacha-${i}`, 'gacha_free')).toBe(true);
@@ -95,39 +96,51 @@ describe('Headless AdRewardSystem & SQ3 persistence', () => {
     expect(restored.adRewards.hasClaimed('req-daily-1')).toBe(true);
   });
 
-  it('tracks tiered video unlock progress across days (1 view for palettes/addins, 2 for molds) and permanently unlocks on final view', () => {
-    let now = new Date(2026, 11, 19, 10, 0).getTime();
-    const game = new GameEngine({ now: () => now });
-    expect(game.selectedToyId).toBe('taba_paw');
-    expect(game.economy.isUnlocked('toy', 'butter_toast')).toBe(false);
-    expect(getRequiredUnlockViews('palette:champagne_gold')).toBe(AD_TRIAL_UNLOCK_VIEWS);
-    expect(getRequiredUnlockViews('toy:butter_toast')).toBe(AD_MOLD_UNLOCK_VIEWS);
+  it('enforces Scheme C: 1-ad exclusive unlock for molds & themes, coin block & blind-box pool isolation on mini-games', () => {
+    const now = new Date(2026, 11, 19, 10, 0).getTime();
+    const game = new GameEngine({ now: () => now, seed: 42 });
+    game.setAdExclusiveMode(true);
+    expect(AD_MOLD_UNLOCK_VIEWS).toBe(1);
+    expect(getRequiredUnlockViews('toy:butter_toast')).toBe(1);
+    expect(getRequiredUnlockViews('theme:sakura_patisserie')).toBe(1);
 
-    // Watch #1 for mold: accumulates 1/2 without temporary trial kick-out.
-    expect(game.claimAdReward('req-mold-1', 'recipe_trial', { itemKey: 'toy:butter_toast' })).toBe(true);
-    expect(game.selectedToyId).toBe('taba_paw');
+    // 1. Ad-exclusive molds & themes cannot be bought with coins on mini-game channels.
+    game.progress.grantCoins(2000);
+    expect(game.buyShopItem('toy', 'butter_toast')).toBe(false);
+    expect(game.buyShopItem('theme', 'sakura_patisserie')).toBe(false);
     expect(game.economy.isUnlocked('toy', 'butter_toast')).toBe(false);
-    expect(game.adRewards.getTrialProgress('toy:butter_toast')).toBe(1);
-    expect(game.adRewards.activeTrial).toBeNull();
+    expect(game.economy.isUnlocked('theme', 'sakura_patisserie')).toBe(false);
 
+    // 2. Coin categories (palette, addin, dish) cannot be ad-unlocked directly, only coin/blind-box.
+    expect(game.adRewards.canShow('recipe_trial', { coins: 30, itemKey: 'palette:champagne_gold', itemUnlocked: false })).toBe(false);
+    expect(game.adRewards.canShow('recipe_trial', { coins: 30, itemKey: 'addin:gold_leaf', itemUnlocked: false })).toBe(false);
     expect(game.adRewards.canShow('recipe_trial', { coins: 30, itemKey: 'dish:sakura_lace', itemUnlocked: false })).toBe(false);
+    expect(game.buyShopItem('palette', 'champagne_gold')).toBe(true);
 
-    // Progress persists across save & midnight rollover.
-    const saved = game.exportSave();
-    now = new Date(2026, 11, 20, 10, 0).getTime();
-    const restored = new GameEngine({ now: () => now });
-    restored.hydrateSave(decodeSaveCode(encodeSaveCode(saved)));
-    expect(restored.adRewards.getTrialProgress('toy:butter_toast')).toBe(1);
+    // 3. Blind-box pool strictly excludes the 5 ad-exclusive molds & themes (only 10 remaining coin items + 1 bought = 11 total).
+    const drawnKeys: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const res = game.drawBlindBox()!;
+      expect(res.item).not.toBeNull();
+      expect(['palette', 'addin', 'dish']).toContain(res.item!.category);
+      drawnKeys.push(res.item!.key);
+    }
+    expect(new Set(drawnKeys).size).toBe(10);
+    expect(game.economy.hasBlindBoxPrizes).toBe(false);
+    // 11th draw (all coin items owned) hits jackpot instead of leaking ad-exclusive molds/themes.
+    const jackpot = game.drawBlindBox()!;
+    expect(jackpot.isDuplicateJackpot).toBe(true);
+    expect(jackpot.item).toBeNull();
+    // Free ad blind box hides once coin pool is exhausted.
+    expect(game.adRewards.canShow('gacha_free', { coins: 0, hasBlindBoxPrizes: false })).toBe(false);
 
-    // Watch #2 for mold: permanently unlocks and equips!
-    expect(restored.claimAdReward('req-mold-2', 'recipe_trial', { itemKey: 'toy:butter_toast' })).toBe(true);
-    expect(restored.economy.isUnlocked('toy', 'butter_toast')).toBe(true);
-    expect(restored.selectedToyId).toBe('butter_toast');
-    expect(restored.adRewards.getTrialProgress('toy:butter_toast')).toBe(0);
-
-    // Palette needs only 1 view to permanently unlock!
-    expect(restored.claimAdReward('req-pal-1', 'recipe_trial', { itemKey: 'palette:champagne_gold' })).toBe(true);
-    expect(restored.economy.isUnlocked('palette', 'champagne_gold')).toBe(true);
+    // 4. 1 single rewarded ad permanently unlocks & equips a mold or switches a studio theme!
+    expect(game.claimAdReward('req-mold-1', 'recipe_trial', { itemKey: 'toy:butter_toast' })).toBe(true);
+    expect(game.economy.isUnlocked('toy', 'butter_toast')).toBe(true);
+    expect(game.selectedToyId).toBe('butter_toast');
+    expect(game.claimAdReward('req-theme-1', 'recipe_trial', { itemKey: 'theme:sakura_patisserie' })).toBe(true);
+    expect(game.economy.isUnlocked('theme', 'sakura_patisserie')).toBe(true);
+    expect(game.settings.visualProfile).toBe('sakura_patisserie');
   });
 });
 
@@ -240,11 +253,18 @@ describe('UI placements for 4 sustainable mini-program rewarded slots', () => {
     const shop = new ShopGachaModal(host, game, ads, msg => hud.showToast(msg));
 
     // 1. Clicking one video unlock button must ONLY set loading text on THAT button, not siblings,
-    // and stays inside shop showing 1/2 progress after first watch!
+    // hide coin purchase buttons on the 5 ad-exclusive items (3 molds + 2 themes), and permanently unlock in 1 watch!
+    const lockBadges = Array.from(host.querySelectorAll<HTMLElement>('.lock-price')).filter(b => !b.hidden);
+    expect(lockBadges).toHaveLength(3);
+    expect(lockBadges.every(b => b.textContent === '🎬 解锁')).toBe(true);
+
     shop.open('shop');
     const trialBtns = Array.from(host.querySelectorAll<HTMLButtonElement>('.ad-trial-btn')).filter(b => !b.hidden);
-    expect(trialBtns.length).toBeGreaterThan(1);
-    expect(trialBtns[0].textContent).toBe('🎬 看视频解锁 (0/2)');
+    expect(trialBtns).toHaveLength(5);
+    expect(trialBtns[0].textContent).toBe('🎬 看视频解锁');
+    // Coin purchase button on ad-exclusive mold card must be hidden!
+    const firstCardCoinBtn = trialBtns[0].parentElement!.querySelector('button') as HTMLButtonElement;
+    expect(firstCardCoinBtn.hidden).toBe(true);
     const secondLabelBefore = trialBtns[1].textContent;
     trialBtns[0].click();
     expect(trialBtns[0].textContent).toBe('🎬 加载中…');
@@ -252,17 +272,19 @@ describe('UI placements for 4 sustainable mini-program rewarded slots', () => {
     expect(trialBtns[1].disabled).toBe(true);
     finishAd();
     await vi.advanceTimersByTimeAsync(500);
-    expect(shop.isOpen()).toBe(true);
-    expect(trialBtns[0].textContent).toBe('🎬 再看1次解锁 (1/2)');
+    expect(game.economy.isUnlocked('toy', 'butter_toast')).toBe(true);
+    expect(game.selectedToyId).toBe('butter_toast');
+    expect(shop.isOpen()).toBe(false);
 
-    // 2. Always-available free blind box button in Gacha tab.
+    // 2. Always-available free blind box button in Gacha tab (1/day cap).
     shop.open('gacha');
     const freeDrawBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.ad-reward-btn')).find(b => !b.hidden)!;
-    expect(freeDrawBtn.textContent).toContain('免费抽盲盒');
+    expect(freeDrawBtn.textContent).toContain('免费抽盲盒（今日 1/1）');
     freeDrawBtn.click();
     finishAd();
     await vi.advanceTimersByTimeAsync(500);
-    expect(game.adRewards.getRemaining('gacha_free')).toBe(AD_DAILY_LIMITS.gacha_free - 1);
+    expect(game.adRewards.getRemaining('gacha_free')).toBe(0);
+    expect(freeDrawBtn.hidden).toBe(true);
 
     // 3. Daily check-in double reward button.
     shop.open('daily');
