@@ -335,23 +335,30 @@ export class HudView {
     const ads = this.ads;
     const canBonus = !!ads && ads.canShow('order_bonus', { orderId });
     if (canBonus) ads.trackIntent('order_bonus', { orderId });
+    const label = `🎬 额外 +${AD_ORDER_BONUS_COINS}🍬`;
     let timer = 0;
     const banner = deliveryBanner(result, stampId, canBonus ? {
-      label: `🎬 额外 +${AD_ORDER_BONUS_COINS}🍬`,
+      label,
       onClick: btn => {
         window.clearTimeout(timer);
         btn.disabled = true;
         btn.textContent = '🎬 加载中…';
         void ads.watch('order_bonus', { orderId }).then(outcome => {
-          banner.remove();
-          if (outcome === 'rewarded') this.showToast(`🎬 额外小费到账 · 糖果币 +${AD_ORDER_BONUS_COINS}`);
-          else {
+          if (outcome === 'rewarded') {
+            banner.remove();
+            this.showToast(`🎬 额外小费到账 · 糖果币 +${AD_ORDER_BONUS_COINS}`);
+          } else {
+            btn.disabled = false;
+            btn.textContent = label;
+            timer = window.setTimeout(() => banner.remove(), 10000);
             const msg = adOutcomeToast(outcome);
             if (msg) this.showToast(msg);
           }
         });
       },
     } : undefined);
+    // A regular toast fades to zero opacity after 2.6s, even while a video is playing.
+    if (canBonus) banner.classList.add('has-bonus');
     timer = this.notify(banner, canBonus ? 10000 : 2600);
   }
 
@@ -364,7 +371,10 @@ export class HudView {
 
   private notify(toast: HTMLElement, durationMs = 2600): number {
     if (this.isZen) return 0;
-    if (this.toasts.childElementCount >= 3) this.toasts.firstElementChild?.remove();
+    if (this.toasts.childElementCount >= 3) {
+      const oldest = Array.from(this.toasts.children).find(node => !node.classList.contains('has-bonus'));
+      (oldest ?? this.toasts.firstElementChild)?.remove();
+    }
     this.toasts.append(toast);
     return window.setTimeout(() => toast.remove(), durationMs);
   }

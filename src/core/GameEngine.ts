@@ -19,7 +19,7 @@ import { EconomySystem, localDayKey, recipeKeys } from './systems/EconomySystem'
 import { ProgressSystem } from './systems/ProgressSystem';
 import { ShellSystem } from './systems/ShellSystem';
 import type {
-  AddinKind, AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
+  AdPlacement, CraftStep, DiyRecipe, EngineTelemetry, FingerContact, GameSettings, InteractionTool,
   SaveDataV3, SavedRecipe, ShowcaseCreation, StampPatternId, ToyId, TutorialFlags, UnlockCategory, UnlockKey, Vec3,
   VisualProfileId,
 } from './types';
@@ -399,12 +399,8 @@ export class GameEngine {
     return this.economy.buyItem(category, id, this.progress.coins, cost => this.progress.spendCoins(cost));
   }
   drawBlindBox() { return this.economy.drawBlindBox(this.progress.coins, cost => this.progress.spendCoins(cost), () => this.boxRng.next()); }
-  drawFreeBlindBox() {
-    const res = this.economy.drawFreeBlindBox(() => this.boxRng.next());
-    if (res.bonusCoins > 0) this.progress.grantCoins(res.bonusCoins);
-    if (res.bonusZen > 0) this.progress.addZen(res.bonusZen);
-    return res;
-  }
+  // Both draws grant any jackpot via the gacha:drawn listener.
+  drawFreeBlindBox() { return this.economy.drawFreeBlindBox(() => this.boxRng.next()); }
   private todayKey() { return localDayKey(this.now()); }
   getDailyState() { return this.economy.getDailyState(this.todayKey()); }
   claimDailyCheckIn(todayKey = this.todayKey(), mult = 1) { return this.economy.claimDailyReward(todayKey, c => this.progress.grantCoins(c), z => this.progress.addZen(z), mult); }
@@ -414,27 +410,25 @@ export class GameEngine {
 
   claimAdReward(requestId: string, placement: AdPlacement, opts: { itemKey?: UnlockKey; orderId?: string } = {}): boolean {
     const itemUnlocked = opts.itemKey ? this.economy.unlockedKeys.has(opts.itemKey) : false;
-    const res = this.adRewards.claim(requestId, placement, {
+    return this.adRewards.claim(requestId, placement, {
       coins: this.progress.coins, itemKey: opts.itemKey, itemUnlocked, orderId: opts.orderId,
       canClaimDaily: this.getDailyState().canClaimToday, hasBlindBoxPrizes: this.economy.hasBlindBoxPrizes,
-    });
-    if (!res.ok) return false;
-    if (res.coins > 0) this.progress.grantCoins(res.coins);
-    if (placement === 'daily_double') return this.claimDailyCheckIn(this.todayKey(), 2);
-    if (placement === 'gacha_free') { this.drawFreeBlindBox(); return true; }
-    if (placement === 'recipe_trial' && opts.itemKey && res.unlockedItemKey) {
-      this.economy.unlockFree(res.unlockedItemKey);
+    }, (coins, unlock) => {
+      if (coins > 0) this.progress.grantCoins(coins);
+      if (placement === 'daily_double') return this.claimDailyCheckIn(this.todayKey(), 2);
+      if (placement === 'gacha_free') return !!this.drawFreeBlindBox();
+      if (!unlock) return true;
+      const item = this.economy.unlockFree(unlock);
+      if (!item) return false;
       this.adRewards.cancelTrial();
-      const [cat, id] = res.unlockedItemKey.split(':') as [UnlockCategory, string];
-      if (cat === 'theme') {
-        this.updateSettings({ visualProfile: id as VisualProfileId });
+      if (item.category === 'theme') {
+        this.updateSettings({ visualProfile: item.id as VisualProfileId });
       } else {
         this.exitCraftMode();
-        if (cat === 'toy') this.selectToy(id as ToyId);
-        else this.updateRecipe(cat === 'palette' ? { paletteId: id } : { addin: id as AddinKind });
+        this.selectToy(item.id as ToyId);
       }
-    }
-    return true;
+      return true;
+    });
   }
 
   hydrateSave(raw: unknown): void {

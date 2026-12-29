@@ -1,9 +1,9 @@
 import { sdk as defaultSdk } from 'virtual:rgc-sdk';
-import type { RgcGameSdk } from '@rgc/game-kit/sdk';
+import { formatAdFailureMessage, type RgcGameSdk } from '@rgc/game-kit/sdk';
 import type { GameEngine } from '../core/GameEngine';
 import type { AdPlacement, UnlockKey } from '../core/types';
 
-export type AdOutcome = 'rewarded' | 'incomplete' | 'unavailable' | 'busy' | 'cooldown' | 'failed';
+export type AdOutcome = 'rewarded' | 'incomplete' | 'unavailable' | 'busy' | 'cooldown' | 'timeout' | 'failed';
 
 export interface AdWatchOptions {
   itemKey?: UnlockKey;
@@ -13,7 +13,7 @@ export interface AdWatchOptions {
 export interface RewardedAdHost {
   engine: GameEngine;
   setAdActive: (active: boolean) => void;
-  flushSave: () => void;
+  flushSave: () => boolean | void;
   sdk?: RgcGameSdk;
   isSupported?: () => boolean;
   preloadDelayMs?: number;
@@ -29,6 +29,7 @@ export interface RewardedAdClient {
   trackIntent(placement: AdPlacement, opts?: AdWatchOptions): void;
   schedulePreload(): void;
   watch(placement: AdPlacement, opts?: AdWatchOptions): Promise<AdOutcome>;
+  handlePause(): void;
   handleResume(): void;
   subscribe(listener: () => void): () => void;
   dispose(): void;
@@ -38,12 +39,13 @@ export class RewardedAdService implements RewardedAdClient {
   private readonly sdk: RgcGameSdk;
   private readonly engine: GameEngine;
   private readonly setAdActive: (active: boolean) => void;
-  private readonly flushSave: () => void;
+  private readonly flushSave: RewardedAdHost['flushSave'];
   private readonly isSupported: () => boolean;
   private readonly preloadDelayMs: number;
   private readonly listeners = new Set<() => void>();
   private readonly offConfig: () => void;
   private preloadTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveRetry: ReturnType<typeof setTimeout> | null = null;
   private pending = false;
   private seq = 0;
 
@@ -59,7 +61,7 @@ export class RewardedAdService implements RewardedAdClient {
     this.preloadDelayMs = host.preloadDelayMs ?? 1500;
     this.sdk.ads.setHooks({
       onBeforeShow: () => {
-        this.flushSave();
+        this.saveWithRetry();
         this.setAdActive(true);
       },
       onAfterClose: () => {
@@ -68,11 +70,13 @@ export class RewardedAdService implements RewardedAdClient {
       },
       onLoadingChange: () => this.notify(),
     });
-    this.offConfig = this.sdk.config.onChange(() => {
-      this.engine.setAdExclusiveMode(this.enabled);
-      this.notify();
-    });
+    this.offConfig = this.sdk.config.onChange(() => this.refreshAvailability());
+    this.refreshAvailability();
+  }
+
+  refreshAvailability(): void {
     this.engine.setAdExclusiveMode(this.enabled);
+    this.notify();
   }
 
   get enabled(): boolean {
@@ -110,9 +114,14 @@ export class RewardedAdService implements RewardedAdClient {
     return this.engine.adRewards.getCooldownSec(placement);
   }
 
+  private track(name: string, data: Record<string, unknown>): void {
+    try { this.sdk.telemetry.track(name, data); }
+    catch (error) { console.warn('Ad telemetry failed', error); }
+  }
+
   trackIntent(placement: AdPlacement, opts: AdWatchOptions = {}): void {
     if (!this.canShow(placement, opts)) return;
-    this.sdk.telemetry.track('ad_intent', {
+    this.track('ad_intent', {
       placement,
       platform: this.sdk.platform.id,
       coins: this.engine.progress.coins,
@@ -131,9 +140,14 @@ export class RewardedAdService implements RewardedAdClient {
     }, this.preloadDelayMs);
   }
 
+  // Only for hosts which drive lifecycle manually. RgcGameSdk already forwards both signals.
+  handlePause(): void {
+    this.sdk.ads.handleAppPause();
+  }
+
   handleResume(): void {
     this.sdk.ads.handleAppResume();
-    this.notify();
+    this.refreshAvailability();
   }
 
   subscribe(listener: () => void): () => void {
@@ -142,7 +156,26 @@ export class RewardedAdService implements RewardedAdClient {
   }
 
   private notify(): void {
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of [...this.listeners]) {
+      try { listener(); }
+      catch (error) { console.warn('Ad listener failed', error); }
+    }
+  }
+
+  private saveWithRetry(): void {
+    if (this.saveRetry !== null) clearTimeout(this.saveRetry);
+    this.saveRetry = null;
+    const flush = () => {
+      try { return this.flushSave() !== false; }
+      catch { return false; }
+    };
+    // The scheduler keeps failed writes dirty. Retry the snapshot, never the grant.
+    if (!flush()) {
+      this.saveRetry = setTimeout(() => {
+        this.saveRetry = null;
+        flush();
+      }, 1500);
+    }
   }
 
   async watch(placement: AdPlacement, opts: AdWatchOptions = {}): Promise<AdOutcome> {
@@ -153,37 +186,33 @@ export class RewardedAdService implements RewardedAdClient {
 
     const requestId = `${placement}:${Date.now()}:${++this.seq}`;
     this.pending = true;
-    this.notify();
-    this.sdk.telemetry.track('ad_button_click', {
-      placement,
-      requestId,
-      platform: this.sdk.platform.id,
-      coins: this.engine.progress.coins,
-    });
-
     try {
+      this.notify();
+      this.track('ad_button_click', {
+        placement, requestId, platform: this.sdk.platform.id, coins: this.engine.progress.coins,
+      });
       const result = await this.sdk.ads.showRewarded(placement);
       if (!result.rewarded) {
-        const outcome: AdOutcome = result.reason === 'incomplete'
-          ? 'incomplete'
-          : result.reason === 'cooldown' ? 'cooldown'
-          : result.reason === 'busy' ? 'busy' : 'failed';
-        this.sdk.telemetry.track(outcome === 'incomplete' ? 'ad_close_without_reward' : 'ad_load_fail', {
+        const { reason } = result;
+        const outcome = reason === 'incomplete' || reason === 'timeout' || reason === 'cooldown' || reason === 'busy'
+          ? reason : 'failed';
+        this.track(outcome === 'incomplete' ? 'ad_close_without_reward'
+          : outcome === 'timeout' ? 'ad_timeout' : 'ad_load_fail', {
           placement, requestId, reason: result.reason,
         });
         return outcome;
       }
       if (!this.engine.claimAdReward(requestId, placement, opts)) {
-        this.sdk.telemetry.track('ad_duplicate_ignored', { placement, requestId });
+        this.track('ad_duplicate_ignored', { placement, requestId });
         return 'unavailable';
       }
-      this.flushSave();
-      this.sdk.telemetry.track('ad_reward_granted', {
+      this.saveWithRetry();
+      this.track('ad_reward_granted', {
         placement, requestId, platform: this.sdk.platform.id,
       });
       return 'rewarded';
     } catch {
-      this.sdk.telemetry.track('ad_load_fail', { placement, requestId, reason: 'error' });
+      this.track('ad_load_fail', { placement, requestId, reason: 'error' });
       return 'failed';
     } finally {
       this.pending = false;
@@ -192,6 +221,7 @@ export class RewardedAdService implements RewardedAdClient {
   }
 
   dispose(): void {
+    if (this.saveRetry !== null) clearTimeout(this.saveRetry);
     if (this.preloadTimer !== null) {
       clearTimeout(this.preloadTimer);
       this.preloadTimer = null;
@@ -207,6 +237,7 @@ export function adOutcomeToast(outcome: AdOutcome): string | null {
   switch (outcome) {
     case 'incomplete': return '未看完激励视频，未发放奖励';
     case 'cooldown': return '稍后再试，激励冷却中';
+    case 'timeout': return formatAdFailureMessage('timeout');
     case 'failed': return '当前广告开小差了，请稍后再试';
     default: return null;
   }

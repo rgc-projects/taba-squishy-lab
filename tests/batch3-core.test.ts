@@ -8,6 +8,7 @@ import { decodeRecipeCode, encodeRecipeCode, formatShareMessage } from '../src/c
 import type { SavedRecipe } from '../src/core/types';
 import { PlatformBridge } from '../src/platform/PlatformBridge';
 import { ProgressStore } from '../src/platform/ProgressStore';
+import { RewardedAdService } from '../src/platform/RewardedAdService';
 import { AudioBank } from '../src/render/audio/AudioBank';
 import { AUDIO_BANK_COUNTS, type Bank } from '../src/render/audio/MaterialProfiles';
 import { mockAudio, pos, setup } from './mock-audio';
@@ -307,6 +308,8 @@ describe('Platform bridge', () => {
     vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
     const now = vi.spyOn(performance, 'now').mockReturnValue(100);
     const lifecycle = vi.spyOn(PlatformBridge.prototype, 'bindLifecycle').mockReturnValue(() => {});
+    const refresh = vi.spyOn(RewardedAdService.prototype, 'refreshAvailability');
+    const resumeAds = vi.spyOn(sdk.ads, 'handleAppResume');
     const insets = vi.spyOn(PlatformBridge.prototype, 'applySafeInsets');
     const save = vi.spyOn(ProgressStore.prototype, 'save').mockReturnValue(true);
     vi.spyOn(sdk, 'init').mockResolvedValue();
@@ -328,6 +331,7 @@ describe('Platform bridge', () => {
       await import('../src/main');
       expect(fetch).not.toHaveBeenCalled();
       expect(insets).toHaveBeenCalledOnce();
+      expect(refresh).toHaveBeenCalledTimes(2); // construction and SDK init
       window.dispatchEvent(new Event('resize'));
       expect(insets).toHaveBeenCalledTimes(2);
       enter();
@@ -335,6 +339,25 @@ describe('Platform bridge', () => {
       expect(requested(fetch)).toContain('sugar_crack');
       expect(requested(fetch)).not.toContain('bag_loop');
       const [{ onPause, onResume }] = lifecycle.mock.calls[0];
+      const ads = refresh.mock.contexts[0] as RewardedAdService;
+      const supported = vi.spyOn(ads, 'enabled', 'get').mockReturnValue(true);
+      vi.spyOn(sdk.ads, 'showRewarded').mockResolvedValueOnce({
+        rewarded: false, reason: 'incomplete', scene: 'daily_double', adUnitId: 'test',
+      });
+      const watching = ads.watch('daily_double');
+      const dialog = document.body.querySelector('dialog')!;
+      const mask = document.body.querySelector('.rgc-ad-loading-mask')!;
+      expect(dialog.open).toBe(true);
+      expect(mask.classList.contains('is-visible')).toBe(true);
+      const escape = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' });
+      expect(window.dispatchEvent(escape)).toBe(false);
+      expect(window.dispatchEvent(new Event('click', { cancelable: true }))).toBe(false);
+      expect(await watching).toBe('incomplete');
+      supported.mockRestore();
+      expect(dialog.open).toBe(false);
+      expect(mask.classList.contains('is-visible')).toBe(false);
+      expect(window.dispatchEvent(new Event('click', { cancelable: true }))).toBe(true);
+      refresh.mockClear();
       expect(frames.size).toBe(1);
       onPause();
       expect(cancelInput).toHaveBeenCalledOnce();
@@ -342,6 +365,8 @@ describe('Platform bridge', () => {
       events.dispatchEvent(new Event('visibilitychange'));
       expect(cancelInput).toHaveBeenCalledTimes(2);
       onResume();
+      expect(refresh).toHaveBeenCalledOnce();
+      expect(resumeAds).not.toHaveBeenCalled();
       expect(frames.size).toBe(0);
       expect(ctx.suspend).toHaveBeenCalledOnce();
       expect(ctx.resume).not.toHaveBeenCalled();

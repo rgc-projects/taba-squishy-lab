@@ -49,7 +49,9 @@ export class ShopGachaModal {
   private readonly actions = new Map<string, HTMLButtonElement>();
   private readonly trials = new Map<string, HTMLButtonElement>();
   private readonly prize = document.createElement('div');
-  private readonly draw = button('', () => this.engine.drawBlindBox(), 'primary');
+  private readonly draw = button('', () => {
+    if (!this.busy) this.engine.drawBlindBox();
+  }, 'primary');
   private readonly hint = document.createElement('p');
   private readonly freeDraw = button('', () => void this.watchFreeDraw(), 'ad-reward-btn');
   private readonly days = DAILY_REWARDS.map((reward, index) => {
@@ -59,10 +61,14 @@ export class ShopGachaModal {
     day.append(status);
     return { day, status };
   });
-  private readonly claim = button('', () => this.engine.claimDailyCheckIn(), 'primary');
+  private readonly claim = button('', () => {
+    if (!this.busy) this.engine.claimDailyCheckIn();
+  }, 'primary');
   private readonly claimDouble = button('', () => void this.watchDailyDouble(), 'ad-reward-btn');
   private loadingAction: string | null = null;
   private result?: GachaResult;
+
+  private get busy() { return this.loadingAction !== null || !!this.ads?.busy; }
 
   constructor(parent: HTMLElement, private engine: GameEngine,
     private ads?: RewardedAdClient, private showToast?: (msg: string) => void) {
@@ -173,7 +179,7 @@ export class ShopGachaModal {
   }
 
   private async watchFreeDraw() {
-    if (!this.ads || this.loadingAction) return;
+    if (!this.ads || this.busy) return;
     this.loadingAction = 'gacha_free';
     this.sync();
     try {
@@ -193,7 +199,7 @@ export class ShopGachaModal {
   }
 
   private async watchDailyDouble() {
-    if (!this.ads || this.loadingAction) return;
+    if (!this.ads || this.busy) return;
     this.loadingAction = 'daily_double';
     this.sync();
     try {
@@ -213,7 +219,7 @@ export class ShopGachaModal {
   }
 
   private async watchTrial(item: ShopItemDef) {
-    if (!this.ads || this.loadingAction) return;
+    if (!this.ads || this.busy) return;
     const actionKey = `trial:${item.key}`;
     this.loadingAction = actionKey;
     this.sync();
@@ -240,6 +246,7 @@ export class ShopGachaModal {
   }
 
   private use({ category, id }: ShopItemDef) {
+    if (this.busy) return;
     const engine = this.engine;
     switch (category) {
       case 'toy':
@@ -266,6 +273,7 @@ export class ShopGachaModal {
         card.innerHTML = `<div class="shop-icon" aria-hidden="true">${preview(item)}</div>
           ${rarity(item)}<strong>${item.name}</strong>`;
         const action = button('', () => {
+          if (this.busy) return;
           if (this.engine.economy.isUnlocked(item.category, item.id)) this.use(item);
           else this.engine.buyShopItem(item.category, item.id);
         });
@@ -301,6 +309,7 @@ export class ShopGachaModal {
   }
 
   sync() {
+    const busy = this.busy;
     const { economy, progress } = this.engine;
     const items = economy.getCatalog().filter(item => item.cost);
     const owned = items.filter(item => item.unlocked).length;
@@ -318,14 +327,14 @@ export class ShopGachaModal {
             : '已拥有 · 使用';
       action.setAttribute('aria-label', `${item.name} ${action.textContent}`);
       action.classList.toggle('owned', item.unlocked);
-      action.disabled = item.unlocked ? active : progress.coins < item.cost;
+      action.disabled = busy || (item.unlocked ? active : progress.coins < item.cost);
       const trial = this.trials.get(item.key);
       if (trial) {
         trial.hidden = !adOnly;
         if (adOnly) {
           const isThisLoading = this.loadingAction === `trial:${item.key}`;
           const canWatch = !!this.ads?.canShow('recipe_trial', { itemKey: item.key });
-          trial.disabled = !canWatch || !!this.ads?.busy || this.loadingAction !== null;
+          trial.disabled = !canWatch || busy;
           trial.textContent = isThisLoading ? '🎬 加载中…' : canWatch ? '🎬 看视频解锁' : '今日视频已达上限';
         }
       }
@@ -343,16 +352,16 @@ export class ShopGachaModal {
         <p>${poolComplete ? '继续抽取神秘大奖，获得糖果币与 Zen' : poolHint}</p>`;
     }
     this.draw.textContent = `✨ ${BLIND_BOX_COST} 糖果币 · ${poolComplete ? '抽神秘大奖' : '抽盲盒（绝不重复）'}`;
-    this.draw.disabled = progress.coins < BLIND_BOX_COST;
+    this.draw.disabled = busy || progress.coins < BLIND_BOX_COST;
     const { streak, canClaimToday } = this.engine.getDailyState();
-    this.hint.textContent = this.draw.disabled ?
+    this.hint.textContent = progress.coins < BLIND_BOX_COST ?
       `还差 ${BLIND_BOX_COST - progress.coins} 糖果币 · ${canClaimToday ? '试试今日签到' : '完成委托赚糖果币'}` : '';
     const canFreeDraw = !poolComplete && !!this.ads?.canShow('gacha_free');
     this.freeDraw.hidden = !canFreeDraw;
     if (canFreeDraw) {
       const rem = this.ads?.getRemaining('gacha_free') ?? 0;
       const isLoading = this.loadingAction === 'gacha_free';
-      this.freeDraw.disabled = !!this.ads?.busy || this.loadingAction !== null;
+      this.freeDraw.disabled = busy;
       this.freeDraw.textContent = isLoading
         ? '🎬 正在加载视频…'
         : `🎬 看视频免费抽盲盒（今日 ${rem}/${AD_DAILY_LIMITS.gacha_free}）`;
@@ -366,13 +375,13 @@ export class ShopGachaModal {
       status.textContent = index < claimed ? '✓ 已领' : index === current ? '今天' : '待领取';
     });
     this.claim.textContent = canClaimToday ? '🎁 领取今日签到好礼' : '✓ 今日已领';
-    this.claim.disabled = !canClaimToday;
+    this.claim.disabled = busy || !canClaimToday;
     const canDoubleDaily = canClaimToday && !!this.ads?.canShow('daily_double');
     this.claimDouble.hidden = !canDoubleDaily;
     if (canDoubleDaily) {
       const todayReward = DAILY_REWARDS[claimed] ?? DAILY_REWARDS[0];
       const isLoading = this.loadingAction === 'daily_double';
-      this.claimDouble.disabled = !!this.ads?.busy || this.loadingAction !== null;
+      this.claimDouble.disabled = busy;
       this.claimDouble.textContent = isLoading
         ? '🎬 正在加载视频…'
         : `🎬 看视频双倍领取（🍬 +${todayReward * 2}）`;

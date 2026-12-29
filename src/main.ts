@@ -1,3 +1,4 @@
+import './polyfills';
 import './ui/styles/base.css';
 import './ui/styles/hud.css';
 import './ui/styles/workshop.css';
@@ -5,6 +6,7 @@ import './ui/styles/modals.css';
 import './ui/styles/share.css';
 
 import { sdk } from 'virtual:rgc-sdk';
+import { createAdLoadingOverlay } from '@rgc/game-kit/sdk';
 import { GameEngine } from './core/GameEngine';
 import { decodeRecipeCode } from './core/RecipeCode';
 import { localDayKey } from './core/systems/EconomySystem';
@@ -74,6 +76,29 @@ const ads = new RewardedAdService({
   setAdActive: active => { adActive = active; syncLifecycle(); },
   flushSave: () => saves.flush(),
 });
+// A body-level z-index cannot cover the shop's native modal dialog.
+const adDialog = document.createElement('dialog');
+adDialog.className = 'ad-dialog';
+adDialog.addEventListener('cancel', event => event.preventDefault());
+const useModal = typeof adDialog.showModal === 'function';
+if (useModal) document.body.append(adDialog);
+const adOverlay = createAdLoadingOverlay({ container: useModal ? adDialog : document.body });
+ads.subscribe(() => {
+  const busy = ads.busy;
+  adOverlay.setVisible(busy);
+  if (useModal && busy !== adDialog.open) {
+    if (busy) adDialog.showModal();
+    else adDialog.close();
+  }
+});
+function blockAdInput(event: Event) {
+  if (!ads.busy) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+for (const type of ['keydown', 'click', 'pointerdown', 'cancel']) {
+  window.addEventListener(type, blockAdInput, true);
+}
 const shop = new ShopGachaModal(app, engine, ads, msg => hud.showToast(msg));
 const onLocked = (dish?: string) => shop.open(
   'shop',
@@ -182,6 +207,7 @@ const cloudSync = store.createCloudSync({ readLocal: () => engine.exportSave(), 
 } });
 const saves = createSaveScheduler(engine, store, cloudSync);
 void sdk.init().then(() => {
+  ads.refreshAvailability();
   resize();
   sdk.platform.signalGameReady();
   return cloudSync.pullAndMerge();
@@ -270,7 +296,8 @@ function syncLifecycle() {
 }
 platform.bindLifecycle({
   onPause() { platformPaused = true; syncLifecycle(); },
-  onResume() { platformPaused = false; ads.handleResume(); syncLifecycle(); },
+  onResume() { platformPaused = false; ads.refreshAvailability(); syncLifecycle(); },
 });
 document.addEventListener('visibilitychange', syncLifecycle);
 syncLifecycle();
+window.dispatchEvent(new Event('studio-ready'));

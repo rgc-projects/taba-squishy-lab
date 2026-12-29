@@ -1,6 +1,6 @@
 .hud-layer {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   pointer-events: none;
   z-index: 10;
   display: flex;
@@ -144,6 +144,7 @@
 }
 .gesture-hint button { min-height: 28px; min-width: 28px; padding: 0; color: var(--text-sub); }
 .rating-banner { display: flex; align-items: center; gap: 15px; border-radius: 24px; }
+.rating-banner.has-bonus { animation: rise .23s ease-out; }
 .rating-banner strong {
   display: grid;
   place-items: center;
@@ -421,5 +422,5 @@
   .hud-status { position: absolute; gap: 4px; }
   .hud-actions { margin-left: auto; font-size: 11px; }
   .hud-actions :is(button:last-child, .cinema, .ambient-toggle) { width: 31px; font-size: 14px; }
-  .order-card { max-height: calc(57dvh - 44px); overflow: auto; pointer-events: auto; }
+  .order-card { max-height: calc(57vh - 44px); max-height: calc(57dvh - 44px); overflow: auto; pointer-events: auto; }
 }

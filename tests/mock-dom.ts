@@ -53,6 +53,7 @@ class Control extends EventTarget {
     this.nodes.splice(index, 0, ...nodes);
   }
   append(...nodes: (Control | string)[]) { this.insert(this.nodes.length, nodes); }
+  appendChild(node: Control) { this.append(node); return node; }
   add(option: Control) { this.append(option); }
   prepend(...nodes: Control[]) { this.insert(0, nodes); }
   after(...nodes: Control[]) { this.parentElement!.insert(this.parentElement!.nodes.indexOf(this) + 1, nodes); }
@@ -87,7 +88,9 @@ export function mockDom(): HTMLElement {
   vi.stubGlobal('Option', class extends Control {
     constructor(label: string, readonly value: string) { super('option'); this.textContent = label; }
   });
-  vi.stubGlobal('document', { documentElement: new Control('html'), createElement: (tag: string) => new Control(tag) });
+  vi.stubGlobal('document', {
+    documentElement: new Control('html'), body: new Control('body'), createElement: (tag: string) => new Control(tag),
+  });
   vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout }));
   return document.createElement('div');
 }

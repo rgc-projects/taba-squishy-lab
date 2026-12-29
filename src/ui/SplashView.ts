@@ -23,9 +23,13 @@ export class SplashView {
       this.root.classList.add('leaving');
       this.root.inert = true;
       // Only the overlay fades. Reduced motion and cancelled fades can finish immediately.
-      await Promise.allSettled(this.root.getAnimations().map(animation => animation.finished));
-      this.root.remove();
-      onEnter();
+      try {
+        const animations = this.root.getAnimations?.() ?? [];
+        await Promise.allSettled(animations.map(animation => animation.finished));
+      } finally {
+        this.root.remove();
+        onEnter();
+      }
     }, { once: true });
   }
 }

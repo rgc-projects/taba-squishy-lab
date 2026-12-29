@@ -109,10 +109,12 @@ export class AdRewardSystem {
   private claimedOrderIds = new Set<string>();
   private trial: ActiveAdTrial | null = null;
   private hasActivity = false;
+  private settling = false;
 
   constructor(private readonly bus: EventBus, private readonly now: () => number = Date.now) {}
 
   get activeTrial(): Readonly<ActiveAdTrial> | null { return this.trial; }
+  get isSettling(): boolean { return this.settling; }
 
   hydrate(raw?: AdDailyState): void {
     this.trial = null;
@@ -211,51 +213,52 @@ export class AdRewardSystem {
     return this.state.claimedRequestIds.includes(requestId);
   }
 
-  claim(requestId: string, placement: AdPlacement, ctx: AdEligibilityContext): {
-    ok: boolean;
-    coins: number;
-    unlockedItemKey?: UnlockKey;
-  } {
-    if (!requestId || this.hasClaimed(requestId) || !this.canShow(placement, ctx)) {
-      return { ok: false, coins: 0 };
+  claim(requestId: string, placement: AdPlacement, ctx: AdEligibilityContext,
+    grant: (coins: number, unlock?: UnlockKey) => boolean): boolean {
+    if (this.settling || !requestId || this.hasClaimed(requestId) || !this.canShow(placement, ctx)) return false;
+    const coins = placement === 'order_bonus' ? AD_ORDER_BONUS_COINS
+      : placement === 'gacha_topup' ? AD_GACHA_TOPUP_COINS : 0;
+    const itemKey = placement === 'recipe_trial' ? ctx.itemKey : undefined;
+    const next = itemKey ? this.getTrialProgress(itemKey) + 1 : 0;
+    const unlock = itemKey && next >= getRequiredUnlockViews(itemKey) ? itemKey : undefined;
+
+    // Economy events are synchronous. Block re-entry and intermediate saves until the ledger is complete.
+    this.settling = true;
+    try {
+      if (!grant(coins, unlock)) return false;
+      this.recordClaim(requestId, placement, ctx, unlock ? 0 : next);
+    } finally {
+      this.settling = false;
     }
-    this.rollover();
+    this.bus.emit('ad:reward_claimed', { placement, requestId, coins, itemKey: ctx.itemKey });
+    return true;
+  }
+
+  private recordClaim(requestId: string, placement: AdPlacement, ctx: AdEligibilityContext, remainingProgress: number) {
     this.hasActivity = true;
     this.state.claimedRequestIds.push(requestId);
     if (this.state.claimedRequestIds.length > MAX_CLAIMED_IDS) {
       this.state.claimedRequestIds.splice(0, this.state.claimedRequestIds.length - MAX_CLAIMED_IDS);
     }
     this.state.lastShownAt[placement] = this.now();
-    let coins = 0;
-    let unlockedItemKey: UnlockKey | undefined;
     if (placement === 'recipe_trial') {
       this.state.recipeTrialCount++;
       if (ctx.itemKey) {
         if (!this.state.triedKeys.includes(ctx.itemKey)) this.state.triedKeys.push(ctx.itemKey);
         const progress = this.state.trialUnlockProgress ?? (this.state.trialUnlockProgress = {});
-        const needed = getRequiredUnlockViews(ctx.itemKey);
-        const next = (progress[ctx.itemKey] ?? 0) + 1;
-        if (next >= needed) {
-          delete progress[ctx.itemKey];
-          unlockedItemKey = ctx.itemKey;
-        } else {
-          progress[ctx.itemKey] = next;
-        }
+        if (remainingProgress) progress[ctx.itemKey] = remainingProgress;
+        else delete progress[ctx.itemKey];
       }
     } else if (placement === 'order_bonus') {
       this.state.orderBonusCount++;
       if (ctx.orderId) this.claimedOrderIds.add(ctx.orderId);
-      coins = AD_ORDER_BONUS_COINS;
     } else if (placement === 'gacha_free') {
       this.state.gachaFreeCount = (this.state.gachaFreeCount ?? 0) + 1;
     } else if (placement === 'daily_double') {
       this.state.dailyDoubleCount = (this.state.dailyDoubleCount ?? 0) + 1;
     } else {
       this.state.gachaTopupCount++;
-      coins = AD_GACHA_TOPUP_COINS;
     }
-    this.bus.emit('ad:reward_claimed', { placement, requestId, coins, itemKey: ctx.itemKey });
-    return { ok: true, coins, unlockedItemKey };
   }
 
   startTrial(itemKey: UnlockKey, current: DiyRecipe, returnRecipe: SavedRecipe): DiyRecipe | null {

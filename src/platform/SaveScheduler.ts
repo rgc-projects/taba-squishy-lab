@@ -15,7 +15,7 @@ export function createSaveScheduler(engine: GameEngine, store: Pick<ProgressStor
   }
 
   function flush(force = false): boolean {
-    if (restoring) return false;
+    if (restoring || engine.adRewards.isSettling) return false;
     clearTimeout(debounce);
     debounce = undefined;
     // Fractional Zen from a short contact may not cross a progress:zen threshold.
@@ -56,7 +56,7 @@ export function createSaveScheduler(engine: GameEngine, store: Pick<ProgressStor
   }
 
   async function tick() {
-    if (debounce !== undefined || restoring || engine.telemetry.isInteracting) return;
+    if (debounce !== undefined || restoring || engine.adRewards.isSettling || engine.telemetry.isInteracting) return;
     flush();
     if (pushing || cloudRevision === revision) return;
     const status = cloud.getCloudStatus();

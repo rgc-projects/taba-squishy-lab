@@ -11,6 +11,29 @@
   </head>
   <body>
     <div id="app"></div>
+    <div id="boot-error" hidden style="position:fixed;top:0;right:0;bottom:0;left:0;z-index:10000;background:#fffaf5;color:#502e3e;text-align:center;padding:25vh 24px 0">
+      <p>手作台启动失败，请重新加载或更新系统 WebView。</p>
+      <p id="webview-version"></p>
+      <button type="button">重新加载</button>
+    </div>
+    <script>
+      (function () {
+        var panel = document.getElementById('boot-error');
+        function showError() {
+          var version = navigator.userAgent.match(/(?:Chrome|Version)\/[\d.]+/);
+          document.getElementById('webview-version').textContent = version ? version[0] : '';
+          panel.hidden = false;
+        }
+        var timer = setTimeout(showError, 20000);
+        panel.querySelector('button').onclick = function () { location.reload(); };
+        window.addEventListener('error', showError);
+        window.addEventListener('studio-ready', function () {
+          clearTimeout(timer);
+          window.removeEventListener('error', showError);
+          panel.hidden = true;
+        });
+      }());
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
