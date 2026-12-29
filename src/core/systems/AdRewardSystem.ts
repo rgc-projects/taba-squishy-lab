@@ -18,7 +18,7 @@ export const AD_DAILY_LIMITS: Readonly<Record<AdPlacement, number>> = Object.fre
   recipe_trial: 10,
   order_bonus: 6,
   gacha_topup: 2,
-  gacha_free: 1,
+  gacha_free: 3,
   daily_double: 1,
 });
 

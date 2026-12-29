@@ -63,8 +63,8 @@ describe('Headless AdRewardSystem & SQ3 persistence', () => {
     expect(game.progress.coins).toBe(coins0 + DAILY_REWARDS[0] * 2);
     expect(game.claimAdReward('req-daily-2', 'daily_double')).toBe(false);
 
-    // 2. Free blind box draws 1/day sustainably without spending coins (Scheme C).
-    expect(AD_DAILY_LIMITS.gacha_free).toBe(1);
+    // 2. Free blind box draws 3/day sustainably without spending coins.
+    expect(AD_DAILY_LIMITS.gacha_free).toBe(3);
     const coinsBeforeGacha = game.progress.coins;
     for (let i = 0; i < AD_DAILY_LIMITS.gacha_free; i++) {
       expect(game.claimAdReward(`req-gacha-${i}`, 'gacha_free')).toBe(true);
@@ -276,15 +276,15 @@ describe('UI placements for 4 sustainable mini-program rewarded slots', () => {
     expect(game.selectedToyId).toBe('butter_toast');
     expect(shop.isOpen()).toBe(false);
 
-    // 2. Always-available free blind box button in Gacha tab (1/day cap).
+    // 2. Always-available free blind box button in Gacha tab (3/day cap).
     shop.open('gacha');
     const freeDrawBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.ad-reward-btn')).find(b => !b.hidden)!;
-    expect(freeDrawBtn.textContent).toContain('免费抽盲盒（今日 1/1）');
+    expect(freeDrawBtn.textContent).toContain('免费抽盲盒（今日 3/3）');
     freeDrawBtn.click();
     finishAd();
     await vi.advanceTimersByTimeAsync(500);
-    expect(game.adRewards.getRemaining('gacha_free')).toBe(0);
-    expect(freeDrawBtn.hidden).toBe(true);
+    expect(game.adRewards.getRemaining('gacha_free')).toBe(AD_DAILY_LIMITS.gacha_free - 1);
+    expect(freeDrawBtn.textContent).toContain('免费抽盲盒（今日 2/3）');
 
     // 3. Daily check-in double reward button.
     shop.open('daily');
